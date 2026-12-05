@@ -38,7 +38,8 @@ export interface RenderOptions {
 	bpm: number;
 	sampleRate?: number;
 	load: (lang: string, text: string) => Promise<AudioBuffer>;
-	onProgress?: (msg: string) => void;
+	// fraction 0–1 dla całego procesu: pobieranie nagrań 0–0.3, render 0.3–1
+	onProgress?: (msg: string, fraction?: number) => void;
 }
 
 const INTRO_BARS = 4;
@@ -205,7 +206,7 @@ export async function renderTrack(items: TrackItem[], opts: RenderOptions): Prom
 			if (text) texts.set(`${lang}:${text}`, { lang, text });
 		}
 	}
-	opts.onProgress?.(`fetching ${texts.size} voice clips…`);
+	opts.onProgress?.(`fetching ${texts.size} voice clips…`, 0);
 	const buffers = new Map<string, AudioBuffer>();
 	let done = 0;
 	await Promise.all(
@@ -215,7 +216,8 @@ export async function renderTrack(items: TrackItem[], opts: RenderOptions): Prom
 			} catch {
 				// brak nagrania: ten fragment będzie cichy
 			}
-			opts.onProgress?.(`fetching voice clips ${++done}/${texts.size}…`);
+			done++;
+			opts.onProgress?.(`fetching voice clips ${done}/${texts.size}…`, (done / texts.size) * 0.3);
 		})
 	);
 	const durations = new Map([...buffers].map(([k, b]) => [k, b.duration]));
@@ -223,7 +225,7 @@ export async function renderTrack(items: TrackItem[], opts: RenderOptions): Prom
 	// 2) plan taktów
 	const plan = planTrack(items, durations, barSec);
 	const total = plan.bars.length * barSec + 2;
-	opts.onProgress?.(`rendering ${Math.round(total)} s of music…`);
+	opts.onProgress?.(`rendering ${Math.round(total)} s of music in your browser…`, 0.3);
 	const ctx = new OfflineAudioContext(2, Math.ceil(total * sampleRate), sampleRate);
 	const noiseBuf = noise(ctx);
 
@@ -294,6 +296,19 @@ export async function renderTrack(items: TrackItem[], opts: RenderOptions): Prom
 		duck.gain.setTargetAtTime(1, end, 0.15);
 	}
 
+	// postęp renderu: OfflineAudioContext nie ma zdarzeń postępu, więc zatrzymujemy go co 2% i od razu wznawiamy
+	const steps = 50;
+	for (let k = 1; k < steps; k++) {
+		const at = (total * k) / steps;
+		try {
+			ctx.suspend(at).then(() => {
+				opts.onProgress?.(`rendering ${Math.round(total)} s of music in your browser…`, 0.3 + 0.7 * (k / steps));
+				void ctx.resume();
+			}).catch(() => undefined);
+		} catch {
+			break; // przeglądarka bez suspend() w trybie offline — bez paska, ale render działa
+		}
+	}
 	const rendered = await ctx.startRendering();
 	const timeline: TimelineEntry[] = plan.timeline.map((e) => ({
 		index: e.index,

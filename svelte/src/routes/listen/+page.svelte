@@ -15,6 +15,14 @@
 	let status = $state<string | null>(null);
 	let error = $state<string | null>(null);
 	let building = $state(false);
+	let progress = $state(0);
+	let progressStarted = 0;
+	const eta = $derived.by(() => {
+		if (!building || progress < 0.35) return null;
+		const elapsed = (Date.now() - progressStarted) / 1000;
+		const renderPart = (progress - 0.3) / 0.7;
+		return renderPart > 0 ? Math.max(0, Math.round((elapsed / renderPart) * (1 - renderPart))) : null;
+	});
 
 	let buffer = $state<AudioBuffer | null>(null);
 	let timeline = $state<TimelineEntry[]>([]);
@@ -72,7 +80,18 @@
 			status = 'picking words…';
 			const words = await loadWords();
 			if (!words.length) throw new Error('No words yet — learn a few first.');
-			const res = await renderTrack(words.map(toItem), { bpm, load: decode, onProgress: (m) => (status = m) });
+			progress = 0;
+			const res = await renderTrack(words.map(toItem), {
+				bpm,
+				load: decode,
+				onProgress: (m, f) => {
+					status = m;
+					if (f === undefined) return;
+					if (f >= 0.3 && progress < 0.3) progressStarted = Date.now(); // początek renderu — od tego liczymy ETA
+					progress = f;
+				}
+			});
+			progress = 1;
 			buffer = res.buffer;
 			timeline = res.timeline;
 			if (import.meta.env.DEV) (window as unknown as { __ldTrack: unknown }).__ldTrack = res; // do pomiarów w dev
@@ -175,6 +194,14 @@
 		{/if}
 		{#if status}<span class="font-mono text-xs text-faint">{status}</span>{/if}
 	</div>
+	{#if building}
+		<div class="space-y-1">
+			<div class="h-1.5 overflow-hidden rounded-full bg-line"><div class="h-full rounded-full bg-accent transition-[width]" style="width:{progress * 100}%"></div></div>
+			<p class="font-mono text-[11px] text-faint">
+				{Math.round(progress * 100)}%{#if eta !== null} · about {eta} s left{/if} · runs in your browser (no server cost); keep this tab open
+			</p>
+		</div>
+	{/if}
 	{#if error}<p class="rounded-md border border-bad/40 bg-bad-soft px-3 py-2 text-sm text-bad">{error}</p>{/if}
 	{#if buffer}
 		<input
