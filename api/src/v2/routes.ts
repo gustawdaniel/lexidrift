@@ -572,8 +572,11 @@ function answeredInContext(answer: string, expected: string, gapped: string): bo
     const words = normalize(answer).split(' ').filter(Boolean);
     const exp = normalize(expected);
     if (words.length < 2 || !exp || !words.includes(exp)) return false;
-    const context = new Set(normalize(gapped.replace('___', ' ')).split(' ').filter(Boolean));
-    return words.filter((w) => w !== exp).every((w) => context.has(w));
+    // reszta odpowiedzi musi być kawałkiem zdania; spacje ignorujemy (dyktowanie: "не важно" → "неважно")
+    const rest = [...words];
+    rest.splice(rest.indexOf(exp), 1);
+    const context = normalize(gapped.replace('___', ' ')).replace(/ /g, '');
+    return context.includes(rest.join(''));
 }
 
 async function postCheck(req: FastifyRequest) {

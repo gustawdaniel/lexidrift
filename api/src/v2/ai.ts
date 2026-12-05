@@ -80,6 +80,7 @@ export async function judgeAnswer(params: {
         `The learner studies ${langName(params.lang)}. Task shown to them: "${params.prompt}".
 Expected answer: "${params.expected}". Learner answered: "${params.answer}".
 First check the exercise itself: if the expected answer does not actually fit the task (e.g. it is only part of another word, the gap does not match it, or the sentence with the expected answer is wrong), set "exerciseBroken": true.
+The learner may answer by voice (speech-to-text): if the answer repeats the whole sentence or part of it with the correct word in the gap, it is correct — ignore punctuation, case, and spacing/spelling variants produced by dictation (e.g. "не важно" vs "неважно").
 Accept the answer if it is a correct ${langName(params.lang)} word or form with the same meaning in this context (ignore case and minor accent mistakes). Reject other words, wrong forms that change meaning, or different languages.
 Return JSON: {"exerciseBroken": true|false, "correct": true|false, "feedback": "<max 2 short sentences in ${langName(params.nativeLang)}; if wrong explain the difference or give a memory hook>", "correctForm": "<best correct answer>"}.`,
     );
