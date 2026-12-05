@@ -107,6 +107,11 @@
 				: example?.[definition.lang]
 	);
 
+	// tłumaczenie tego zdania — czytane po nim, żeby było jasne, co słowo w nim robi
+	const sentenceTranslation = $derived(
+		mode === 'chunk' && chunk ? chunk.translation : mode === 'cloze' && cloze ? cloze.translation : example?.[native]
+	);
+
 	// rozpoznanie: przeczytaj słowo od razu (słuchanie + czytanie); w innych trybach to zdradziłoby odpowiedź
 	$effect(() => {
 		if (mode !== 'recognize' || !prefs.autoRead) return;
@@ -120,7 +125,8 @@
 		const word = answerLang === definition.lang ? verdict.correctForm : definition.word;
 		void autoSpeak([
 			{ lang: definition.lang, text: word },
-			{ lang: definition.lang, text: fullSentence }
+			{ lang: definition.lang, text: fullSentence },
+			{ lang: native, text: sentenceTranslation }
 		]);
 	});
 
@@ -215,7 +221,7 @@
 	{/if}
 
 	{#if hints >= 1 && !verdict}
-		{#if mode !== 'chunk'}<WordImage prompt={example?.image_prompt} />{/if}
+		{#if !definition.functionWord}<WordImage prompt={example?.image_prompt} />{/if}
 		<div class="space-y-1 rounded-md border border-accent/40 bg-accent-soft px-3 py-2 text-sm">
 			{#if mode === 'cloze' && cloze?.hint}<p>{cloze.hint}</p>{/if}
 			<p class="font-mono">
@@ -266,7 +272,8 @@
 			{#if verdict.by === 'fallback'}<p class="font-mono text-[11px] text-faint" title={verdict.aiError}>checked without AI (AI unavailable)</p>{/if}
 		</div>
 		<!-- po odpowiedzi: obraz i pełny obraz słowa, żeby utrwalić połączenie -->
-		<WordImage prompt={example?.image_prompt} />
+		<!-- jeden obraz na słowo (z cache), nie na zdanie; słowa funkcyjne nie mają sensownego obrazu -->
+		{#if !definition.functionWord}<WordImage prompt={example?.image_prompt} />{/if}
 		<div class="space-y-1 rounded-md border border-line-soft bg-sunken p-3 text-sm">
 			<div class="flex items-center gap-2">
 				<span class="text-base font-semibold">{definition.word}</span>

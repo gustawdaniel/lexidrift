@@ -10,7 +10,7 @@ import {
     type CardDoc, DEFAULT_MEDIAN_LATENCY, isFunctionWord, modeFor, normalizedLatency, Rating, ratingFromScore,
     retrievability, review, scoreAnswer, State,
 } from './srs';
-import {generateChunks, generateCloze, judgeAnswer, judgeMeaning, quickMatch, transcribe} from './ai';
+import {generateChunks, generateCloze, judgeAnswer, judgeMeaning, normalize, quickMatch, transcribe} from './ai';
 
 const PROTECTED: RouteShorthandOptions = {config: {isProtected: true}};
 const LANGS = ['en', 'de', 'es', 'pl', 'ru'] as const;
@@ -50,6 +50,7 @@ async function db(): Promise<Db> {
         await database.collection('srs_cards').createIndex({userId: 1, lang: 1, due: 1});
         await database.collection('srs_reviews').createIndex({userId: 1, reviewedAt: -1});
         await database.collection('ai_exercises').createIndex({definitionId: 1, nativeLang: 1, kind: 1});
+        await database.collection('ai_exercises').createIndex({definitionId: 1, kind: 1, answer: 1});
     })();
     await indexesReady;
     return database;
@@ -485,6 +486,14 @@ async function postCheck(req: FastifyRequest) {
     const {nativeLanguage} = settingsOf(user);
     const definition = await database.collection<DefinitionDoc>('definitions').findOne({_id: new ObjectId(body.definitionId)});
     if (!definition) throw Object.assign(new Error('Definition not found'), {statusCode: 404});
+    // ta sama odpowiedź na to samo pytanie = ta sama ocena; AI pytamy tylko raz
+    const cache = database.collection('ai_exercises');
+    const cacheKey = {
+        definitionId: definition._id, nativeLang: nativeLanguage, kind: 'verdict', direction: body.direction,
+        expected: normalize(body.expected), answer: normalize(body.answer),
+    };
+    const cached = await cache.findOne(cacheKey);
+    if (cached) return {...cached.exercise, by: 'ai', cached: true};
     try {
         const verdict = body.direction === 'meaning'
             ? await judgeMeaning({
@@ -492,6 +501,7 @@ async function postCheck(req: FastifyRequest) {
                 definition: definition.definition[nativeLanguage] ?? '', answer: body.answer,
             })
             : await judgeAnswer({lang: definition.lang, nativeLang: nativeLanguage, expected: body.expected, answer: body.answer, prompt: body.prompt});
+        await cache.insertOne({...cacheKey, exercise: verdict, model: config.AI_MODEL, createdAt: new Date()});
         return {...verdict, by: 'ai'};
     } catch (error) {
         req.log.warn(error);

@@ -32,10 +32,15 @@
 	$effect(() => {
 		if (!prefs.autoRead) return;
 		const sentence = definition.functionWord ? chunks?.chunks[0]?.text : example?.[definition.lang];
+		const translation = definition.functionWord ? chunks?.chunks[0]?.translation : example?.[native];
 		if (definition.functionWord && !chunks && !chunksError) return; // czekamy na zwroty
 		if (spokenFor === definition.id) return;
 		spokenFor = definition.id;
-		void autoSpeak([{ lang: definition.lang, text: definition.word }, { lang: definition.lang, text: sentence }]);
+		void autoSpeak([
+			{ lang: definition.lang, text: definition.word },
+			{ lang: definition.lang, text: sentence },
+			{ lang: native, text: translation }
+		]);
 		return () => stopSpeaking();
 	});
 
