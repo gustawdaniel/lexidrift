@@ -6,8 +6,8 @@ const IMAGIFY_URL = 'https://imagify.lexidrift.com';
 
 const audioCache = new Map<string, string>();
 
-export async function speak(lang: Lang, text: string): Promise<void> {
-	if (!text) return;
+// adres nagrania z vocalize (cache w S3 po stronie serwera i w pamięci tutaj)
+export async function audioUrl(lang: Lang, text: string): Promise<string> {
 	const key = `${lang}:${text}`;
 	let url = audioCache.get(key);
 	if (!url) {
@@ -21,6 +21,12 @@ export async function speak(lang: Lang, text: string): Promise<void> {
 		url = ((await res.json()) as { location: string }).location;
 		audioCache.set(key, url);
 	}
+	return url;
+}
+
+export async function speak(lang: Lang, text: string): Promise<void> {
+	if (!text) return;
+	const url = await audioUrl(lang, text);
 	const audio = new Audio(url);
 	current?.pause();
 	current = audio;

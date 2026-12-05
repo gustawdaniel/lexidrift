@@ -14,6 +14,7 @@
 	const nav = [
 		{ href: '/', label: 'Learn', key: 'g l' },
 		{ href: '/stats', label: 'Stats', key: 'g s' },
+		{ href: '/listen', label: 'Listen', key: 'g t' },
 		{ href: '/settings', label: 'Settings', key: 'g ,' }
 	];
 	const isLogin = $derived(page.url.pathname.startsWith('/login'));
@@ -44,6 +45,7 @@
 			pendingG = false;
 			if (e.key === 'l') void goto('/');
 			if (e.key === 's') void goto('/stats');
+			if (e.key === 't') void goto('/listen');
 			if (e.key === ',') void goto('/settings');
 			return;
 		}
