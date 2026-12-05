@@ -60,13 +60,13 @@ export const useUserStore = defineStore(
         async function webauthnRegister(email: string, fullName: string): Promise<void> {
             try {
                 if (!email) {
-                    alert('Please enter an email address');
+                    throw new Error('Please enter an email address');
                     return;
                 }
 
 
                 if (!fullName) {
-                    alert('Please enter a full name');
+                    throw new Error('Please enter a full name');
                     return;
                 }
 

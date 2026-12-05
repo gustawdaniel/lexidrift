@@ -8,25 +8,26 @@ const fullName = ref('');
 
 const userStore = useUserStore();
 
-function getErrorMessage(error: unknown) {
-  if (error instanceof Error) {
-    return error.message;
-  }
-  return 'Something went wrong';
-
-}
+const authError = ref<string | null>(null);
 
 async function register() {
   try {
+    authError.value = null;
     await userStore.webauthnRegister(email.value, fullName.value);
   } catch (error) {
     console.error(error);
-    alert(getErrorMessage(error));
+    authError.value = errorMessage(error);
   }
 }
 
 async function login() {
-  return userStore.webauthnLogin()
+  try {
+    authError.value = null;
+    await userStore.webauthnLogin();
+  } catch (error) {
+    console.error(error);
+    authError.value = errorMessage(error);
+  }
 }
 
 const mode = ref<'login' | 'register'>('login');
@@ -109,4 +110,7 @@ const mode = ref<'login' | 'register'>('login');
   </div>
 
 
+  <p v-if="authError" role="alert" class="mt-3 rounded-lg border border-red-200 bg-red-50 px-3 py-2 text-sm text-red-700 break-words">
+    {{ authError }}
+  </p>
 </template>

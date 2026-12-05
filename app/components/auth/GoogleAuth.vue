@@ -15,14 +15,12 @@ function signOut() {
   auth2.signOut().then(() => console.log("User signed out."));
 }
 
-function getErrorMessage(error: unknown): string {
-  return error instanceof Error ? error.message : "Unknown error";
-}
+const loginError = ref<string | null>(null);
 
 function handleError(error: unknown) {
   console.error(error);
   signOut();
-  alert(getErrorMessage(error));
+  loginError.value = errorMessage(error);
 }
 
 function loadGoogleScript() {
@@ -51,6 +49,7 @@ onMounted(() => {
 
     userStore
         .verifyGoogleCredential(userData.credential)
+        .then(() => { loginError.value = null; })
         .catch(handleError);
   };
 
@@ -84,5 +83,8 @@ onMounted(() => {
          data-logo_alignment="left">
     </div>
     </div>
+    <p v-if="loginError" role="alert" class="mt-3 rounded-lg border border-red-200 bg-red-50 px-3 py-2 text-sm text-red-700 break-words">
+      Login failed: {{ loginError }}
+    </p>
   </div>
 </template>
