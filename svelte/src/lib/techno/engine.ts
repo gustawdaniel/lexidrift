@@ -32,6 +32,7 @@ export interface TimelineEntry {
 	recallFrom: number;
 	revealAt: number;
 	item: TrackItem;
+	answerSkipped: boolean;
 }
 
 export interface RenderOptions {
@@ -43,6 +44,8 @@ export interface RenderOptions {
 }
 
 const INTRO_BARS = 4;
+// dłuższą odpowiedź (np. pełną definicję w trybie jednojęzycznym) pomijamy w drop
+const MAX_ANSWER_SEC = 3.2;
 const OUTRO_BARS = 4;
 // progresja basu (A-moll): A A F G — po jednym takcie
 const BASS_ROOTS = [45, 45, 41, 43];
@@ -152,39 +155,52 @@ interface Plan {
 	bars: BarKind[];
 	clips: { lang: string; text: string; bar: number; offsetBeats: number; echo: boolean }[];
 	timeline: { index: number; startBar: number; endBar: number; recallBar: number; revealBar: number }[];
+	skipped: Set<number>; // słowa bez odpowiedzi w drop (za długa)
 }
 
 function planTrack(items: TrackItem[], durations: Map<string, number>, barSec: number): Plan {
 	const bars: BarKind[] = Array(INTRO_BARS).fill('intro');
 	const clips: Plan['clips'] = [];
 	const timeline: Plan['timeline'] = [];
+	const skipped = new Set<number>();
 	const barsFor = (lang: string, text: string | undefined) =>
 		text ? Math.max(1, Math.ceil(((durations.get(`${lang}:${text}`) ?? barSec) + 0.3) / barSec)) : 0;
 
 	items.forEach((it, index) => {
 		const start = bars.length;
+		// słowo: tyle taktów, ile trwa nagranie (zwykle 1), potem 2 takty przerwy na przypomnienie
+		const wordBars = barsFor(it.wordLang, it.word);
 		clips.push({ lang: it.wordLang, text: it.word, bar: start, offsetBeats: 0, echo: true });
-		bars.push('full', 'break', 'break');
-		clips.push({ lang: it.translationLang, text: it.translation, bar: start + 3, offsetBeats: 0, echo: false });
-		bars.push('drop');
-		clips.push({ lang: it.wordLang, text: it.word, bar: start + 4, offsetBeats: 0, echo: false });
-		bars.push('full');
-		if (it.sentence) {
-			const n = barsFor(it.wordLang, it.sentence);
-			clips.push({ lang: it.wordLang, text: it.sentence, bar: bars.length, offsetBeats: 0, echo: false });
-			for (let i = 0; i < n; i++) bars.push('full');
+		for (let i = 0; i < wordBars; i++) bars.push('full');
+		bars.push('break', 'break');
+		const reveal = bars.length;
+		// odpowiedź: za długą (np. cała definicja) wycinamy — wtedy na drop wraca samo słowo, a znaczenie da zdanie
+		const answerSec = durations.get(`${it.translationLang}:${it.translation}`) ?? 0;
+		if (it.translation && answerSec > 0 && answerSec <= MAX_ANSWER_SEC) {
+			const n = barsFor(it.translationLang, it.translation);
+			clips.push({ lang: it.translationLang, text: it.translation, bar: bars.length, offsetBeats: 0, echo: false });
+			bars.push('drop');
+			for (let i = 1; i < n; i++) bars.push('full');
+			skipped.delete(index);
+		} else {
+			skipped.add(index);
 		}
-		if (it.sentenceTranslation) {
-			const n = barsFor(it.translationLang, it.sentenceTranslation);
-			clips.push({ lang: it.translationLang, text: it.sentenceTranslation, bar: bars.length, offsetBeats: 0, echo: false });
+		clips.push({ lang: it.wordLang, text: it.word, bar: bars.length, offsetBeats: 0, echo: false });
+		bars.push(skipped.has(index) ? 'drop' : 'full');
+		for (let i = 1; i < wordBars; i++) bars.push('full');
+		// zdania: blok rośnie o tyle taktów, ile trwa nagranie — nic na siebie nie nachodzi
+		for (const [lang, text] of [[it.wordLang, it.sentence], [it.translationLang, it.sentenceTranslation]] as const) {
+			if (!text || !durations.has(`${lang}:${text}`)) continue;
+			const n = barsFor(lang, text);
+			clips.push({ lang, text, bar: bars.length, offsetBeats: 0, echo: false });
 			for (let i = 0; i < n; i++) bars.push('full');
 		}
 		// blok do pełnych 2 taktów — fraza zawsze kończy się "na raz"
 		if ((bars.length - start) % 2) bars.push('full');
-		timeline.push({ index, startBar: start, endBar: bars.length, recallBar: start + 1, revealBar: start + 3 });
+		timeline.push({ index, startBar: start, endBar: bars.length, recallBar: start + wordBars, revealBar: reveal });
 	});
 	for (let i = 0; i < OUTRO_BARS; i++) bars.push('outro');
-	return { bars, clips, timeline };
+	return { bars, clips, timeline, skipped };
 }
 
 // ---------------- render ----------------
@@ -316,7 +332,8 @@ export async function renderTrack(items: TrackItem[], opts: RenderOptions): Prom
 		end: e.endBar * barSec,
 		recallFrom: e.recallBar * barSec,
 		revealAt: e.revealBar * barSec,
-		item: items[e.index]
+		item: items[e.index],
+		answerSkipped: plan.skipped.has(e.index)
 	}));
 	return { buffer: rendered, timeline };
 }

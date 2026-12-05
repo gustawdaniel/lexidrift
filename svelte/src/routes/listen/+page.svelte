@@ -37,6 +37,15 @@
 	const current = $derived(timeline.find((e) => position >= e.start && position < e.end) ?? null);
 	const phase = $derived(!current ? 'idle' : position < current.recallFrom ? 'word' : position < current.revealAt ? 'recall' : 'answer');
 
+	// "A conjunction used to connect words of the same part of speech, …" → "A conjunction used to connect words"
+	function gloss(definition: string): string {
+		const first = definition.split(/[,;:.(]/)[0].trim();
+		const words = first.split(/\s+/).slice(0, 7);
+		// bez urwanego końca: "… words of" → "… words"
+		while (words.length > 3 && /^(of|the|a|an|to|and|or|that|which|with|for|in|on|by|as|is|are)$/i.test(words[words.length - 1])) words.pop();
+		return words.join(' ');
+	}
+
 	function toItem(i: SessionItem): TrackItem {
 		const lang = i.lang;
 		const via = (i.explain?.via ?? session.me?.explainVia?.[lang] ?? session.me?.nativeLanguage ?? 'en') as Lang;
@@ -45,8 +54,8 @@
 		return {
 			word: i.definition.word,
 			wordLang: lang,
-			// jednojęzycznie (np. angielski po angielsku) zamiast tłumaczenia czytamy definicję
-			translation: mono ? i.definition.definition[lang] : i.definition.translation[via],
+			// jednojęzycznie (np. angielski po angielsku) zamiast tłumaczenia krótka glosa: pierwsza fraza definicji
+			translation: mono ? gloss(i.definition.definition[lang]) : i.definition.translation[via],
 			translationLang: via,
 			sentence: ex?.[lang],
 			sentenceTranslation: mono ? undefined : ex?.[via]
@@ -228,7 +237,7 @@
 			{#if phase === 'recall'}
 				<p class="mt-4 animate-pulse font-mono text-2xl text-faint">?</p>
 			{:else if phase === 'answer'}
-				<p class="mt-4 text-2xl text-accent-ink">{current.item.translation}</p>
+				{#if !current.answerSkipped}<p class="mt-4 text-2xl text-accent-ink">{current.item.translation}</p>{/if}
 				{#if current.item.sentence}<p class="mt-3 text-muted">{current.item.sentence}</p>{/if}
 				{#if current.item.sentenceTranslation}<p class="text-sm text-faint">{current.item.sentenceTranslation}</p>{/if}
 			{/if}
@@ -243,7 +252,7 @@
 			{#each timeline as e (e.index)}
 				<li>
 					<button class="w-full text-left hover:text-accent-ink {current?.index === e.index ? 'text-accent-ink' : 'text-muted'}" onclick={() => play(e.start)}>
-						{fmt(e.start)} · {e.item.word} — {e.item.translation}
+						{fmt(e.start)} · {e.item.word}{e.answerSkipped ? '' : ` — ${e.item.translation}`}
 					</button>
 				</li>
 			{/each}
