@@ -56,10 +56,13 @@ async function generateClozeOnce(word: string, lang: string, nativeLang: string,
     return chatJson<ClozeExercise>(
         'You create short vocabulary exercises for a language learner. Reply with JSON only.',
         `Write one natural, everyday ${langName(lang)} sentence (max 14 words) that uses the word "${word}" (meaning: ${meaning}).
-Replace the word (in the form used in the sentence) with "___".
-Return JSON: {"sentence": "...", "answer": "<exact form removed>", "translation": "<${translationTask(lang, nativeLang, 'the full sentence')}>", "hint": "<one short hint in ${langName(nativeLang)}, do not reveal the answer>", "lemma": "<dictionary form of the removed word>"}.
+Return JSON: {"sentence": "<the full sentence, no gaps>", "answer": "<the exact form of '${word}' as it appears in the sentence>", "translation": "<${translationTask(lang, nativeLang, 'the full sentence')}>", "hint": "<one short hint in ${langName(nativeLang)}, do not reveal the answer>", "lemma": "<dictionary form of that word>"}.
 Use simple vocabulary around the target word.`,
-    );
+    ).then((ex) => {
+        // lukę wycina kod: forma podana przez AI albo samo słowo, jako osobny wyraz
+        const gap = cutGap(ex.sentence ?? '', [ex.answer, word].filter(Boolean));
+        return gap ? {...ex, sentence: gap.gapped, answer: gap.answer} : {...ex, sentence: '', answer: ''};
+    });
 }
 
 export interface AnswerVerdict {
@@ -105,6 +108,20 @@ export function isFormOf(answer: string, word: string): boolean {
     if (a === w) return true;
     const k = Math.min(3, w.length, a.length);
     return w.length > 2 && a.slice(0, k) === w.slice(0, k);
+}
+
+// Wycina pierwsze wystąpienie jednej z form jako osobny wyraz; zwraca zdanie z "___" i wyciętą formę (z oryginalną wielkością liter)
+export function cutGap(sentence: string, forms: string[]): { gapped: string; answer: string } | null {
+    for (const form of forms) {
+        if (!form) continue;
+        const re = new RegExp(`(^|[^\\p{L}\\p{N}])(${escapeRe(form)})(?=$|[^\\p{L}\\p{N}])`, 'iu');
+        const m = sentence.match(re);
+        if (m && m.index !== undefined) {
+            const start = m.index + m[1].length;
+            return {gapped: sentence.slice(0, start) + '___' + sentence.slice(start + m[2].length), answer: m[2]};
+        }
+    }
+    return null;
 }
 
 /**
@@ -167,10 +184,14 @@ async function generateChunksOnce(word: string, lang: string, nativeLang: string
         'You create vocabulary exercises built on high-frequency chunks (collocations, fixed phrases). Reply with JSON only.',
         `The ${langName(lang)} word "${word}" is a function word, so it must be learned in context.
 Give 4 very common, short ${langName(lang)} chunks or mini-sentences (2–7 words) that contain exactly "${word}" (same spelling and accents — not a different word that looks similar), each showing a different typical use. Prefer phrases a native speaker uses daily.
-For each: {"text": "<chunk>", "gapped": "<same chunk with the word replaced by ___>", "answer": "<exact form removed>", "translation": "<${translationTask(lang, nativeLang, 'the chunk')}>"}.
+For each: {"text": "<chunk>", "translation": "<${translationTask(lang, nativeLang, 'the chunk')}>"}.
 Return JSON: {"chunks": [...]}.`,
     );
-    const valid = (res.chunks ?? []).filter((c) => validGap(c.text, c.gapped, c.answer, word));
+    // lukę wycina kod, nie AI (AI myliło miejsce luki): pierwsze wystąpienie słowa jako osobnego wyrazu
+    const valid = (res.chunks ?? []).flatMap((c) => {
+        const gap = cutGap(c.text, [word]);
+        return gap ? [{text: c.text, gapped: gap.gapped, answer: gap.answer, translation: c.translation}] : [];
+    }).filter((c) => validGap(c.text, c.gapped, c.answer, word));
     // tylko dokładnie to słowo (que ≠ qué); gdy słowo się odmienia (el/la/los), zostawiamy wszystkie
     const exact = valid.filter((c) => c.answer.toLowerCase() === word.toLowerCase());
     return exact.length >= 2 ? exact : valid;

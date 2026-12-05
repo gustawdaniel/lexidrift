@@ -566,8 +566,21 @@ const checkBody = z.object({
     exercise: z.object({kind: z.enum(['chunk', 'cloze']), text: z.string().max(500)}).optional(),
 });
 
+// Odpowiedź całym zdaniem (częste przy mówieniu): "Ты пойдёшь на вечеринку" na "___ пойдёшь на вечеринку?".
+// Jeśli poza oczekiwanym słowem są tylko słowa ze zdania, liczymy to jako poprawne.
+function answeredInContext(answer: string, expected: string, gapped: string): boolean {
+    const words = normalize(answer).split(' ').filter(Boolean);
+    const exp = normalize(expected);
+    if (words.length < 2 || !exp || !words.includes(exp)) return false;
+    const context = new Set(normalize(gapped.replace('___', ' ')).split(' ').filter(Boolean));
+    return words.filter((w) => w !== exp).every((w) => context.has(w));
+}
+
 async function postCheck(req: FastifyRequest) {
     const body = checkBody.parse(req.body);
+    if (body.direction === 'form' && body.prompt.includes('___') && answeredInContext(body.answer, body.expected, body.prompt)) {
+        return {correct: true, feedback: '', correctForm: body.expected, by: 'exact'};
+    }
     if (quickMatch(body.answer, body.expected)) {
         return {correct: true, feedback: '', correctForm: body.expected, by: 'exact'};
     }
@@ -578,8 +591,9 @@ async function postCheck(req: FastifyRequest) {
     const user = await loadUser(database, userId(req));
     const definition = await database.collection<DefinitionDoc>('definitions').findOne({_id: new ObjectId(body.definitionId)});
     if (!definition) throw Object.assign(new Error('Definition not found'), {statusCode: 404});
-    // ocena po jednojęzycznemu: znaczenie podane w języku nauki
-    const nativeLanguage = body.answerLang ?? settingsOf(user).explainVia[definition.lang] ?? settingsOf(user).nativeLanguage;
+    // język wyjaśnień: przy znaczeniu podanym w języku nauki (jednojęzycznie) — ten język, inaczej język objaśnień
+    const via = settingsOf(user).explainVia[definition.lang] ?? settingsOf(user).nativeLanguage;
+    const nativeLanguage = body.direction === 'meaning' && body.answerLang ? body.answerLang : via;
     // ta sama odpowiedź na to samo pytanie = ta sama ocena; AI pytamy tylko raz
     const cache = database.collection('ai_exercises');
     const cacheKey = {
