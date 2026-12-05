@@ -6,8 +6,11 @@ import {z} from 'zod';
 import {getDb} from '../db';
 import {config} from '../config';
 import type {Grade} from 'ts-fsrs';
-import {type CardDoc, gradeFromAnswer, modeFor, Rating, review, State} from './srs';
-import {generateCloze, judgeAnswer, quickMatch} from './ai';
+import {
+    type CardDoc, DEFAULT_MEDIAN_LATENCY, isFunctionWord, modeFor, normalizedLatency, Rating, ratingFromScore,
+    retrievability, review, scoreAnswer, State,
+} from './srs';
+import {generateChunks, generateCloze, judgeAnswer, judgeMeaning, quickMatch, transcribe} from './ai';
 
 const PROTECTED: RouteShorthandOptions = {config: {isProtected: true}};
 const LANGS = ['en', 'de', 'es', 'pl', 'ru'] as const;
@@ -78,6 +81,7 @@ function publicDefinition(d: DefinitionDoc) {
     return {
         id: d._id.toHexString(), word: d.word, lang: d.lang, rank: d.rank,
         translation: d.translation, definition: d.definition, examples: d.examples,
+        functionWord: isFunctionWord(d.examples),
     };
 }
 
@@ -196,16 +200,33 @@ async function putSettings(req: FastifyRequest) {
     return getMe(req);
 }
 
-const sessionQuery = z.object({limit: z.coerce.number().int().min(1).max(60).default(20)});
+const sessionQuery = z.object({
+    limit: z.coerce.number().int().min(1).max(60).default(20),
+    // karty, które frontend już ma w kolejce (nie wysyłamy ich drugi raz)
+    exclude: z.string().max(4000).default(''),
+    // nowe słowa w kolejce, jeszcze niezapisane (np. "es:2,ru:1") — liczą się do dziennego limitu
+    pending: z.string().max(200).default(''),
+});
 
 type SessionItem = {
     kind: 'review' | 'new'; lang: string; mode: string; dueAt?: string;
-    card?: { state: number; stability: number; reps: number; lapses: number };
+    card?: { state: number; stability: number; reps: number; lapses: number; retrievability: number };
     definition: ReturnType<typeof publicDefinition>;
 };
 
+function parsePending(text: string): Record<string, number> {
+    const out: Record<string, number> = {};
+    for (const part of text.split(',')) {
+        const [lang, n] = part.split(':');
+        if (lang && Number(n) > 0) out[lang] = Number(n);
+    }
+    return out;
+}
+
 async function getSession(req: FastifyRequest) {
-    const {limit} = sessionQuery.parse(req.query);
+    const {limit, exclude, pending} = sessionQuery.parse(req.query);
+    const excluded = exclude.split(',').filter(Boolean);
+    const pendingNew = parsePending(pending);
     const database = await db();
     const uid = userId(req);
     const user = await loadUser(database, uid);
@@ -213,10 +234,13 @@ async function getSession(req: FastifyRequest) {
     const now = new Date();
     const cards = database.collection<CardDoc>('srs_cards');
 
-    // zaległe + te z krokami nauki, które dojrzeją w ciągu kilku minut (wrócą jeszcze w tej sesji)
-    const soon = new Date(now.getTime() + 10 * 60_000);
-    const dueCards = await cards.find({userId: uid, lang: {$in: learningLanguages}, due: {$lte: soon}})
-        .sort({due: 1}).limit(limit).toArray();
+    // zaległe; najpierw te najbliższe zapomnienia (najniższe R wg FSRS)
+    const dueQuery = {userId: uid, lang: {$in: learningLanguages}, due: {$lte: now}, definitionId: {$nin: excluded}};
+    const dueCandidates = await cards.find(dueQuery).sort({due: 1}).limit(limit * 3).toArray();
+    const dueCards = dueCandidates
+        .map((c) => ({c, r: retrievability(c, now)}))
+        .sort((a, b) => a.r - b.r)
+        .slice(0, limit);
     const dueTotal = await cards.countDocuments({userId: uid, lang: {$in: learningLanguages}, due: {$lte: now}});
 
     // nowych mniej, gdy zaległości rosną
@@ -229,21 +253,22 @@ async function getSession(req: FastifyRequest) {
     const perLangSlots = Math.max(1, Math.ceil(Math.max(freeSlots, Math.ceil(limit * 0.3)) / learningLanguages.length));
     for (const lang of learningLanguages) {
         const introducedToday = await cards.countDocuments({userId: uid, lang, createdAt: {$gte: today}});
-        const allowance = Math.floor(Math.max(0, newPerDay - introducedToday) * throttle);
+        const allowance = Math.floor(Math.max(0, newPerDay - introducedToday - (pendingNew[lang] ?? 0)) * throttle);
         newLeft[lang] = allowance;
-        freshDefs.push(...await nextNewDefinitions(database, uid, lang, Math.min(allowance, perLangSlots), budget));
+        const defs = await nextNewDefinitions(database, uid, lang, Math.min(allowance, perLangSlots) + excluded.length, budget);
+        freshDefs.push(...defs.filter((d) => !excluded.includes(d._id.toHexString())).slice(0, Math.min(allowance, perLangSlots)));
     }
 
-    const defIds = dueCards.map((c) => new ObjectId(c.definitionId));
+    const defIds = dueCards.map(({c}) => new ObjectId(c.definitionId));
     const dueDefs = new Map((await database.collection<DefinitionDoc>('definitions').find({_id: {$in: defIds}}).toArray())
         .map((d) => [d._id.toHexString(), d]));
 
-    const reviewItems = dueCards.flatMap((c) => {
+    const reviewItems = dueCards.flatMap(({c, r}) => {
         const def = dueDefs.get(String(c.definitionId));
         if (!def) return [];
         return [{
-            kind: 'review' as const, lang: c.lang, mode: modeFor(c), dueAt: c.due.toISOString(),
-            card: {state: c.state, stability: c.stability, reps: c.reps, lapses: c.lapses},
+            kind: 'review' as const, lang: c.lang, mode: modeFor(c, isFunctionWord(def.examples)), dueAt: c.due.toISOString(),
+            card: {state: c.state, stability: c.stability, reps: c.reps, lapses: c.lapses, retrievability: r},
             definition: publicDefinition(def),
         }];
     });
@@ -253,17 +278,44 @@ async function getSession(req: FastifyRequest) {
         nativeLanguage, learningLanguages,
         items: interleave<SessionItem>(reviewItems, newItems).slice(0, limit),
         stats: {dueTotal, newLeft},
+        latency: await medianLatencies(database, uid),
     };
+}
+
+// Mediana Twojego czasu odpowiedzi (na znak) per rodzaj pytania — punkt odniesienia dla "szybko/wolno".
+async function medianLatencies(database: Db, uid: ObjectId): Promise<Record<string, number>> {
+    const rows = await database.collection<{ mode: string; latencyNorm?: number }>('srs_reviews')
+        .find({userId: uid, correct: true, hintLevel: 0, latencyNorm: {$gt: 0}}, {projection: {mode: 1, latencyNorm: 1}})
+        .sort({reviewedAt: -1}).limit(400).toArray();
+    const byMode = new Map<string, number[]>();
+    for (const r of rows) byMode.set(r.mode, [...(byMode.get(r.mode) ?? []), r.latencyNorm!]);
+    const out: Record<string, number> = {};
+    for (const [mode, values] of byMode) {
+        if (values.length < 8) continue;
+        const sorted = [...values].sort((a, b) => a - b);
+        out[mode] = sorted[Math.floor(sorted.length / 2)];
+    }
+    return out;
 }
 
 const reviewBody = z.object({
     definitionId: z.string(),
-    mode: z.enum(['learn', 'recognize', 'produce', 'cloze']),
-    rating: z.number().int().min(1).max(4).optional(),
+    mode: z.enum(['learn', 'recognize', 'produce', 'cloze', 'chunk']),
     correct: z.boolean().optional(),
-    hinted: z.boolean().default(false),
-    answer: z.string().max(200).optional(),
+    hintLevel: z.number().min(0).max(1).default(0),
+    answer: z.string().max(300).optional(),
+    expected: z.string().max(300).optional(),
     timeTakenMs: z.number().min(0).max(3_600_000).default(0),
+    // true = ta odpowiedź idzie do FSRS (pierwsza próba dnia albo zakończenie nauki nowego słowa)
+    commit: z.boolean().default(true),
+    // ocena narzucona przez sesję (np. nowe słowo: liczba błędów w sesji), inaczej liczona z odpowiedzi
+    rating: z.number().int().min(1).max(4).optional(),
+    // dane do późniejszej optymalizacji odstępów w sesji
+    sessionId: z.string().max(64).optional(),
+    attempt: z.number().int().min(0).max(1000).optional(),
+    gapCards: z.number().int().min(0).max(10_000).optional(),
+    gapMs: z.number().min(0).max(86_400_000).optional(),
+    variant: z.string().max(32).optional(),
 });
 
 async function postReview(req: FastifyRequest) {
@@ -273,31 +325,43 @@ async function postReview(req: FastifyRequest) {
     const definition = await database.collection<DefinitionDoc>('definitions').findOne({_id: new ObjectId(body.definitionId)});
     if (!definition) throw Object.assign(new Error('Definition not found'), {statusCode: 404});
 
-    const rating = body.rating ?? gradeFromAnswer(body.correct ?? false, body.hinted, body.timeTakenMs);
+    const answerLength = (body.expected ?? body.answer ?? definition.word).length;
+    const medians = await medianLatencies(database, uid);
+    const medianLatency = medians[body.mode] ?? DEFAULT_MEDIAN_LATENCY;
+    const score = body.correct === undefined ? null : scoreAnswer({
+        correct: body.correct, hintLevel: body.hintLevel, timeTakenMs: body.timeTakenMs, answerLength, medianLatency,
+    });
+    const rating = (body.rating ?? (score === null ? Rating.Good : ratingFromScore(score))) as Grade;
+
     const now = new Date();
     const cards = database.collection<CardDoc>('srs_cards');
     const existing = await cards.findOne({userId: uid, definitionId: body.definitionId});
-    const next = review(existing, rating as Grade, now);
-
-    const doc: Omit<CardDoc, 'createdAt'> = {
-        userId: uid, definitionId: body.definitionId, lang: definition.lang, word: definition.word, rank: definition.rank,
-        due: next.due, stability: next.stability, difficulty: next.difficulty, scheduled_days: next.scheduled_days, learning_steps: next.learning_steps, reps: next.reps, lapses: next.lapses,
-        state: next.state, last_review: next.last_review, updatedAt: now,
-    };
-    await cards.updateOne({userId: uid, definitionId: body.definitionId}, {$set: doc, $setOnInsert: {createdAt: now}}, {upsert: true});
+    let card: CardDoc | null = existing;
+    if (body.commit) {
+        const next = review(existing, rating, now);
+        const doc: Omit<CardDoc, 'createdAt'> = {
+            userId: uid, definitionId: body.definitionId, lang: definition.lang, word: definition.word, rank: definition.rank,
+            due: next.due, stability: next.stability, difficulty: next.difficulty, scheduled_days: next.scheduled_days,
+            learning_steps: next.learning_steps, reps: next.reps, lapses: next.lapses,
+            state: next.state, last_review: next.last_review, updatedAt: now,
+        };
+        await cards.updateOne({userId: uid, definitionId: body.definitionId}, {$set: doc, $setOnInsert: {createdAt: now}}, {upsert: true});
+        card = {...doc, createdAt: existing?.createdAt ?? now};
+    }
     await database.collection('srs_reviews').insertOne({
         userId: uid, definitionId: new ObjectId(body.definitionId), lang: definition.lang, word: definition.word,
-        mode: body.mode, rating, correct: body.correct ?? null, hinted: body.hinted, answer: body.answer ?? null,
-        timeTakenMs: body.timeTakenMs, stateBefore: existing?.state ?? State.New, stateAfter: next.state,
-        stabilityAfter: next.stability, dueAfter: next.due, reviewedAt: now,
+        mode: body.mode, correct: body.correct ?? null, hintLevel: body.hintLevel, answer: body.answer ?? null,
+        timeTakenMs: body.timeTakenMs, latencyNorm: body.correct ? normalizedLatency(body.timeTakenMs, answerLength) : null,
+        score, rating, committed: body.commit, medianLatency,
+        sessionId: body.sessionId ?? null, attempt: body.attempt ?? null, gapCards: body.gapCards ?? null,
+        gapMs: body.gapMs ?? null, variant: body.variant ?? null,
+        stateBefore: existing?.state ?? State.New, stateAfter: card?.state ?? State.New,
+        stabilityAfter: card?.stability ?? null, dueAfter: card?.due ?? null, reviewedAt: now,
     });
 
-    const inMs = next.due.getTime() - now.getTime();
     return {
-        rating,
-        card: {state: next.state, stability: next.stability, due: next.due.toISOString(), reps: next.reps, lapses: next.lapses},
-        // krok nauki: słowo ma wrócić jeszcze w tej sesji
-        againInSessionMs: inMs <= 15 * 60_000 ? Math.max(0, inMs) : null,
+        score, rating, committed: body.commit,
+        card: card ? {state: card.state, stability: card.stability, due: card.due.toISOString(), reps: card.reps, lapses: card.lapses} : null,
     };
 }
 
@@ -354,11 +418,43 @@ async function postCloze(req: FastifyRequest) {
     return exercise;
 }
 
+const chunksBody = z.object({definitionId: z.string()});
+
+// Słowo funkcyjne: zestaw typowych zwrotów (cache w ai_exercises), z przykładów gdy AI niedostępne.
+async function postChunks(req: FastifyRequest) {
+    const {definitionId} = chunksBody.parse(req.body);
+    const database = await db();
+    const user = await loadUser(database, userId(req));
+    const {nativeLanguage} = settingsOf(user);
+    const definition = await database.collection<DefinitionDoc>('definitions').findOne({_id: new ObjectId(definitionId)});
+    if (!definition) throw Object.assign(new Error('Definition not found'), {statusCode: 404});
+
+    const cache = database.collection('ai_exercises');
+    const cached = await cache.findOne({definitionId: definition._id, nativeLang: nativeLanguage, kind: 'chunks'});
+    if (cached) return {chunks: cached.exercise.chunks, source: 'ai'};
+    try {
+        const chunks = await generateChunks(definition.word, definition.lang, nativeLanguage);
+        if (!chunks.length) throw new Error('AI returned no usable chunks');
+        await cache.insertOne({definitionId: definition._id, nativeLang: nativeLanguage, kind: 'chunks', exercise: {chunks}, model: config.AI_MODEL, createdAt: new Date()});
+        return {chunks, source: 'ai'};
+    } catch (error) {
+        req.log.warn(error);
+        const chunks = definition.examples.flatMap((example) => {
+            const cloze = clozeFromExamples({...definition, examples: [example]}, nativeLanguage);
+            return cloze ? [{text: example[definition.lang], gapped: cloze.sentence, answer: cloze.answer, translation: cloze.translation}] : [];
+        });
+        if (!chunks.length) throw error;
+        return {chunks, source: 'examples', aiError: (error as Error).message};
+    }
+}
+
 const checkBody = z.object({
     definitionId: z.string(),
-    answer: z.string().max(200),
-    expected: z.string().max(200),
+    answer: z.string().max(300),
+    expected: z.string().max(300),
     prompt: z.string().max(500),
+    // form = odpowiedź w języku nauki (produce/cloze/chunk); meaning = znaczenie w języku ojczystym (recognize)
+    direction: z.enum(['form', 'meaning']).default('form'),
 });
 
 async function postCheck(req: FastifyRequest) {
@@ -375,12 +471,30 @@ async function postCheck(req: FastifyRequest) {
     const definition = await database.collection<DefinitionDoc>('definitions').findOne({_id: new ObjectId(body.definitionId)});
     if (!definition) throw Object.assign(new Error('Definition not found'), {statusCode: 404});
     try {
-        const verdict = await judgeAnswer({lang: definition.lang, nativeLang: nativeLanguage, expected: body.expected, answer: body.answer, prompt: body.prompt});
+        const verdict = body.direction === 'meaning'
+            ? await judgeMeaning({
+                lang: definition.lang, nativeLang: nativeLanguage, word: definition.word, expected: body.expected,
+                definition: definition.definition[nativeLanguage] ?? '', answer: body.answer,
+            })
+            : await judgeAnswer({lang: definition.lang, nativeLang: nativeLanguage, expected: body.expected, answer: body.answer, prompt: body.prompt});
         return {...verdict, by: 'ai'};
     } catch (error) {
         req.log.warn(error);
         return {correct: false, feedback: '', correctForm: body.expected, by: 'fallback', aiError: (error as Error).message};
     }
+}
+
+const transcribeBody = z.object({
+    audio: z.string().max(15_000_000), // base64
+    mime: z.string().max(100).default('audio/webm'),
+    lang: langSchema,
+});
+
+async function postTranscribe(req: FastifyRequest) {
+    const body = transcribeBody.parse(req.body);
+    userId(req);
+    const text = await transcribe(Buffer.from(body.audio, 'base64'), body.mime, body.lang);
+    return {text};
 }
 
 async function getStats(req: FastifyRequest) {
@@ -403,7 +517,7 @@ async function getStats(req: FastifyRequest) {
         }},
     ]).toArray();
     const reviewsToday = await database.collection('srs_reviews').countDocuments({userId: uid, reviewedAt: {$gte: today}});
-    const correctToday = await database.collection('srs_reviews').countDocuments({userId: uid, reviewedAt: {$gte: today}, rating: {$gte: Rating.Hard}});
+    const correctToday = await database.collection('srs_reviews').countDocuments({userId: uid, reviewedAt: {$gte: today}, correct: true});
     return {languages: perLang.map(({_id, ...rest}) => ({lang: _id, ...rest})), reviewsToday, correctToday};
 }
 
@@ -426,6 +540,8 @@ export function registerV2(server: FastifyInstance) {
     server.get('/v2/session', PROTECTED, wrap(getSession));
     server.post('/v2/review', PROTECTED, wrap(postReview));
     server.post('/v2/exercise/cloze', PROTECTED, wrap(postCloze));
+    server.post('/v2/exercise/chunks', PROTECTED, wrap(postChunks));
     server.post('/v2/check', PROTECTED, wrap(postCheck));
+    server.post('/v2/transcribe', PROTECTED, wrap(postTranscribe));
     server.get('/v2/stats', PROTECTED, wrap(getStats));
 }

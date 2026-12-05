@@ -1,17 +1,16 @@
-// Planowanie powtórek dla v2: FSRS (ts-fsrs) na karcie per (użytkownik, definicja).
+// Planowanie powtórek dla v2: FSRS (ts-fsrs) decyduje, którego dnia słowo wraca.
+// Powroty w obrębie jednej sesji (pozycja w kolejce) liczy frontend — tu tylko dni.
 import type {ObjectId} from 'mongodb';
 import {createEmptyCard, fsrs, generatorParameters, Rating, State, type Card, type Grade} from 'ts-fsrs';
 
 export {Rating, State};
 
-// 90% szans na przypomnienie w dniu powtórki; krótkie kroki nauki, żeby nowe słowo wróciło jeszcze w tej sesji
+// 90% szans na przypomnienie w dniu powtórki. Bez kroków krótkoterminowych: sesja ma własną kolejkę.
 export const scheduler = fsrs(generatorParameters({
     request_retention: 0.9,
     maximum_interval: 365 * 3,
     enable_fuzz: true,
-    enable_short_term: true,
-    learning_steps: ['1m', '6m'],
-    relearning_steps: ['6m'],
+    enable_short_term: false,
 }));
 
 export interface CardDoc {
@@ -52,18 +51,55 @@ export function review(doc: CardDoc | null, rating: Grade, now: Date): Card {
     return scheduler.next(toFsrsCard(doc, now), now, rating).card;
 }
 
-// Jaki rodzaj pytania: im lepiej słowo siedzi w pamięci, tym trudniejsze przywoływanie (desirable difficulty)
-export type ReviewMode = 'recognize' | 'produce' | 'cloze';
+export function retrievability(doc: CardDoc, now: Date): number {
+    return scheduler.retrievability(toFsrsCard(doc, now), now);
+}
 
-export function modeFor(doc: CardDoc): ReviewMode {
-    if (doc.state === State.Learning || doc.state === State.Relearning || doc.stability < 2) return 'recognize';
-    if (doc.stability < 7) return 'produce';
+// Słowa funkcyjne (que, de, a, the, в…) nie mają jednego tłumaczenia — ćwiczymy je w zwrotach, nie jako fiszki.
+const FUNCTION_POS = /(preposition|conjunction|article|pronoun|determiner|particle|auxiliary)/i;
+
+export function isFunctionWord(examples: { part_of_speech?: string }[]): boolean {
+    const pos = examples[0]?.part_of_speech ?? '';
+    return FUNCTION_POS.test(pos);
+}
+
+// Rodzaj przywołania: im lepiej słowo siedzi, tym trudniejsze (desirable difficulty).
+// recognize = widzisz słowo i podajesz znaczenie; produce = z tłumaczenia podajesz słowo; cloze = luka w zdaniu.
+export type ReviewMode = 'recognize' | 'produce' | 'cloze' | 'chunk';
+
+export function modeFor(doc: Pick<CardDoc, 'stability' | 'state'>, functionWord: boolean): ReviewMode {
+    if (functionWord) return 'chunk';
+    if (doc.state !== State.Review || doc.stability < 3) return 'recognize';
+    if (doc.stability < 10) return 'produce';
     return 'cloze';
 }
 
-// Ocena z odpowiedzi wpisanej: poprawna i szybka = Good/Easy, z podpowiedzią = Hard, błędna = Again
-export function gradeFromAnswer(correct: boolean, hinted: boolean, timeTakenMs: number): Grade {
-    if (!correct) return Rating.Again;
-    if (hinted) return Rating.Hard;
-    return timeTakenMs < 4000 ? Rating.Easy : Rating.Good;
+// ---- Ocena odpowiedzi: poprawność × podpowiedzi × czas (jak w wersji Vue, z czasem względnym) ----
+
+// Czas "na znak" — dłuższe słowo pisze się dłużej, więc normalizujemy.
+export function normalizedLatency(timeTakenMs: number, answerLength: number): number {
+    return timeTakenMs / (1 + 0.1 * Math.max(0, answerLength));
+}
+
+export const DEFAULT_MEDIAN_LATENCY = 5000; // ms, zanim zbierzemy dane użytkownika
+
+/**
+ * Ciągła ocena 0–1.
+ * - zła odpowiedź = 0
+ * - podpowiedź obniża (hintLevel 0–1)
+ * - czas względem Twojej mediany: szybciej niż zwykle ≈ 1, typowo ≈ 0.9, 2.5× wolniej ≈ 0.5
+ */
+export function scoreAnswer(p: { correct: boolean; hintLevel: number; timeTakenMs: number; answerLength: number; medianLatency: number }): number {
+    if (!p.correct) return 0;
+    const ratio = normalizedLatency(p.timeTakenMs, p.answerLength) / Math.max(500, p.medianLatency);
+    const timeFactor = Math.min(1, Math.max(0.45, 1.15 - 0.25 * ratio));
+    const hintFactor = 1 - 0.7 * Math.min(1, Math.max(0, p.hintLevel));
+    return Math.round(timeFactor * hintFactor * 1000) / 1000;
+}
+
+export function ratingFromScore(score: number): Grade {
+    if (score <= 0) return Rating.Again;
+    if (score < 0.55) return Rating.Hard;
+    if (score < 0.95) return Rating.Good;
+    return Rating.Easy;
 }

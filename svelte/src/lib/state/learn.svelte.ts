@@ -1,57 +1,130 @@
-import { api, type ReviewResult, type SessionItem, type SessionResponse, type Stats } from './api';
+import { api, type AnswerMode, type AnswerPayload, type Mode, type ReviewResult, type SessionItem, type SessionResponse, type Stats } from './api';
 
-interface Queued extends SessionItem {
-	readyAt: number; // ms; słowa w kroku nauki wracają dopiero po chwili
-	key: string;
+// ---------------------------------------------------------------------------
+// Sesja nauki: dwa poziomy planowania.
+//  - FSRS (API) decyduje, KTÓREGO DNIA słowo wraca.
+//  - Ta kolejka decyduje, KIEDY W TEJ SESJI słowo wraca: po ilu innych kartach.
+//
+// Odstęp w kartach rośnie zależnie od tego, jak poszła odpowiedź (ocena 0–1 z API:
+// poprawność × podpowiedzi × czas względem Twojej mediany). Szybko i dobrze → ×3,
+// dobrze → ×2, wolno → ×1.5, z podpowiedzią → bez zmian, błąd → wraca za 2 karty.
+//
+// Nowe słowo kończy sesję po 3 dobrych odpowiedziach z rzędu; słowo z poprzednich dni
+// po 1 dobrej (albo 2 z rzędu po błędzie). Do FSRS idzie pierwsza próba dnia
+// (powtórki) albo podsumowanie sesji (nowe słowa: 0 błędów = Good, 1 = Hard, więcej = Again).
+// ---------------------------------------------------------------------------
+
+const NEW_WORD_STREAK = 3;
+const RELEARN_STREAK = 2;
+const FIRST_GAP = 2;
+const WRONG_GAP = 2;
+const VARIANT = 'mult-3/2/1.5/1';
+
+export function gapMultiplier(score: number): number {
+	if (score >= 0.95) return 3;
+	if (score >= 0.75) return 2;
+	if (score >= 0.5) return 1.5;
+	return 1;
 }
 
-// Jedna sesja: nowe słowa i powtórki z kilku języków przemieszane przez API.
-// Słowo w kroku nauki (np. "za 1 min") wraca do kolejki jeszcze w tej sesji.
+export interface Entry {
+	key: string;
+	item: SessionItem;
+	mode: Mode;
+	isNew: boolean;
+	committed: boolean; // FSRS już dziś zaktualizowany
+	streak: number;
+	attempts: number;
+	errors: number;
+	gap: number;
+	shownAtIndex: number | null; // numer karty w sesji, gdy była ostatnio pokazana
+	shownAt: number | null;
+}
+
+// Słowa łatwe do pomylenia nie powinny iść jedno po drugim (perro/pero, быть/бить)
+function levenshtein(a: string, b: string): number {
+	const dp = Array.from({ length: b.length + 1 }, (_, i) => i);
+	for (let i = 1; i <= a.length; i++) {
+		let prev = dp[0];
+		dp[0] = i;
+		for (let j = 1; j <= b.length; j++) {
+			const tmp = dp[j];
+			dp[j] = Math.min(dp[j] + 1, dp[j - 1] + 1, prev + (a[i - 1] === b[j - 1] ? 0 : 1));
+			prev = tmp;
+		}
+	}
+	return dp[b.length];
+}
+
+function base(word: string): string {
+	return word.toLowerCase().normalize('NFD').replace(/[̀-ͯ]/g, '');
+}
+
+export function confusable(a: string, b: string): boolean {
+	const x = base(a);
+	const y = base(b);
+	if (x === y) return true;
+	if (Math.min(x.length, y.length) < 3) return false;
+	return levenshtein(x, y) <= (Math.max(x.length, y.length) >= 6 ? 2 : 1);
+}
+
+// Kolejność trybów dla nowego słowa: rozpoznanie → przywołanie → zdanie z luką
+function newWordMode(entry: Entry): AnswerMode {
+	if (entry.item.definition.functionWord) return 'chunk';
+	return (['recognize', 'produce', 'cloze'] as const)[Math.min(entry.streak, 2)];
+}
+
 class LearnState {
-	queue = $state<Queued[]>([]);
+	queue = $state<Entry[]>([]);
 	loading = $state(false);
 	error = $state<string | null>(null);
 	done = $state(false);
 	reviewedThisSession = $state(0);
 	correctThisSession = $state(0);
+	finishedThisSession = $state(0);
 	dueTotal = $state(0);
-	now = $state(Date.now());
+	private lastShown = $state<{ word: string; lang: string } | null>(null);
+	private shownCount = 0;
 	private seq = 0;
-	private timer: ReturnType<typeof setInterval> | null = null;
+	private sessionId = crypto.randomUUID();
 
-	get current(): Queued | null {
-		if (!this.queue.length) return null;
-		const ready = this.queue.find((q) => q.readyAt <= this.now);
-		// nic gotowego: pokaż najbliższe zamiast kazać czekać (jak "learn ahead" w Anki)
-		return ready ?? [...this.queue].sort((a, b) => a.readyAt - b.readyAt)[0];
+	// pierwsza z kilku najbliższych kart, która nie myli się z poprzednią i (jeśli się da) jest w innym języku
+	get current(): Entry | null {
+		const head = this.queue.slice(0, 4);
+		if (!head.length) return null;
+		const last = this.lastShown;
+		if (!last) return head[0];
+		const ok = (e: Entry) => !confusable(e.item.definition.word, last.word);
+		return head.find((e) => ok(e) && e.item.lang !== last.lang) ?? head.find(ok) ?? head[0];
 	}
 
-	get waiting(): number {
-		return this.queue.filter((q) => q.readyAt > this.now).length;
+	needed(entry: Entry): number {
+		if (entry.isNew) return NEW_WORD_STREAK;
+		return entry.errors > 0 ? RELEARN_STREAK : 1;
 	}
 
 	start() {
-		this.timer ??= setInterval(() => (this.now = Date.now()), 5000);
 		if (!this.queue.length) void this.fetchMore();
 	}
 
-	stop() {
-		if (this.timer) clearInterval(this.timer);
-		this.timer = null;
-	}
+	stop() {}
 
 	async fetchMore() {
 		if (this.loading) return;
 		this.loading = true;
 		this.error = null;
 		try {
-			const res = await api<SessionResponse>('/v2/session?limit=20');
+			const exclude = this.queue.map((e) => e.item.definition.id).join(',');
+			const pendingByLang = new Map<string, number>();
+			for (const e of this.queue) if (e.isNew && !e.committed) pendingByLang.set(e.item.lang, (pendingByLang.get(e.item.lang) ?? 0) + 1);
+			const pending = [...pendingByLang].map(([l, n]) => `${l}:${n}`).join(',');
+			const res = await api<SessionResponse>(`/v2/session?limit=20&exclude=${encodeURIComponent(exclude)}&pending=${encodeURIComponent(pending)}`);
 			this.dueTotal = res.stats.dueTotal;
-			const have = new Set(this.queue.map((q) => q.definition.id));
-			const fresh = res.items.filter((i) => !have.has(i.definition.id)).map((i) => this.wrap(i, 0));
-			this.now = Date.now();
+			const have = new Set(this.queue.map((e) => e.item.definition.id));
+			const fresh = res.items.filter((i) => !have.has(i.definition.id)).map((i) => this.wrap(i));
 			this.queue = [...this.queue, ...fresh];
 			this.done = this.queue.length === 0;
+			void this.prefetch(fresh);
 		} catch (e) {
 			this.error = e instanceof Error ? e.message : String(e);
 		} finally {
@@ -59,32 +132,134 @@ class LearnState {
 		}
 	}
 
-	private wrap(item: SessionItem, readyAt: number): Queued {
-		return { ...item, readyAt, key: `${item.definition.id}:${this.seq++}` };
+	// zwroty dla słów funkcyjnych generuje AI (kilka sekund) — robimy to zawczasu, API trzyma je w cache
+	private async prefetch(entries: Entry[]) {
+		for (const e of entries) {
+			if (!e.item.definition.functionWord) continue;
+			await api('/v2/exercise/chunks', { method: 'POST', body: { definitionId: e.item.definition.id } }).catch(() => undefined);
+		}
 	}
 
-	async answer(
-		item: Queued,
-		payload: { rating?: number; correct?: boolean; hinted?: boolean; answer?: string; timeTakenMs: number }
-	): Promise<ReviewResult> {
+	private wrap(item: SessionItem): Entry {
+		return {
+			key: `${item.definition.id}:${this.seq++}`,
+			item,
+			mode: item.mode,
+			isNew: item.kind === 'new',
+			committed: false,
+			streak: 0,
+			attempts: 0,
+			errors: 0,
+			gap: FIRST_GAP,
+			shownAtIndex: null,
+			shownAt: null
+		};
+	}
+
+	private take(entry: Entry): Entry[] {
+		this.shownCount++;
+		this.lastShown = { word: entry.item.definition.word, lang: entry.item.lang };
+		return this.queue.filter((e) => e.key !== entry.key);
+	}
+
+	private reinsert(rest: Entry[], entry: Entry, position: number) {
+		const at = Math.min(position, rest.length);
+		entry.shownAtIndex = this.shownCount;
+		entry.shownAt = Date.now();
+		this.queue = [...rest.slice(0, at), entry, ...rest.slice(at)];
+	}
+
+	private afterChange() {
+		if (this.queue.length < 6) void this.fetchMore();
+	}
+
+	// Karta "nowe słowo": "Got it" = zaczynamy ćwiczyć, "Already know it" = od razu do FSRS jako Easy
+	async learned(entry: Entry, alreadyKnown: boolean): Promise<void> {
+		if (alreadyKnown) {
+			await api<ReviewResult>('/v2/review', {
+				method: 'POST',
+				body: { definitionId: entry.item.definition.id, mode: 'learn', commit: true, rating: 4, sessionId: this.sessionId, attempt: 0 }
+			});
+			this.queue = this.take(entry);
+			this.finishedThisSession++;
+		} else {
+			const rest = this.take(entry);
+			const next: Entry = { ...entry, mode: newWordMode(entry), gap: FIRST_GAP };
+			this.reinsert(rest, next, FIRST_GAP);
+		}
+		this.afterChange();
+	}
+
+	async answer(entry: Entry, p: AnswerPayload): Promise<ReviewResult> {
+		const attempts = entry.attempts + 1;
+		const streak = p.correct ? entry.streak + 1 : 0;
+		const errors = entry.errors + (p.correct ? 0 : 1);
+		const graduates = p.correct && streak >= (entry.isNew ? NEW_WORD_STREAK : errors > 0 ? RELEARN_STREAK : 1);
+
+		// do FSRS: powtórka → pierwsza próba dnia; nowe słowo → przy zakończeniu, z oceną za całą sesję
+		let commit = false;
+		let rating: number | undefined;
+		if (!entry.isNew && !entry.committed) commit = true;
+		if (entry.isNew && graduates) {
+			commit = true;
+			rating = errors === 0 ? 3 : errors === 1 ? 2 : 1;
+		}
+
 		const res = await api<ReviewResult>('/v2/review', {
 			method: 'POST',
-			body: { definitionId: item.definition.id, mode: item.mode, ...payload }
+			body: {
+				definitionId: entry.item.definition.id,
+				mode: entry.mode,
+				correct: p.correct,
+				hintLevel: p.hintLevel,
+				answer: p.answer,
+				expected: p.expected,
+				timeTakenMs: p.timeTakenMs,
+				commit,
+				rating,
+				sessionId: this.sessionId,
+				attempt: attempts,
+				gapCards: entry.shownAtIndex === null ? undefined : this.shownCount - entry.shownAtIndex,
+				gapMs: entry.shownAt === null ? undefined : Date.now() - entry.shownAt,
+				variant: VARIANT
+			}
 		});
+
 		this.reviewedThisSession++;
-		if (res.rating >= 2) this.correctThisSession++;
-		this.queue = this.queue.filter((q) => q.key !== item.key);
-		if (res.againInSessionMs !== null) {
-			// wraca jako test rozpoznania po kroku nauki
-			this.queue = [...this.queue, this.wrap({ ...item, kind: 'review', mode: 'recognize' }, Date.now() + res.againInSessionMs)];
-			this.now = Date.now();
+		if (p.correct) this.correctThisSession++;
+		const rest = this.take(entry);
+
+		if (graduates) {
+			this.queue = rest;
+			this.finishedThisSession++;
+		} else {
+			const score = res.score ?? 0;
+			const gap = p.correct ? Math.max(FIRST_GAP, Math.round(entry.gap * gapMultiplier(score))) : WRONG_GAP;
+			const next: Entry = {
+				...entry,
+				attempts,
+				streak,
+				errors,
+				gap,
+				committed: entry.committed || commit,
+				// po błędzie łatwiejsze pytanie; nowe słowo idzie dalej ścieżką rozpoznanie → przywołanie → luka
+				mode: entry.item.definition.functionWord
+					? 'chunk'
+					: !p.correct
+						? 'recognize'
+						: entry.isNew
+							? newWordMode({ ...entry, streak })
+							: entry.item.mode
+			};
+			this.reinsert(rest, next, gap);
 		}
-		if (this.queue.length < 4) void this.fetchMore();
+		this.afterChange();
 		return res;
 	}
 
-	skip(item: Queued) {
-		this.queue = [...this.queue.filter((q) => q.key !== item.key), { ...item, readyAt: Date.now() + 60_000 }];
+	skip(entry: Entry) {
+		const rest = this.queue.filter((e) => e.key !== entry.key);
+		this.queue = [...rest, entry];
 	}
 
 	reset() {
@@ -92,6 +267,9 @@ class LearnState {
 		this.done = false;
 		this.reviewedThisSession = 0;
 		this.correctThisSession = 0;
+		this.finishedThisSession = 0;
+		this.lastShown = null;
+		this.sessionId = crypto.randomUUID();
 	}
 }
 

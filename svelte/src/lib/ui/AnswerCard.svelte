@@ -1,0 +1,241 @@
+<script lang="ts">
+	import { api, errorMessage, type AnswerMode, type AnswerPayload, type Chunk, type Chunks, type Cloze, type Definition, type Verdict } from '../state/api';
+	import type { Lang } from '../langs';
+	import LangBadge from './LangBadge.svelte';
+	import Speak from './Speak.svelte';
+	import WordImage from './WordImage.svelte';
+	import Kbd from './Kbd.svelte';
+	import Mic from './Mic.svelte';
+
+	// Każde pytanie wymaga odpowiedzi (wpisanej albo powiedzianej) — bez samooceny.
+	// recognize: słowo → znaczenie po polsku; produce: znaczenie → słowo; cloze: luka w zdaniu; chunk: luka w typowym zwrocie.
+	let {
+		definition,
+		native,
+		mode,
+		streak,
+		needed,
+		onanswer
+	}: {
+		definition: Definition;
+		native: Lang;
+		mode: AnswerMode;
+		streak: number;
+		needed: number;
+		onanswer: (p: AnswerPayload) => Promise<unknown>;
+	} = $props();
+
+	let cloze = $state<Cloze | null>(null);
+	let chunk = $state<Chunk | null>(null);
+	let chunkSource = $state<Chunks | null>(null);
+	let loadError = $state<string | null>(null);
+	let answer = $state('');
+	let hints = $state(0);
+	let checking = $state(false);
+	let sending = $state(false);
+	let verdict = $state<Verdict | null>(null);
+	let checkError = $state<string | null>(null);
+	let sendError = $state<string | null>(null);
+	let input: HTMLInputElement | undefined = $state();
+	let startedAt = Date.now();
+	let answeredAt = 0;
+
+	const example = $derived(definition.examples[0]);
+	const answerLang = $derived<Lang>(mode === 'recognize' ? native : definition.lang);
+	const ready = $derived(mode === 'cloze' ? Boolean(cloze) : mode === 'chunk' ? Boolean(chunk) : true);
+	const expected = $derived(
+		mode === 'recognize'
+			? (definition.translation[native] ?? '')
+			: mode === 'cloze'
+				? (cloze?.answer ?? definition.word)
+				: mode === 'chunk'
+					? (chunk?.answer ?? definition.word)
+					: definition.word
+	);
+	const promptText = $derived(
+		mode === 'recognize'
+			? definition.word
+			: mode === 'cloze'
+				? (cloze?.sentence ?? '')
+				: mode === 'chunk'
+					? (chunk?.gapped ?? '')
+					: `${definition.translation[native]} — ${definition.definition[native]}`
+	);
+	const hintLevel = $derived(Math.min(1, hints * 0.35));
+	// podpowiedź: najpierw obraz i kontekst, potem coraz więcej liter
+	const letters = $derived(hints < 1 ? '' : expected.slice(0, Math.max(1, Math.ceil(expected.length * (hints === 1 ? 0.2 : 0.5)))) + '…');
+	const label = $derived(
+		{ recognize: 'what does it mean?', produce: 'say it in', cloze: 'fill the gap', chunk: 'complete the phrase' }[mode]
+	);
+
+	$effect(() => {
+		const id = definition.id;
+		cloze = null;
+		chunk = null;
+		loadError = null;
+		if (mode === 'cloze') {
+			api<Cloze>('/v2/exercise/cloze', { method: 'POST', body: { definitionId: id } })
+				.then((c) => {
+					cloze = c;
+					startedAt = Date.now();
+				})
+				.catch((e) => (loadError = errorMessage(e)));
+		} else if (mode === 'chunk') {
+			api<Chunks>('/v2/exercise/chunks', { method: 'POST', body: { definitionId: id } })
+				.then((c) => {
+					chunkSource = c;
+					chunk = c.chunks[Math.floor(Math.random() * c.chunks.length)] ?? null;
+					if (!chunk) loadError = 'No phrases for this word';
+					startedAt = Date.now();
+				})
+				.catch((e) => (loadError = errorMessage(e)));
+		}
+	});
+
+	$effect(() => {
+		if (input && ready && !verdict) input.focus();
+	});
+
+	async function check() {
+		if (checking || verdict || !ready) return;
+		checking = true;
+		checkError = null;
+		answeredAt ||= Date.now();
+		try {
+			verdict = await api<Verdict>('/v2/check', {
+				method: 'POST',
+				body: { definitionId: definition.id, answer, expected, prompt: promptText, direction: mode === 'recognize' ? 'meaning' : 'form' }
+			});
+		} catch (e) {
+			checkError = errorMessage(e);
+		} finally {
+			checking = false;
+		}
+	}
+
+	async function submit(correct: boolean) {
+		if (sending) return;
+		sending = true;
+		sendError = null;
+		try {
+			await onanswer({ correct, hintLevel, answer, expected, timeTakenMs: (answeredAt || Date.now()) - startedAt });
+		} catch (e) {
+			sendError = errorMessage(e);
+			sending = false;
+		}
+	}
+
+	function onkeydown(e: KeyboardEvent) {
+		if (e.key !== 'Enter') return;
+		e.preventDefault();
+		if (!verdict) void check();
+		else void submit(verdict.correct);
+	}
+
+	function spoken(text: string) {
+		answer = text;
+		void check();
+	}
+</script>
+
+<svelte:window onkeydown={(e) => verdict && e.key === 'Enter' && !(e.target instanceof HTMLInputElement) && submit(verdict.correct)} />
+
+<article class="space-y-4">
+	<div class="flex items-center justify-between gap-2">
+		<span class="label-caps">{label}{#if mode === 'produce'} <LangBadge lang={definition.lang} label={false} />{/if}</span>
+		<span class="flex items-center gap-2">
+			<span class="flex gap-1" title="Correct in a row: {streak}/{needed}">
+				{#each Array(needed) as _, i (i)}<span class="h-1.5 w-4 rounded-full {i < streak ? 'bg-ok' : 'bg-line'}"></span>{/each}
+			</span>
+			<LangBadge lang={definition.lang} />
+		</span>
+	</div>
+
+	{#if !ready && !loadError}
+		<div class="h-16 animate-pulse rounded-md bg-sunken"></div>
+	{:else if loadError}
+		<p class="rounded-md border border-bad/40 bg-bad-soft px-3 py-2 text-sm text-bad">Could not build the exercise: {loadError}</p>
+	{:else if mode === 'recognize'}
+		<div class="flex items-center gap-2">
+			<h2 class="text-3xl font-semibold tracking-tight">{definition.word}</h2>
+			<Speak lang={definition.lang} text={definition.word} />
+		</div>
+		{#if hints >= 1 && example}<p class="text-muted">{example[definition.lang]}</p>{/if}
+	{:else if mode === 'produce'}
+		<p class="text-2xl text-accent-ink">{definition.translation[native]}</p>
+		<p class="text-muted">{definition.definition[native]}</p>
+	{:else if mode === 'cloze' && cloze}
+		<p class="text-2xl leading-snug">{cloze.sentence}</p>
+		<p class="text-sm text-faint">{cloze.translation}</p>
+		{#if cloze.source === 'examples'}<p class="font-mono text-[11px] text-faint" title={cloze.aiError}>offline exercise (AI unavailable)</p>{/if}
+	{:else if mode === 'chunk' && chunk}
+		<p class="text-2xl leading-snug">{chunk.gapped}</p>
+		<p class="text-sm text-faint">{chunk.translation}</p>
+		{#if chunkSource?.source === 'examples'}<p class="font-mono text-[11px] text-faint" title={chunkSource.aiError}>offline exercise (AI unavailable)</p>{/if}
+	{/if}
+
+	{#if hints >= 1 && !verdict && mode !== 'chunk'}<WordImage prompt={example?.image_prompt} />{/if}
+
+	{#if !loadError}
+		<div class="flex gap-2">
+			<input
+				bind:this={input}
+				bind:value={answer}
+				{onkeydown}
+				disabled={Boolean(verdict) || checking || !ready}
+				class="field h-10 text-base"
+				placeholder={letters || (mode === 'recognize' ? `meaning in ${native.toUpperCase()}…` : `type in ${definition.lang.toUpperCase()}…`)}
+				autocomplete="off"
+				autocapitalize="off"
+				spellcheck="false"
+				lang={answerLang}
+			/>
+			{#if !verdict}
+				<Mic lang={answerLang} onresult={spoken} disabled={checking || !ready} />
+				<button class="btn h-10" onclick={() => (hints = Math.min(2, hints + 1))} disabled={hints >= 2} title="Hint — lowers the score">hint</button>
+				<button class="btn-primary h-10" onclick={check} disabled={checking || !ready}>{checking ? '…' : 'Check'}<Kbd k="⏎" /></button>
+			{/if}
+		</div>
+	{/if}
+
+	{#if checkError}
+		<p class="rounded-md border border-bad/40 bg-bad-soft px-3 py-2 text-sm text-bad">Check failed: {checkError}</p>
+		<div class="flex gap-2">
+			<button class="btn flex-1" onclick={() => submit(false)}>I was wrong</button>
+			<button class="btn flex-1" onclick={() => submit(true)}>I was right</button>
+		</div>
+	{/if}
+
+	{#if verdict}
+		<div class="space-y-2 rounded-md border p-3 {verdict.correct ? 'border-ok/40 bg-ok-soft' : 'border-bad/40 bg-bad-soft'}">
+			<div class="flex flex-wrap items-center gap-2">
+				<span class="font-semibold {verdict.correct ? 'text-ok' : 'text-bad'}">{verdict.correct ? 'Correct' : 'Not quite'}</span>
+				<span class="font-mono">{verdict.correctForm}</span>
+				{#if answerLang === definition.lang}<Speak lang={definition.lang} text={verdict.correctForm} />{/if}
+			</div>
+			{#if verdict.feedback}<p class="text-sm">{verdict.feedback}</p>{/if}
+			{#if verdict.by === 'fallback'}<p class="font-mono text-[11px] text-faint" title={verdict.aiError}>checked without AI (AI unavailable)</p>{/if}
+		</div>
+		<!-- po odpowiedzi: pełny obraz słowa, żeby utrwalić połączenie -->
+		<div class="space-y-1 rounded-md border border-line-soft bg-sunken p-3 text-sm">
+			<div class="flex items-center gap-2">
+				<span class="text-base font-semibold">{definition.word}</span>
+				<Speak lang={definition.lang} text={definition.word} />
+				<span class="text-accent-ink">{definition.translation[native]}</span>
+			</div>
+			{#if mode === 'chunk' && chunk}
+				<div class="flex items-center gap-2"><span>{chunk.text}</span><Speak lang={definition.lang} text={chunk.text} label="Play phrase" /></div>
+			{:else if example}
+				<div class="flex items-center gap-2"><span>{example[definition.lang]}</span><Speak lang={definition.lang} text={example[definition.lang]} label="Play example" /></div>
+				<p class="text-faint">{example[native]}</p>
+			{/if}
+		</div>
+		{#if sendError}<p class="rounded-md border border-bad/40 bg-bad-soft px-3 py-2 text-sm text-bad">Could not save the answer: {sendError}</p>{/if}
+		<div class="flex gap-2">
+			{#if !verdict.correct}
+				<button class="btn" onclick={() => submit(true)} disabled={sending} title="Count it as correct">I was right</button>
+			{/if}
+			<button class="btn-primary flex-1" onclick={() => submit(verdict!.correct)} disabled={sending}>Next<Kbd k="⏎" /></button>
+		</div>
+	{/if}
+</article>

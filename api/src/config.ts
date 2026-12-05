@@ -26,6 +26,7 @@ export const serverVariables = z.object({
     // v2 (svelte.lexidrift.com): ćwiczenia i ocena odpowiedzi przez AI
     OPENAI_API_KEY: z.string().default(''),
     AI_MODEL: z.string().default('gpt-4o-mini'),
+    TRANSCRIBE_MODEL: z.string().default('gpt-4o-mini-transcribe'),
     LEXIFY_URL: z.string().default('https://lexify.lexidrift.com'),
 });
 

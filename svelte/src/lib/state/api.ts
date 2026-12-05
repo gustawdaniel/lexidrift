@@ -60,16 +60,18 @@ export interface Definition {
 	translation: Record<Lang, string>;
 	definition: Record<Lang, string>;
 	examples: ({ part_of_speech: string; image_prompt: string } & Record<Lang, string>)[];
+	functionWord: boolean;
 }
 
-export type Mode = 'learn' | 'recognize' | 'produce' | 'cloze';
+export type Mode = 'learn' | 'recognize' | 'produce' | 'cloze' | 'chunk';
+export type AnswerMode = Exclude<Mode, 'learn'>;
 
 export interface SessionItem {
 	kind: 'new' | 'review';
 	lang: Lang;
 	mode: Mode;
 	dueAt?: string;
-	card?: { state: number; stability: number; reps: number; lapses: number };
+	card?: { state: number; stability: number; reps: number; lapses: number; retrievability: number };
 	definition: Definition;
 }
 
@@ -78,6 +80,7 @@ export interface SessionResponse {
 	learningLanguages: Lang[];
 	items: SessionItem[];
 	stats: { dueTotal: number; newLeft: Record<string, number> };
+	latency: Record<string, number>;
 }
 
 export interface Me {
@@ -91,9 +94,32 @@ export interface Me {
 }
 
 export interface ReviewResult {
+	score: number | null;
 	rating: number;
-	card: { state: number; stability: number; due: string; reps: number; lapses: number };
-	againInSessionMs: number | null;
+	committed: boolean;
+	card: { state: number; stability: number; due: string; reps: number; lapses: number } | null;
+}
+
+export interface Chunk {
+	text: string;
+	gapped: string;
+	answer: string;
+	translation: string;
+}
+
+export interface Chunks {
+	chunks: Chunk[];
+	source: 'ai' | 'examples';
+	aiError?: string;
+}
+
+// co karta z odpowiedzią przekazuje do kolejki
+export interface AnswerPayload {
+	correct: boolean;
+	hintLevel: number;
+	answer: string;
+	expected: string;
+	timeTakenMs: number;
 }
 
 export interface Cloze {

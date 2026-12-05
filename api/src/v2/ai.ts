@@ -71,3 +71,59 @@ export function quickMatch(answer: string, expected: string): boolean {
     if (!a) return false;
     return expected.split(/[,/;]/).map(normalize).filter(Boolean).includes(a);
 }
+
+// Rozpoznanie: uczeń widzi słowo w języku nauki i podaje znaczenie w swoim języku.
+export async function judgeMeaning(params: {
+    lang: string; nativeLang: string; word: string; expected: string; definition: string; answer: string;
+}): Promise<AnswerVerdict> {
+    return chatJson<AnswerVerdict>(
+        'You are a precise but kind language tutor. Reply with JSON only.',
+        `The learner saw the ${langName(params.lang)} word "${params.word}" and had to give its meaning in ${langName(params.nativeLang)}.
+Reference translation: "${params.expected}" (definition: ${params.definition}).
+Learner answered: "${params.answer}".
+Accept synonyms, close paraphrases, other common meanings of the word, diminutives, different grammatical form or word order, and small typos. Reject answers with a different meaning, too vague answers, or answers in the wrong language.
+Return JSON: {"correct": true|false, "feedback": "<max 2 short sentences in ${langName(params.nativeLang)}; if wrong explain the difference or give a memory hook; empty if perfect>", "correctForm": "<best ${langName(params.nativeLang)} translation>"}.`,
+    );
+}
+
+export interface Chunk {
+    text: string;         // zwrot w języku nauki ze słowem
+    gapped: string;       // ten sam zwrot z "___" zamiast słowa
+    answer: string;       // forma usunięta z luki
+    translation: string;  // tłumaczenie zwrotu
+}
+
+// Słowa funkcyjne uczymy w typowych zwrotach — każdy pokazuje inne użycie słowa.
+export async function generateChunks(word: string, lang: string, nativeLang: string): Promise<Chunk[]> {
+    const res = await chatJson<{ chunks: Chunk[] }>(
+        'You create vocabulary exercises built on high-frequency chunks (collocations, fixed phrases). Reply with JSON only.',
+        `The ${langName(lang)} word "${word}" is a function word, so it must be learned in context.
+Give 4 very common, short ${langName(lang)} chunks or mini-sentences (2–7 words) that contain exactly "${word}" (same spelling and accents — not a different word that looks similar), each showing a different typical use. Prefer phrases a native speaker uses daily.
+For each: {"text": "<chunk>", "gapped": "<same chunk with the word replaced by ___>", "answer": "<exact form removed>", "translation": "<natural ${langName(nativeLang)} translation>"}.
+Return JSON: {"chunks": [...]}.`,
+    );
+    const valid = (res.chunks ?? []).filter((c) => c.text && c.gapped?.includes('___') && c.answer);
+    // tylko dokładnie to słowo (que ≠ qué); gdy słowo się odmienia (el/la/los), zostawiamy wszystkie
+    const exact = valid.filter((c) => c.answer.toLowerCase() === word.toLowerCase());
+    return exact.length >= 2 ? exact : valid;
+}
+
+const SPEECH_LANG: Record<string, string> = {en: 'en', de: 'de', es: 'es', pl: 'pl', ru: 'ru'};
+
+// Mowa → tekst (gdy przeglądarka nie ma wbudowanego rozpoznawania mowy).
+export async function transcribe(audio: Buffer, mime: string, lang: string): Promise<string> {
+    if (!config.OPENAI_API_KEY) throw new Error('OPENAI_API_KEY is not configured on the API');
+    const form = new FormData();
+    const ext = mime.includes('mp4') ? 'mp4' : mime.includes('ogg') ? 'ogg' : mime.includes('wav') ? 'wav' : 'webm';
+    form.append('file', new Blob([new Uint8Array(audio)], {type: mime}), `answer.${ext}`);
+    form.append('model', config.TRANSCRIBE_MODEL);
+    if (SPEECH_LANG[lang]) form.append('language', SPEECH_LANG[lang]);
+    const res = await fetch('https://api.openai.com/v1/audio/transcriptions', {
+        method: 'POST',
+        headers: {Authorization: `Bearer ${config.OPENAI_API_KEY}`},
+        body: form,
+    });
+    if (!res.ok) throw new Error(`Transcription failed: ${res.status} ${(await res.text()).slice(0, 300)}`);
+    const data = await res.json() as { text: string };
+    return data.text.trim();
+}

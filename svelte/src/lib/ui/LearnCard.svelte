@@ -1,22 +1,42 @@
 <script lang="ts">
-	import type { Definition } from '../state/api';
+	import { api, errorMessage, type Chunks, type Definition } from '../state/api';
 	import type { Lang } from '../langs';
 	import LangBadge from './LangBadge.svelte';
 	import Speak from './Speak.svelte';
 	import WordImage from './WordImage.svelte';
 	import Kbd from './Kbd.svelte';
 
-	// Pierwsze spotkanie ze słowem: obraz, wymowa, znaczenie i przykład w kontekście.
-	// "Nowe" = krótki krok nauki (wróci za minutę jako test), "Już znam" = od razu dłuższy odstęp.
-	let { definition, native, onrate }: { definition: Definition; native: Lang; onrate: (rating: number) => void } = $props();
+	// Pierwsze spotkanie ze słowem. Zwykłe słowo: obraz, wymowa, znaczenie, przykład.
+	// Słowo funkcyjne (que, de, в…): kilka typowych zwrotów zamiast jednego "tłumaczenia".
+	// "Got it" = słowo wraca za 2 karty jako pytanie; "Already know it" = od razu do FSRS (Easy).
+	let { definition, native, onlearned }: { definition: Definition; native: Lang; onlearned: (alreadyKnown: boolean) => void } = $props();
 	const example = $derived(definition.examples[0]);
+	let chunks = $state<Chunks | null>(null);
+	let chunksError = $state<string | null>(null);
+	let busy = $state(false);
+
+	$effect(() => {
+		if (!definition.functionWord) return;
+		const id = definition.id;
+		chunks = null;
+		chunksError = null;
+		api<Chunks>('/v2/exercise/chunks', { method: 'POST', body: { definitionId: id } })
+			.then((c) => (chunks = c))
+			.catch((e) => (chunksError = errorMessage(e)));
+	});
+
+	function done(alreadyKnown: boolean) {
+		if (busy) return;
+		busy = true;
+		onlearned(alreadyKnown);
+	}
 
 	function onkey(e: KeyboardEvent) {
 		if (e.target instanceof HTMLInputElement) return;
 		if (e.key === '1' || e.key === ' ' || e.key === 'Enter') {
 			e.preventDefault();
-			onrate(1);
-		} else if (e.key === '2') onrate(4);
+			done(false);
+		} else if (e.key === '2') done(true);
 	}
 </script>
 
@@ -24,10 +44,10 @@
 
 <article class="space-y-4">
 	<div class="flex items-center justify-between">
-		<span class="label-caps">new word · #{definition.rank}</span>
+		<span class="label-caps">new word · #{definition.rank}{definition.functionWord ? ' · learn it in phrases' : ''}</span>
 		<LangBadge lang={definition.lang} />
 	</div>
-	<WordImage prompt={example?.image_prompt} />
+	{#if !definition.functionWord}<WordImage prompt={example?.image_prompt} />{/if}
 	<div class="flex items-center gap-2">
 		<h2 class="text-3xl font-semibold tracking-tight">{definition.word}</h2>
 		<Speak lang={definition.lang} text={definition.word} />
@@ -35,7 +55,27 @@
 	</div>
 	<p class="text-lg text-accent-ink">{definition.translation[native]}</p>
 	<p class="text-muted">{definition.definition[native]}</p>
-	{#if example}
+
+	{#if definition.functionWord}
+		{#if chunks}
+			<ul class="space-y-2">
+				{#each chunks.chunks as c (c.text)}
+					<li class="rounded-md border border-line-soft bg-sunken p-3">
+						<div class="flex items-start gap-2">
+							<p class="flex-1">{c.text}</p>
+							<Speak lang={definition.lang} text={c.text} label="Play phrase" />
+						</div>
+						<p class="text-sm text-faint">{c.translation}</p>
+					</li>
+				{/each}
+			</ul>
+			{#if chunks.source === 'examples'}<p class="font-mono text-[11px] text-faint" title={chunks.aiError}>phrases from examples (AI unavailable)</p>{/if}
+		{:else if chunksError}
+			<p class="rounded-md border border-bad/40 bg-bad-soft px-3 py-2 text-sm text-bad">Could not load phrases: {chunksError}</p>
+		{:else}
+			<div class="h-24 animate-pulse rounded-md bg-sunken"></div>
+		{/if}
+	{:else if example}
 		<div class="space-y-1 rounded-md border border-line-soft bg-sunken p-3">
 			<div class="flex items-start gap-2">
 				<p class="flex-1">{example[definition.lang]}</p>
@@ -45,7 +85,7 @@
 		</div>
 	{/if}
 	<div class="flex gap-2 pt-2">
-		<button class="btn-primary flex-1" onclick={() => onrate(1)}>New to me <Kbd k="1" /></button>
-		<button class="btn flex-1" onclick={() => onrate(4)}>Already know it <Kbd k="2" /></button>
+		<button class="btn-primary flex-1" onclick={() => done(false)} disabled={busy}>Got it <Kbd k="⏎" /></button>
+		<button class="btn flex-1" onclick={() => done(true)} disabled={busy}>Already know it <Kbd k="2" /></button>
 	</div>
 </article>
