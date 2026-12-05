@@ -3,7 +3,7 @@ services:
   imagify:
     image: registry.preciselab.space/lexi-drift-imagify
     ports:
-      - "5000:5000"
+      - "127.0.0.1:5100:5000"   # 5000 na hoście zajmuje registry; Caddy proxuje na 5100
     env_file:
       - .env
     restart: unless-stopped

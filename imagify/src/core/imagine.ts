@@ -5,6 +5,8 @@ import {config} from "./config";
 import {Key} from "./helpers/storage/key";
 import {LoggerAdapter} from "../ports/logger.port";
 
+const LEGACY_MODEL = "black-forest-labs/FLUX.1-schnell";
+
 function getErrorMessage(e: unknown): string {
     if (e instanceof Error) {
         return e.message;
@@ -21,15 +23,19 @@ export async function imaginePicture(unStyledPrompt: string, style: string, opti
 }): Promise<ImageResponse> {
     const startTime = Date.now();
     const prompt = `${unStyledPrompt}${style ? `${style} style` : ""}`;
-    const model = "black-forest-labs/FLUX.1-schnell";
+    const model = config.together.model;
+
+    // Najpierw obecny model, potem obrazki wygenerowane wcześniej starym modelem.
+    for (const cacheModel of [model, LEGACY_MODEL]) {
+        const cacheKey = Key.compose(cacheModel, prompt);
+        const exists = await options.storage.get(cacheKey);
+        if (exists) {
+            options.logger.logCacheHit('imagify.s3', 'imagify.s3', cacheKey, Date.now() - startTime);
+            return {success: true, image: exists.location};
+        }
+    }
 
     const key = Key.compose(model, prompt);
-    const exists = await options.storage.get(key);
-
-    if (exists) {
-        options.logger.logCacheHit('imagify.s3', 'imagify.s3', key, Date.now() - startTime);
-        return {success: true, image: exists.location};
-    }
 
     let clientOptions: ConstructorParameters<typeof Together>[0] = {};
 
@@ -44,7 +50,6 @@ export async function imaginePicture(unStyledPrompt: string, style: string, opti
             width: 1024,
             height: 768,
             seed: undefined,
-            steps: 3,
             // response_format: "url",
             response_format: "base64",
         });

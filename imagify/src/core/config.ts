@@ -14,6 +14,9 @@ const configSchema = z.object({
     S3_BUCKET_NAME: z.string().default(''),
     S3_DIR: z.string().default(''),
     TOGETHER_API_KEY: z.string().default(''),
+    // FLUX.1-schnell przestał być serverless w Together (2026); nowe obrazki generuje ten model,
+    // a stare (FLUX.1-schnell) nadal są czytane z cache w S3.
+    IMAGIFY_MODEL: z.string().default('black-forest-labs/FLUX.2-dev'),
     JWT_SECRET: z.string(),
 });
 
@@ -37,6 +40,7 @@ export const config = {
     },
     together: {
         apiKey: env.TOGETHER_API_KEY,
+        model: env.IMAGIFY_MODEL,
     },
     jwtSecret: env.JWT_SECRET,
 }
