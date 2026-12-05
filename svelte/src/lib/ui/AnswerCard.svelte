@@ -163,6 +163,14 @@
 		}
 	}
 
+	// dlaczego ćwiczenie jest z przykładu słownikowego zamiast od AI
+	function fallbackLabel(err: string | undefined): string {
+		if (!err) return 'dictionary example';
+		if (/invalid exercise|no usable/i.test(err)) return 'dictionary example (AI exercise failed quality checks)';
+		if (/429|quota|insufficient|credit/i.test(err)) return 'dictionary example (AI credits exhausted)';
+		return 'dictionary example (AI unavailable)';
+	}
+
 	// ćwiczenie z cache, które jest na ekranie (do usunięcia, gdy błędne)
 	function shownExercise() {
 		if (mode === 'chunk' && chunk) return { kind: 'chunk' as const, text: chunk.text };
@@ -256,11 +264,11 @@
 	{:else if mode === 'cloze' && cloze}
 		<p class="text-2xl leading-snug">{cloze.sentence}</p>
 		{#if showTranslation}<p class="text-sm text-faint">{cloze.translation}</p>{/if}
-		{#if cloze.source === 'examples'}<p class="font-mono text-[11px] text-faint" title={cloze.aiError}>offline exercise (AI unavailable)</p>{/if}
+		{#if cloze.source === 'examples'}<p class="font-mono text-[11px] text-faint" title={cloze.aiError}>{fallbackLabel(cloze.aiError)}</p>{/if}
 	{:else if mode === 'chunk' && chunk}
 		<p class="text-2xl leading-snug">{chunk.gapped}</p>
 		{#if showTranslation}<p class="text-sm text-faint">{chunk.translation}</p>{/if}
-		{#if chunkSource?.source === 'examples'}<p class="font-mono text-[11px] text-faint" title={chunkSource.aiError}>offline exercise (AI unavailable)</p>{/if}
+		{#if chunkSource?.source === 'examples'}<p class="font-mono text-[11px] text-faint" title={chunkSource.aiError}>{fallbackLabel(chunkSource.aiError)}</p>{/if}
 	{/if}
 
 	{#if hints >= 1 && !verdict}

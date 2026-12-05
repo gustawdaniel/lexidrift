@@ -510,6 +510,7 @@ async function postCloze(req: FastifyRequest) {
         req.log.warn(error);
         const fallback = clozeFromExamples(definition, nativeLanguage);
         if (cached.length) return cached[Math.floor(Math.random() * cached.length)].exercise;
+        console.warn(`[v2] cloze fallback for "${definition.word}" (${definition.lang}): ${(error as Error).message}`);
         if (fallback) return {...fallback, source: 'examples', aiError: (error as Error).message};
         throw error;
     }
@@ -547,6 +548,7 @@ async function postChunks(req: FastifyRequest) {
             return cloze ? [{text: example[definition.lang], gapped: cloze.sentence, answer: cloze.answer, translation: cloze.translation}] : [];
         });
         if (!chunks.length) throw error;
+        console.warn(`[v2] chunks fallback for "${definition.word}" (${definition.lang}): ${(error as Error).message}`);
         return {chunks, source: 'examples', aiError: (error as Error).message};
     }
 }

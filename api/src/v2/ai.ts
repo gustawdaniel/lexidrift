@@ -38,12 +38,16 @@ export interface ClozeExercise {
     answer: string;       // forma, która pasuje w lukę
     translation: string;  // tłumaczenie całego zdania na język ojczysty
     hint: string;         // krótka podpowiedź w języku ojczystym (bez zdradzania odpowiedzi)
+    lemma?: string;       // forma słownikowa wyciętego słowa (do walidacji form nieregularnych)
 }
 
 export async function generateCloze(word: string, lang: string, nativeLang: string, meaning: string): Promise<ClozeExercise> {
     for (let attempt = 0; attempt < 2; attempt++) {
         const ex = await generateClozeOnce(word, lang, nativeLang, meaning);
-        if (validGap(ex.sentence?.replace('___', ex.answer ?? ''), ex.sentence, ex.answer, word) && hasToken(ex.sentence.replace('___', ex.answer), ex.answer)) return ex;
+        const full = ex.sentence?.replace('___', ex.answer ?? '');
+        // formy nieregularne (ser → fue, быть → был): akceptujemy, gdy AI podaje słowo jako formę słownikową
+        const lemmaOk = Boolean(ex.lemma) && normalize(ex.lemma!) === normalize(word);
+        if (validGap(full, ex.sentence, ex.answer, lemmaOk ? ex.answer : word)) return ex;
     }
     throw new Error(`AI produced an invalid exercise for "${word}"`);
 }
@@ -53,7 +57,7 @@ async function generateClozeOnce(word: string, lang: string, nativeLang: string,
         'You create short vocabulary exercises for a language learner. Reply with JSON only.',
         `Write one natural, everyday ${langName(lang)} sentence (max 14 words) that uses the word "${word}" (meaning: ${meaning}).
 Replace the word (in the form used in the sentence) with "___".
-Return JSON: {"sentence": "...", "answer": "<exact form removed>", "translation": "<${translationTask(lang, nativeLang, 'the full sentence')}>", "hint": "<one short hint in ${langName(nativeLang)}, do not reveal the answer>"}.
+Return JSON: {"sentence": "...", "answer": "<exact form removed>", "translation": "<${translationTask(lang, nativeLang, 'the full sentence')}>", "hint": "<one short hint in ${langName(nativeLang)}, do not reveal the answer>", "lemma": "<dictionary form of the removed word>"}.
 Use simple vocabulary around the target word.`,
     );
 }
@@ -150,6 +154,15 @@ export interface Chunk {
 
 // Słowa funkcyjne uczymy w typowych zwrotach — każdy pokazuje inne użycie słowa.
 export async function generateChunks(word: string, lang: string, nativeLang: string): Promise<Chunk[]> {
+    // AI czasem myli się w lukach — walidacja odrzuca złe zwroty, wtedy próbujemy jeszcze raz
+    for (let attempt = 0; attempt < 2; attempt++) {
+        const chunks = await generateChunksOnce(word, lang, nativeLang);
+        if (chunks.length >= 2) return chunks;
+    }
+    return [];
+}
+
+async function generateChunksOnce(word: string, lang: string, nativeLang: string): Promise<Chunk[]> {
     const res = await chatJson<{ chunks: Chunk[] }>(
         'You create vocabulary exercises built on high-frequency chunks (collocations, fixed phrases). Reply with JSON only.',
         `The ${langName(lang)} word "${word}" is a function word, so it must be learned in context.
