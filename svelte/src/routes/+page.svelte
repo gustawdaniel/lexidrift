@@ -15,7 +15,7 @@
 
 	const entry = $derived(learn.current);
 	const native = $derived(session.me?.nativeLanguage ?? 'pl');
-	const accuracy = $derived(learn.reviewedThisSession ? Math.round((learn.correctThisSession / learn.reviewedThisSession) * 100) : null);
+	const accuracy = $derived(learn.today.answers ? Math.round((learn.today.correct / learn.today.answers) * 100) : null);
 
 	async function learned(e: Entry, alreadyKnown: boolean) {
 		saveError = null;
@@ -35,10 +35,12 @@
 <svelte:head><title>Learn · lexidrift</title></svelte:head>
 
 <div class="mb-4 flex items-center gap-3 font-mono text-[12px] text-faint">
-	<span title="Answers given in this session">answers {learn.reviewedThisSession}</span>
+	<span title="Answers today (all saved)">today {learn.today.answers} answers</span>
 	{#if accuracy !== null}<span>· {accuracy}% ok</span>{/if}
-	<span title="Words finished for today">· done {learn.finishedThisSession}</span>
+	<span title="New words started today">· {learn.today.newWords} new</span>
+	<span title="Words reviewed or learned today (saved to the schedule)">· {learn.today.finished} scheduled</span>
 	<span title="Cards in the session queue">· queue {learn.queue.length}</span>
+	{#if learn.dueTotal}<span title="Reviews due">· {learn.dueTotal} due</span>{/if}
 	<span class="ml-auto flex gap-2">
 		{#each session.me?.learningLanguages ?? [] as l (l)}<LangBadge lang={l} label={false} />{/each}
 	</span>

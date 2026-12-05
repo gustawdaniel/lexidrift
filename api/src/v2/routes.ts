@@ -278,8 +278,21 @@ async function getSession(req: FastifyRequest) {
         nativeLanguage, learningLanguages,
         items: interleave<SessionItem>(reviewItems, newItems).slice(0, limit),
         stats: {dueTotal, newLeft},
+        today: await todayCounters(database, uid, today),
         latency: await medianLatencies(database, uid),
     };
+}
+
+// Liczniki dnia z bazy (przetrwają odświeżenie i zmianę urządzenia)
+async function todayCounters(database: Db, uid: ObjectId, today: Date) {
+    const reviews = database.collection('srs_reviews');
+    const [answers, correct, newWords, finished] = await Promise.all([
+        reviews.countDocuments({userId: uid, reviewedAt: {$gte: today}, correct: {$in: [true, false]}}),
+        reviews.countDocuments({userId: uid, reviewedAt: {$gte: today}, correct: true}),
+        database.collection('srs_cards').countDocuments({userId: uid, createdAt: {$gte: today}}),
+        reviews.distinct('definitionId', {userId: uid, reviewedAt: {$gte: today}, committed: true}).then((ids) => ids.length),
+    ]);
+    return {answers, correct, newWords, finished};
 }
 
 // Mediana Twojego czasu odpowiedzi (na znak) per rodzaj pytania — punkt odniesienia dla "szybko/wolno".
@@ -301,6 +314,8 @@ async function medianLatencies(database: Db, uid: ObjectId): Promise<Record<stri
 const reviewBody = z.object({
     definitionId: z.string(),
     mode: z.enum(['learn', 'recognize', 'produce', 'cloze', 'chunk']),
+    // event: zwykła odpowiedź albo zdarzenie bez oceny (obejrzenie nowego słowa, pominięcie karty)
+    event: z.enum(['answer', 'seen', 'skip']).default('answer'),
     correct: z.boolean().optional(),
     hintLevel: z.number().min(0).max(1).default(0),
     answer: z.string().max(300).optional(),
@@ -337,7 +352,7 @@ async function postReview(req: FastifyRequest) {
     const cards = database.collection<CardDoc>('srs_cards');
     const existing = await cards.findOne({userId: uid, definitionId: body.definitionId});
     let card: CardDoc | null = existing;
-    if (body.commit) {
+    if (body.commit && body.event === 'answer') {
         const next = review(existing, rating, now);
         const doc: Omit<CardDoc, 'createdAt'> = {
             userId: uid, definitionId: body.definitionId, lang: definition.lang, word: definition.word, rank: definition.rank,
@@ -350,9 +365,9 @@ async function postReview(req: FastifyRequest) {
     }
     await database.collection('srs_reviews').insertOne({
         userId: uid, definitionId: new ObjectId(body.definitionId), lang: definition.lang, word: definition.word,
-        mode: body.mode, correct: body.correct ?? null, hintLevel: body.hintLevel, answer: body.answer ?? null,
+        mode: body.mode, event: body.event, correct: body.correct ?? null, hintLevel: body.hintLevel, answer: body.answer ?? null,
         timeTakenMs: body.timeTakenMs, latencyNorm: body.correct ? normalizedLatency(body.timeTakenMs, answerLength) : null,
-        score, rating, committed: body.commit, medianLatency,
+        score, rating: body.event === 'answer' ? rating : null, committed: body.commit && body.event === 'answer', medianLatency,
         sessionId: body.sessionId ?? null, attempt: body.attempt ?? null, gapCards: body.gapCards ?? null,
         gapMs: body.gapMs ?? null, variant: body.variant ?? null,
         stateBefore: existing?.state ?? State.New, stateAfter: card?.state ?? State.New,
@@ -360,7 +375,7 @@ async function postReview(req: FastifyRequest) {
     });
 
     return {
-        score, rating, committed: body.commit,
+        score, rating, committed: body.commit && body.event === 'answer',
         card: card ? {state: card.state, stability: card.stability, due: card.due.toISOString(), reps: card.reps, lapses: card.lapses} : null,
     };
 }

@@ -80,6 +80,7 @@ export interface SessionResponse {
 	learningLanguages: Lang[];
 	items: SessionItem[];
 	stats: { dueTotal: number; newLeft: Record<string, number> };
+	today: { answers: number; correct: number; newWords: number; finished: number };
 	latency: Record<string, number>;
 }
 

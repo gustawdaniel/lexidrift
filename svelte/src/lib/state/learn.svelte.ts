@@ -1,3 +1,5 @@
+import { load, save } from './storage';
+import { session } from './session.svelte';
 import { api, type AnswerMode, type AnswerPayload, type Mode, type ReviewResult, type SessionItem, type SessionResponse, type Stats } from './api';
 
 // ---------------------------------------------------------------------------
@@ -74,6 +76,32 @@ function newWordMode(entry: Entry): AnswerMode {
 	return (['recognize', 'produce', 'cloze'] as const)[Math.min(entry.streak, 2)];
 }
 
+// właściciel zapisanej kolejki (id użytkownika z tokenu), żeby nie pomieszać kont w jednej przeglądarce
+function ownerId(): string | null {
+	try {
+		const payload = session.token?.split('.')[1];
+		return payload ? (JSON.parse(atob(payload.replace(/-/g, '+').replace(/_/g, '/'))) as { sub: string }).sub : null;
+	} catch {
+		return null;
+	}
+}
+
+function dayKey(): string {
+	return new Date().toLocaleDateString('sv'); // RRRR-MM-DD w lokalnej strefie
+}
+
+const DECK_KEY = 'ld.deck';
+
+interface SavedDeck {
+	owner: string;
+	day: string;
+	queue: Entry[];
+	shownCount: number;
+	seq: number;
+	sessionId: string;
+	lastShown: { word: string; lang: string } | null;
+}
+
 class LearnState {
 	queue = $state<Entry[]>([]);
 	loading = $state(false);
@@ -83,10 +111,12 @@ class LearnState {
 	correctThisSession = $state(0);
 	finishedThisSession = $state(0);
 	dueTotal = $state(0);
+	// liczniki całego dnia z bazy + to, co doszło od ostatniego pobrania
+	today = $state({ answers: 0, correct: 0, newWords: 0, finished: 0 });
 	private lastShown = $state<{ word: string; lang: string } | null>(null);
 	private shownCount = 0;
 	private seq = 0;
-	private sessionId = crypto.randomUUID();
+	private sessionId: string = crypto.randomUUID();
 
 	// pierwsza z kilku najbliższych kart, która nie myli się z poprzednią i (jeśli się da) jest w innym języku
 	get current(): Entry | null {
@@ -104,7 +134,42 @@ class LearnState {
 	}
 
 	start() {
-		if (!this.queue.length) void this.fetchMore();
+		if (!this.queue.length) this.restore();
+		void this.fetchMore();
+	}
+
+	// kolejka sesji przetrwa odświeżenie strony (ten sam użytkownik, ten sam dzień)
+	private restore() {
+		const saved = load<SavedDeck | null>(DECK_KEY, null);
+		if (!saved || saved.owner !== ownerId() || saved.day !== dayKey()) return;
+		this.queue = saved.queue;
+		this.shownCount = saved.shownCount;
+		this.seq = saved.seq;
+		this.sessionId = saved.sessionId;
+		this.lastShown = saved.lastShown;
+	}
+
+	private persist() {
+		const owner = ownerId();
+		if (!owner) return;
+		const deck: SavedDeck = {
+			owner,
+			day: dayKey(),
+			queue: $state.snapshot(this.queue) as Entry[],
+			shownCount: this.shownCount,
+			seq: this.seq,
+			sessionId: this.sessionId,
+			lastShown: $state.snapshot(this.lastShown)
+		};
+		save(DECK_KEY, deck);
+	}
+
+	// zdarzenie bez oceny (obejrzenie nowego słowa, pominięcie) — tylko do historii, błąd nie blokuje nauki
+	private log(entry: Entry, event: 'seen' | 'skip') {
+		void api('/v2/review', {
+			method: 'POST',
+			body: { definitionId: entry.item.definition.id, mode: entry.mode, event, commit: false, sessionId: this.sessionId, attempt: entry.attempts }
+		}).catch(() => undefined);
 	}
 
 	stop() {}
@@ -120,11 +185,13 @@ class LearnState {
 			const pending = [...pendingByLang].map(([l, n]) => `${l}:${n}`).join(',');
 			const res = await api<SessionResponse>(`/v2/session?limit=20&exclude=${encodeURIComponent(exclude)}&pending=${encodeURIComponent(pending)}`);
 			this.dueTotal = res.stats.dueTotal;
+			this.today = res.today;
 			const have = new Set(this.queue.map((e) => e.item.definition.id));
 			const fresh = res.items.filter((i) => !have.has(i.definition.id)).map((i) => this.wrap(i));
 			this.queue = [...this.queue, ...fresh];
 			this.done = this.queue.length === 0;
-			void this.prefetch(fresh);
+			this.persist();
+			void this.prefetch([...this.queue]);
 		} catch (e) {
 			this.error = e instanceof Error ? e.message : String(e);
 		} finally {
@@ -170,6 +237,7 @@ class LearnState {
 	}
 
 	private afterChange() {
+		this.persist();
 		if (this.queue.length < 6) void this.fetchMore();
 	}
 
@@ -182,7 +250,10 @@ class LearnState {
 			});
 			this.queue = this.take(entry);
 			this.finishedThisSession++;
+			this.today.finished++;
+			this.today.newWords++;
 		} else {
+			this.log(entry, 'seen');
 			const rest = this.take(entry);
 			const next: Entry = { ...entry, mode: newWordMode(entry), gap: FIRST_GAP };
 			this.reinsert(rest, next, FIRST_GAP);
@@ -226,7 +297,15 @@ class LearnState {
 		});
 
 		this.reviewedThisSession++;
-		if (p.correct) this.correctThisSession++;
+		this.today.answers++;
+		if (p.correct) {
+			this.correctThisSession++;
+			this.today.correct++;
+		}
+		if (commit && !entry.committed) {
+			this.today.finished++;
+			if (entry.isNew) this.today.newWords++;
+		}
 		const rest = this.take(entry);
 
 		if (graduates) {
@@ -258,8 +337,10 @@ class LearnState {
 	}
 
 	skip(entry: Entry) {
+		this.log(entry, 'skip');
 		const rest = this.queue.filter((e) => e.key !== entry.key);
 		this.queue = [...rest, entry];
+		this.persist();
 	}
 
 	reset() {
@@ -270,6 +351,7 @@ class LearnState {
 		this.finishedThisSession = 0;
 		this.lastShown = null;
 		this.sessionId = crypto.randomUUID();
+		save(DECK_KEY, null);
 	}
 }
 
