@@ -2,7 +2,6 @@
 
 Type:
 
-- Payment Button
 - Canny
 - Docs
 - Blog
