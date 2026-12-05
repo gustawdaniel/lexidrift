@@ -19,7 +19,37 @@ export async function speak(lang: Lang, text: string): Promise<void> {
 		url = ((await res.json()) as { location: string }).location;
 		audioCache.set(key, url);
 	}
-	await new Audio(url).play();
+	const audio = new Audio(url);
+	current?.pause();
+	current = audio;
+	await new Promise<void>((resolve, reject) => {
+		audio.onended = () => resolve();
+		audio.onerror = () => reject(new Error('Audio playback failed'));
+		audio.play().catch(reject);
+	});
+}
+
+let current: HTMLAudioElement | null = null;
+let autoToken = 0;
+
+// Automatyczne czytanie po kolei (np. słowo, potem zdanie). Nowe wywołanie przerywa poprzednie.
+// Błędy ignorujemy — dźwięk to dodatek, a przeglądarka może zablokować autoodtwarzanie.
+export async function autoSpeak(parts: { lang: Lang; text: string | undefined }[]): Promise<void> {
+	const token = ++autoToken;
+	for (const part of parts) {
+		if (token !== autoToken) return;
+		if (!part.text) continue;
+		try {
+			await speak(part.lang, part.text);
+		} catch {
+			return;
+		}
+	}
+}
+
+export function stopSpeaking() {
+	autoToken++;
+	current?.pause();
 }
 
 const imageCache = new Map<string, Promise<string>>();

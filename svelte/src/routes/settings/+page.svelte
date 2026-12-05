@@ -3,6 +3,7 @@
 	import { session } from '#lib/state/session.svelte.js';
 	import { learn } from '#lib/state/learn.svelte.js';
 	import { theme, THEMES } from '#lib/state/theme.svelte.js';
+	import { prefs } from '#lib/state/prefs.svelte.js';
 	import { LANG_FLAG, LANG_NAME, LANGS, type Lang } from '#lib/langs.js';
 
 	let native = $state<Lang>('pl');
@@ -75,6 +76,14 @@
 				<button class="btn {theme.value === t ? 'border-accent bg-accent-soft' : ''}" onclick={() => theme.set(t)}>{t === 'hacker' ? 'terminal' : t}</button>
 			{/each}
 		</div>
+	</div>
+
+	<div>
+		<p class="label-caps mb-2">Auto-read</p>
+		<label class="flex items-center gap-2 text-sm">
+			<input type="checkbox" checked={prefs.autoRead} onchange={(e) => prefs.setAutoRead(e.currentTarget.checked)} />
+			Read words and sentences aloud automatically (saved in this browser)
+		</label>
 	</div>
 
 	<div class="flex items-center gap-3">

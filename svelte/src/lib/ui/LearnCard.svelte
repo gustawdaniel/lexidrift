@@ -5,6 +5,8 @@
 	import Speak from './Speak.svelte';
 	import WordImage from './WordImage.svelte';
 	import Kbd from './Kbd.svelte';
+	import { autoSpeak, stopSpeaking } from '../media';
+	import { prefs } from '../state/prefs.svelte';
 
 	// Pierwsze spotkanie ze słowem. Zwykłe słowo: obraz, wymowa, znaczenie, przykład.
 	// Słowo funkcyjne (que, de, в…): kilka typowych zwrotów zamiast jednego "tłumaczenia".
@@ -23,6 +25,18 @@
 		api<Chunks>('/v2/exercise/chunks', { method: 'POST', body: { definitionId: id } })
 			.then((c) => (chunks = c))
 			.catch((e) => (chunksError = errorMessage(e)));
+	});
+
+	// auto-czytanie: słowo, potem przykład (albo pierwszy zwrot dla słowa funkcyjnego)
+	let spokenFor = '';
+	$effect(() => {
+		if (!prefs.autoRead) return;
+		const sentence = definition.functionWord ? chunks?.chunks[0]?.text : example?.[definition.lang];
+		if (definition.functionWord && !chunks && !chunksError) return; // czekamy na zwroty
+		if (spokenFor === definition.id) return;
+		spokenFor = definition.id;
+		void autoSpeak([{ lang: definition.lang, text: definition.word }, { lang: definition.lang, text: sentence }]);
+		return () => stopSpeaking();
 	});
 
 	function done(alreadyKnown: boolean) {

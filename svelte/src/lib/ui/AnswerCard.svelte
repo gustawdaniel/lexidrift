@@ -6,6 +6,8 @@
 	import WordImage from './WordImage.svelte';
 	import Kbd from './Kbd.svelte';
 	import Mic from './Mic.svelte';
+	import { autoSpeak, stopSpeaking } from '../media';
+	import { prefs } from '../state/prefs.svelte';
 
 	// Każde pytanie wymaga odpowiedzi (wpisanej albo powiedzianej) — bez samooceny.
 	// recognize: słowo → znaczenie po polsku; produce: znaczenie → słowo; cloze: luka w zdaniu; chunk: luka w typowym zwrocie.
@@ -96,6 +98,32 @@
 		if (input && ready && !verdict) input.focus();
 	});
 
+	// zdanie w języku nauki z uzupełnioną luką (do przeczytania po odpowiedzi)
+	const fullSentence = $derived(
+		mode === 'chunk' && chunk
+			? chunk.text
+			: mode === 'cloze' && cloze
+				? cloze.sentence.replace('___', cloze.answer)
+				: example?.[definition.lang]
+	);
+
+	// rozpoznanie: przeczytaj słowo od razu (słuchanie + czytanie); w innych trybach to zdradziłoby odpowiedź
+	$effect(() => {
+		if (mode !== 'recognize' || !prefs.autoRead) return;
+		void autoSpeak([{ lang: definition.lang, text: definition.word }]);
+		return () => stopSpeaking();
+	});
+
+	// po sprawdzeniu: poprawna forma, potem całe zdanie
+	$effect(() => {
+		if (!verdict || !prefs.autoRead) return;
+		const word = answerLang === definition.lang ? verdict.correctForm : definition.word;
+		void autoSpeak([
+			{ lang: definition.lang, text: word },
+			{ lang: definition.lang, text: fullSentence }
+		]);
+	});
+
 	async function check() {
 		if (checking || verdict || !ready) return;
 		checking = true;
@@ -118,6 +146,7 @@
 		sending = true;
 		sendError = null;
 		try {
+			stopSpeaking();
 			await onanswer({ correct, hintLevel, answer, expected, timeTakenMs: (answeredAt || Date.now()) - startedAt });
 		} catch (e) {
 			sendError = errorMessage(e);
@@ -216,7 +245,8 @@
 			{#if verdict.feedback}<p class="text-sm">{verdict.feedback}</p>{/if}
 			{#if verdict.by === 'fallback'}<p class="font-mono text-[11px] text-faint" title={verdict.aiError}>checked without AI (AI unavailable)</p>{/if}
 		</div>
-		<!-- po odpowiedzi: pełny obraz słowa, żeby utrwalić połączenie -->
+		<!-- po odpowiedzi: obraz i pełny obraz słowa, żeby utrwalić połączenie -->
+		<WordImage prompt={example?.image_prompt} />
 		<div class="space-y-1 rounded-md border border-line-soft bg-sunken p-3 text-sm">
 			<div class="flex items-center gap-2">
 				<span class="text-base font-semibold">{definition.word}</span>
@@ -225,6 +255,9 @@
 			</div>
 			{#if mode === 'chunk' && chunk}
 				<div class="flex items-center gap-2"><span>{chunk.text}</span><Speak lang={definition.lang} text={chunk.text} label="Play phrase" /></div>
+			{:else if mode === 'cloze' && cloze && fullSentence}
+				<div class="flex items-center gap-2"><span>{fullSentence}</span><Speak lang={definition.lang} text={fullSentence} label="Play sentence" /></div>
+				<p class="text-faint">{cloze.translation}</p>
 			{:else if example}
 				<div class="flex items-center gap-2"><span>{example[definition.lang]}</span><Speak lang={definition.lang} text={example[definition.lang]} label="Play example" /></div>
 				<p class="text-faint">{example[native]}</p>
