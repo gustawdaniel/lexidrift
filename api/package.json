@@ -41,6 +41,7 @@
     "jsonwebtoken": "^9.0.2",
     "mongodb": "^6.15.0",
     "prisma": "^6.5.0",
+    "ts-fsrs": "6",
     "zod": "^3.24.2"
   }
 }

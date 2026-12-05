@@ -1,0 +1,120 @@
+import { session } from './session.svelte';
+import type { Lang } from '../langs';
+
+export const API_URL: string = import.meta.env.VITE_API_URL ?? 'https://api.lexidrift.com';
+
+export class ApiError extends Error {
+	constructor(
+		message: string,
+		public status: number
+	) {
+		super(message);
+	}
+}
+
+// komunikat błędu do pokazania użytkownikowi: status + treść z body
+export function errorMessage(error: unknown): string {
+	if (error instanceof ApiError) return `${error.status}: ${error.message}`;
+	if (error instanceof Error) return error.message;
+	return String(error);
+}
+
+export async function api<T>(path: string, init: { method?: string; body?: unknown; auth?: boolean } = {}): Promise<T> {
+	const headers: Record<string, string> = {};
+	if (init.body !== undefined) headers['Content-Type'] = 'application/json';
+	if (init.auth !== false && session.token) headers.Authorization = `Bearer ${session.token}`;
+	let res: Response;
+	try {
+		res = await fetch(`${API_URL}${path}`, {
+			method: init.method ?? 'GET',
+			headers,
+			body: init.body === undefined ? undefined : JSON.stringify(init.body)
+		});
+	} catch (e) {
+		throw new ApiError(`Network error: ${errorMessage(e)}`, 0);
+	}
+	const text = await res.text();
+	const data = text ? safeJson(text) : null;
+	if (!res.ok) {
+		if (res.status === 401) session.logout();
+		const msg = (data && typeof data === 'object' && ('error' in data ? data.error : 'message' in data ? data.message : null)) || text || res.statusText;
+		throw new ApiError(String(msg), res.status);
+	}
+	return data as T;
+}
+
+function safeJson(text: string): unknown {
+	try {
+		return JSON.parse(text);
+	} catch {
+		return text;
+	}
+}
+
+// ---- typy v2 ----
+export interface Definition {
+	id: string;
+	word: string;
+	lang: Lang;
+	rank: number;
+	translation: Record<Lang, string>;
+	definition: Record<Lang, string>;
+	examples: ({ part_of_speech: string; image_prompt: string } & Record<Lang, string>)[];
+}
+
+export type Mode = 'learn' | 'recognize' | 'produce' | 'cloze';
+
+export interface SessionItem {
+	kind: 'new' | 'review';
+	lang: Lang;
+	mode: Mode;
+	dueAt?: string;
+	card?: { state: number; stability: number; reps: number; lapses: number };
+	definition: Definition;
+}
+
+export interface SessionResponse {
+	nativeLanguage: Lang;
+	learningLanguages: Lang[];
+	items: SessionItem[];
+	stats: { dueTotal: number; newLeft: Record<string, number> };
+}
+
+export interface Me {
+	id: string;
+	email: string;
+	fullName: string;
+	avatar: string;
+	nativeLanguage: Lang;
+	learningLanguages: Lang[];
+	newPerDay: number;
+}
+
+export interface ReviewResult {
+	rating: number;
+	card: { state: number; stability: number; due: string; reps: number; lapses: number };
+	againInSessionMs: number | null;
+}
+
+export interface Cloze {
+	sentence: string;
+	answer: string;
+	translation: string;
+	hint: string;
+	source?: string;
+	aiError?: string;
+}
+
+export interface Verdict {
+	correct: boolean;
+	feedback: string;
+	correctForm: string;
+	by: 'exact' | 'ai' | 'empty' | 'fallback';
+	aiError?: string;
+}
+
+export interface Stats {
+	languages: { lang: Lang; total: number; due: number; learning: number; young: number; mature: number; newToday: number }[];
+	reviewsToday: number;
+	correctToday: number;
+}

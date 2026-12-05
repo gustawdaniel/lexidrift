@@ -1,6 +1,7 @@
 import {FastifyInstance, FastifyPluginOptions, RouteShorthandOptions} from "fastify";
 
 import {version} from "./controllers/app/version";
+import {registerV2} from "./v2/routes";
 import {googleVerify} from "./controllers/auth/googleVerify";
 import {wordsList} from "./controllers/word/wordsList";
 // import {getDefinition} from "./controllers/definition/getDefinition";
@@ -63,6 +64,9 @@ export function router(
     server.get('/sessions', PROTECTED, getSessions);
 
     server.get('/measurement', PROTECTED, doMeasurement);
+
+    // v2: svelte.lexidrift.com
+    registerV2(server);
 
 
     server.post('/defined-feedback-after-wrong-text-answer', PROTECTED, definedFeedbackAfterWrongTextAnswer);

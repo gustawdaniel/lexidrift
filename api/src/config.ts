@@ -22,6 +22,11 @@ export const serverVariables = z.object({
     S3_BUCKET_NAME: z.string(),
     S3_DIR: z.string(),
     APP_URL: z.string(),
+
+    // v2 (svelte.lexidrift.com): ćwiczenia i ocena odpowiedzi przez AI
+    OPENAI_API_KEY: z.string().default(''),
+    AI_MODEL: z.string().default('gpt-4o-mini'),
+    LEXIFY_URL: z.string().default('https://lexify.lexidrift.com'),
 });
 
 export const config = serverVariables.parse(process.env);

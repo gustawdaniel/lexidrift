@@ -1,0 +1,6 @@
+services:
+  svelte:
+    image: registry.preciselab.space/lexi-drift-svelte
+    ports:
+      - "127.0.0.1:7100:80"   # Caddy na hoście: svelte.lexidrift.com -> 7100
+    restart: unless-stopped
