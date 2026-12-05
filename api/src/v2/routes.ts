@@ -120,7 +120,7 @@ async function lexifyDefine(word: string, lang: Lang): Promise<boolean> {
     try {
         const res = await fetch(`${config.LEXIFY_URL}/define`, {
             method: 'POST',
-            headers: {'Content-Type': 'application/json'},
+            headers: {'Content-Type': 'application/json', 'X-Service-Token': config.SERVICE_TOKEN},
             body: JSON.stringify({word, lang, style: 'wordup'}),
             signal: AbortSignal.timeout(40_000),
         });

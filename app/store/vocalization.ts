@@ -1,5 +1,8 @@
+import {useUserStore} from "~/store/user";
+
 export const useVocalizationStore = defineStore("vocalizationStore", () => {
     const vocalizeUrl = 'https://vocalize.lexidrift.com';
+    const userStore = useUserStore();
 
     async function getAudioUrl(lang: string, text: string): Promise<string> {
         const link = await $fetch<{location: string}>(`${vocalizeUrl}/speak`,
@@ -7,6 +10,8 @@ export const useVocalizationStore = defineStore("vocalizationStore", () => {
                 method: 'POST',
                 headers: {
                     'Content-Type': 'application/json',
+                    // vocalize wymaga zalogowanego użytkownika (JWT z api.lexidrift.com)
+                    ...(userStore.token ? {Authorization: `Bearer ${userStore.token}`} : {}),
                 },
                 body: JSON.stringify({lang, text, style: 'gtts'}),
                 baseURL:vocalizeUrl,

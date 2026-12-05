@@ -1,4 +1,5 @@
 import type { Lang } from './langs';
+import { session } from './state/session.svelte';
 
 const VOCALIZE_URL = 'https://vocalize.lexidrift.com';
 const IMAGIFY_URL = 'https://imagify.lexidrift.com';
@@ -12,7 +13,8 @@ export async function speak(lang: Lang, text: string): Promise<void> {
 	if (!url) {
 		const res = await fetch(`${VOCALIZE_URL}/speak`, {
 			method: 'POST',
-			headers: { 'Content-Type': 'application/json' },
+			// vocalize wymaga zalogowanego użytkownika (JWT z api.lexidrift.com)
+			headers: { 'Content-Type': 'application/json', ...(session.token ? { Authorization: `Bearer ${session.token}` } : {}) },
 			body: JSON.stringify({ lang, text, style: 'gtts' })
 		});
 		if (!res.ok) throw new Error(`Audio unavailable (${res.status})`);

@@ -1,3 +1,4 @@
+import {config} from "../../config";
 import {FastifyReply, FastifyRequest, RouteGenericInterface} from "fastify";
 import {Language} from "@prisma/client";
 import {getDb, prisma} from "../../db";
@@ -116,10 +117,11 @@ export async function newFeedbackAfterWrongTextAnswer(
     let translatedWords = [];
 
     try {
-        const response = await fetch(`https://lexify.lexidrift.com/define`, {
+        const response = await fetch(`${config.LEXIFY_URL}/define`, {
             method: 'POST',
             headers: {
                 'Content-Type': 'application/json',
+                'X-Service-Token': config.SERVICE_TOKEN,
             },
             body: JSON.stringify({
                 "lang": answerLang,

@@ -2,6 +2,7 @@ import {InputAdapter, SpeakResponse, SpeakSelector} from "../../ports/io.port";
 import {FastifyRequest, FastifyReply} from 'fastify';
 import Fastify from 'fastify'
 import cors from '@fastify/cors'
+import {installGuard, limitsFromEnv} from './guard';
 import {speak} from "../../core/speak";
 import {StorageAdapter} from "../../ports/storage.port";
 import {LoggerAdapter} from "../../ports/logger.port";
@@ -29,8 +30,18 @@ export class ApiAdapter implements InputAdapter {
     }
 
     async startServer(port: number) {
-        const fastify = Fastify({logger: true});
+        // trustProxy: za Caddy prawdziwe IP klienta jest w X-Forwarded-For
+        const fastify = Fastify({logger: true, trustProxy: true});
         await fastify.register(cors, {});
+
+        // Synteza i zapis do S3 tylko dla zalogowanych (JWT z api.lexidrift.com) albo serwera z tokenem usługowym
+        installGuard(fastify, ['/speak'], {
+            jwtSecret: process.env.JWT_SECRET ?? '',
+            serviceToken: process.env.SERVICE_TOKEN || undefined,
+            issuer: 'api.lexidrift.com',
+            perUser: limitsFromEnv('VOCALIZE_LIMIT_USER', [{max: 120, windowMs: 60_000}, {max: 3000, windowMs: 86_400_000}]),
+            perIp: limitsFromEnv('VOCALIZE_LIMIT_IP', [{max: 240, windowMs: 60_000}, {max: 6000, windowMs: 86_400_000}]),
+        });
 
         fastify.post('/speak', async (req: FastifyRequest<{ Body: SpeakSelector }>, reply: FastifyReply) => {
             const response = await this.speak(req.body);

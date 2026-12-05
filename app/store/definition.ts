@@ -1,4 +1,5 @@
 import {defineStore} from 'pinia';
+import {useUserStore} from "~/store/user";
 
 export interface Definition {
     // TODO: fix and set id instead of _id
@@ -35,11 +36,14 @@ export const useDefinitionStore = defineStore('defineStore', (): {
 } => {
 
     async function getDefinition(lang: string, word: string): Promise<Definition | null> {
+        const userStore = useUserStore();
         const res = await $fetch<{success: boolean, definition: Definition}>('/define', {
             method: 'POST',
             baseURL: import.meta.env.VITE_LEXIFY_URL,
             headers: {
-                'Content-Type': 'application/json'
+                'Content-Type': 'application/json',
+                // lexify wymaga zalogowanego użytkownika (JWT z api.lexidrift.com)
+                ...(userStore.token ? {Authorization: `Bearer ${userStore.token}`} : {}),
             },
             body: JSON.stringify({lang, word, "style": "wordup"})
         });
