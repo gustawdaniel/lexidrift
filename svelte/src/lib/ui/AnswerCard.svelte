@@ -154,7 +154,18 @@
 		}
 	}
 
+	function useHint() {
+		if (verdict || hints >= 2) return;
+		hints += 1;
+		input?.focus();
+	}
+
 	function onkeydown(e: KeyboardEvent) {
+		if (e.altKey && e.code === 'KeyH') {
+			e.preventDefault();
+			useHint();
+			return;
+		}
 		if (e.key !== 'Enter') return;
 		e.preventDefault();
 		if (!verdict) void check();
@@ -203,7 +214,16 @@
 		{#if chunkSource?.source === 'examples'}<p class="font-mono text-[11px] text-faint" title={chunkSource.aiError}>offline exercise (AI unavailable)</p>{/if}
 	{/if}
 
-	{#if hints >= 1 && !verdict && mode !== 'chunk'}<WordImage prompt={example?.image_prompt} />{/if}
+	{#if hints >= 1 && !verdict}
+		{#if mode !== 'chunk'}<WordImage prompt={example?.image_prompt} />{/if}
+		<div class="space-y-1 rounded-md border border-accent/40 bg-accent-soft px-3 py-2 text-sm">
+			{#if mode === 'cloze' && cloze?.hint}<p>{cloze.hint}</p>{/if}
+			<p class="font-mono">
+				hint: <span class="font-semibold text-accent-ink">{letters}</span>
+				<span class="text-faint">({expected.length} letters{hints < 2 ? ' · one more hint shows half' : ''})</span>
+			</p>
+		</div>
+	{/if}
 
 	{#if !loadError}
 		<div class="flex gap-2">
@@ -213,7 +233,7 @@
 				{onkeydown}
 				disabled={Boolean(verdict) || checking || !ready}
 				class="field h-10 text-base"
-				placeholder={letters || (mode === 'recognize' ? `meaning in ${native.toUpperCase()}…` : `type in ${definition.lang.toUpperCase()}…`)}
+				placeholder={(mode === 'recognize' ? `meaning in ${native.toUpperCase()}…` : `type in ${definition.lang.toUpperCase()}…`)}
 				autocomplete="off"
 				autocapitalize="off"
 				spellcheck="false"
@@ -221,7 +241,7 @@
 			/>
 			{#if !verdict}
 				<Mic lang={answerLang} onresult={spoken} disabled={checking || !ready} />
-				<button class="btn h-10" onclick={() => (hints = Math.min(2, hints + 1))} disabled={hints >= 2} title="Hint — lowers the score">hint</button>
+				<button class="btn h-10" onclick={useHint} disabled={hints >= 2} title="Hint (Alt+H) — lowers the score">hint{hints ? ` ${hints}/2` : ''}</button>
 				<button class="btn-primary h-10" onclick={check} disabled={checking || !ready}>{checking ? '…' : 'Check'}<Kbd k="⏎" /></button>
 			{/if}
 		</div>
