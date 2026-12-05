@@ -72,10 +72,12 @@ na hoście `lexidrift` (188.245.164.95). Sekrety **nie** jadą przez CI — leż
   go wymaga. Dlatego `api` i `imagify` mają `pnpm.patchedDependencies` z patchem
   `patches/buffer-equal-constant-time@1.0.1.patch` (fallback na `Buffer`). Bez tego kontener
   wywala się przy starcie na `TypeError: Cannot read properties of undefined (reading 'prototype')`.
-- **Baza**: od 2026-11-10 wszystkie usługi wskazują na Atlas `cluster0.a938x.mongodb.net`, baza
-  **`lang`** (26 460 użytkowników, 171 401 słów). Poprzedni klaster `cluster0.3p7sz` nie istnieje
-  (brak rekordu SRV), dlatego `lexify` wcześniej wpadał w restart loop.
-  Uwaga: ten sam klaster obsługuje `invoice` (baza `invoice`) — poświadczenia są wspólne.
+- **Baza**: Atlas `cluster0.a938x.mongodb.net`, baza **`lexi_drift`** (od 2026-12-05). Pierwotny klaster
+  `cluster0.3p7sz` (konto „ld”) zniknął przed 2026-11-10 razem z użytkownikami i postępami. Baza `lang`
+  na tym samym klastrze to stary projekt **xue** (słowa `uk`) — **nie** LexiDrift.
+  `words` odbudowane z `data/words/*.txt`, `definitions` (1713) i `correctness` z cache LLM w Turso
+  (`data/restore-from-turso.mjs`, zrzut w `backup/`, poza gitem). Turso: `libsql://lexidrift-gustawdaniel-ld.turso.io`.
+  Ten sam klaster obsługuje `invoice` — poświadczenia są wspólne.
 
 ## Contributing
 Contributions and Pull Requests are welcome!

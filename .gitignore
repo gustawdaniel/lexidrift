@@ -43,3 +43,4 @@ dist/
 build/
 .next/
 .nuxt/
+backup/
