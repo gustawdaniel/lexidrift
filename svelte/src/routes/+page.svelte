@@ -40,6 +40,7 @@
 	<span title="New words started today">· {learn.today.newWords} new</span>
 	<span title="Words reviewed or learned today (saved to the schedule)">· {learn.today.finished} scheduled</span>
 	<span title="Cards in the session queue">· queue {learn.queue.length}</span>
+	{#if learn.practiceMode}<span class="text-accent-ink" title="Drill mode: does not change the schedule">· drill</span>{/if}
 	{#if learn.dueTotal}<span title="Reviews due">· {learn.dueTotal} due</span>{/if}
 	<span class="ml-auto flex gap-2">
 		{#each session.me?.learningLanguages ?? [] as l (l)}<LangBadge lang={l} label={false} />{/each}
@@ -81,7 +82,11 @@
 {:else}
 	<div class="rounded-xl border border-line bg-panel p-8 text-center">
 		<p class="text-lg font-semibold">All done for now.</p>
-		<p class="mt-2 text-muted">No reviews due and today's new words are in. Come back later — spacing is what makes it stick.</p>
-		<button class="btn mt-4" onclick={() => { learn.reset(); learn.fetchMore(); }}>Check again</button>
+		<p class="mt-2 text-muted">No reviews due and today's new words are in. The schedule is saved — spacing is what makes it stick.</p>
+		<p class="mt-2 text-muted">Not confident yet? Drill the words that went badly today until you get them right (does not change the schedule).</p>
+		<div class="mt-4 flex justify-center gap-2">
+			<button class="btn-primary" onclick={() => learn.practice()}>Drill today's weak words</button>
+			<button class="btn" onclick={() => { learn.reset(); learn.fetchMore(); }}>Check for reviews</button>
+		</div>
 	</div>
 {/if}

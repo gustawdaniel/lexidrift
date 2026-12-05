@@ -18,6 +18,14 @@ import { api, type AnswerMode, type AnswerPayload, type Mode, type ReviewResult,
 
 const NEW_WORD_STREAK = 3;
 const RELEARN_STREAK = 2;
+
+// Ile dobrych odpowiedzi z rzędu, zanim słowo zejdzie z sesji. Im więcej błędów, tym więcej trzeba.
+function neededFor(isNew: boolean, isPractice: boolean, errors: number): number {
+	if (isPractice) return Math.max(RELEARN_STREAK, Math.min(4, errors + 1));
+	if (isNew) return Math.max(NEW_WORD_STREAK, Math.min(4, errors + 1));
+	if (errors === 0) return 1;
+	return errors === 1 ? RELEARN_STREAK : 3;
+}
 const FIRST_GAP = 2;
 const WRONG_GAP = 2;
 const VARIANT = 'mult-3/2/1.5/1';
@@ -34,6 +42,7 @@ export interface Entry {
 	item: SessionItem;
 	mode: Mode;
 	isNew: boolean;
+	isPractice: boolean; // dogrywka: bez wpływu na FSRS
 	committed: boolean; // FSRS już dziś zaktualizowany
 	streak: number;
 	attempts: number;
@@ -129,8 +138,30 @@ class LearnState {
 	}
 
 	needed(entry: Entry): number {
-		if (entry.isNew) return NEW_WORD_STREAK;
-		return entry.errors > 0 ? RELEARN_STREAK : 1;
+		return neededFor(entry.isNew, entry.isPractice, entry.errors);
+	}
+
+	// Dogrywka: słowa, które dziś poszły słabo; ćwiczymy do skutku, FSRS bez zmian
+	practiceMode = $state(false);
+
+	async practice() {
+		if (this.loading) return;
+		this.loading = true;
+		this.error = null;
+		this.practiceMode = true;
+		try {
+			const exclude = this.queue.map((e) => e.item.definition.id).join(',');
+			const res = await api<SessionResponse>(`/v2/practice?limit=20&exclude=${encodeURIComponent(exclude)}`);
+			const fresh = res.items.map((i) => this.wrap(i));
+			this.queue = [...this.queue, ...fresh];
+			this.done = this.queue.length === 0;
+			this.persist();
+			void this.prefetch(fresh);
+		} catch (e) {
+			this.error = e instanceof Error ? e.message : String(e);
+		} finally {
+			this.loading = false;
+		}
 	}
 
 	start() {
@@ -213,6 +244,7 @@ class LearnState {
 			item,
 			mode: item.mode,
 			isNew: item.kind === 'new',
+			isPractice: item.kind === 'practice',
 			committed: false,
 			streak: 0,
 			attempts: 0,
@@ -238,7 +270,11 @@ class LearnState {
 
 	private afterChange() {
 		this.persist();
-		if (this.queue.length < 6) void this.fetchMore();
+		if (this.queue.length < 6 && !this.practiceMode) void this.fetchMore();
+		if (this.queue.length === 0 && this.practiceMode) {
+			this.practiceMode = false;
+			this.done = true;
+		}
 	}
 
 	// Karta "nowe słowo": "Got it" = zaczynamy ćwiczyć, "Already know it" = od razu do FSRS jako Easy
@@ -265,12 +301,12 @@ class LearnState {
 		const attempts = entry.attempts + 1;
 		const streak = p.correct ? entry.streak + 1 : 0;
 		const errors = entry.errors + (p.correct ? 0 : 1);
-		const graduates = p.correct && streak >= (entry.isNew ? NEW_WORD_STREAK : errors > 0 ? RELEARN_STREAK : 1);
+		const graduates = p.correct && streak >= neededFor(entry.isNew, entry.isPractice, errors);
 
 		// do FSRS: powtórka → pierwsza próba dnia; nowe słowo → przy zakończeniu, z oceną za całą sesję
 		let commit = false;
 		let rating: number | undefined;
-		if (!entry.isNew && !entry.committed) commit = true;
+		if (!entry.isNew && !entry.isPractice && !entry.committed) commit = true;
 		if (entry.isNew && graduates) {
 			commit = true;
 			rating = errors === 0 ? 3 : errors === 1 ? 2 : 1;
@@ -352,6 +388,7 @@ class LearnState {
 		this.lastShown = null;
 		this.sessionId = crypto.randomUUID();
 		save(DECK_KEY, null);
+		this.practiceMode = false;
 	}
 }
 

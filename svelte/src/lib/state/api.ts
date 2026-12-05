@@ -67,7 +67,7 @@ export type Mode = 'learn' | 'recognize' | 'produce' | 'cloze' | 'chunk';
 export type AnswerMode = Exclude<Mode, 'learn'>;
 
 export interface SessionItem {
-	kind: 'new' | 'review';
+	kind: 'new' | 'review' | 'practice';
 	lang: Lang;
 	mode: Mode;
 	dueAt?: string;

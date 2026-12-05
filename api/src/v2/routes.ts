@@ -10,6 +10,7 @@ import {
     type CardDoc, DEFAULT_MEDIAN_LATENCY, isFunctionWord, modeFor, normalizedLatency, Rating, ratingFromScore,
     retrievability, review, scoreAnswer, State,
 } from './srs';
+import {detailedStats} from './stats';
 import {generateChunks, generateCloze, judgeAnswer, judgeMeaning, normalize, quickMatch, transcribe} from './ai';
 
 const PROTECTED: RouteShorthandOptions = {config: {isProtected: true}};
@@ -210,7 +211,7 @@ const sessionQuery = z.object({
 });
 
 type SessionItem = {
-    kind: 'review' | 'new'; lang: string; mode: string; dueAt?: string;
+    kind: 'review' | 'new' | 'practice'; lang: string; mode: string; dueAt?: string;
     card?: { state: number; stability: number; reps: number; lapses: number; retrievability: number };
     definition: ReturnType<typeof publicDefinition>;
 };
@@ -282,6 +283,42 @@ async function getSession(req: FastifyRequest) {
         today: await todayCounters(database, uid, today),
         latency: await medianLatencies(database, uid),
     };
+}
+
+// Dogrywka: dzisiejsze słowa, które poszły słabo (błąd, podpowiedź albo niski wynik). Bez wpływu na FSRS.
+const practiceQuery = z.object({
+    limit: z.coerce.number().int().min(1).max(60).default(20),
+    exclude: z.string().max(4000).default(''),
+});
+
+async function getPractice(req: FastifyRequest) {
+    const {limit, exclude} = practiceQuery.parse(req.query);
+    const excluded = new Set(exclude.split(',').filter(Boolean));
+    const database = await db();
+    const uid = userId(req);
+    const user = await loadUser(database, uid);
+    const {learningLanguages, nativeLanguage} = settingsOf(user);
+    const today = startOfDay(new Date());
+    const rows = await database.collection('srs_reviews').aggregate<{ _id: ObjectId; answers: number; wrong: number; avgScore: number; hinted: number }>([
+        {$match: {userId: uid, reviewedAt: {$gte: today}, correct: {$in: [true, false]}, lang: {$in: learningLanguages}}},
+        {$group: {
+            _id: '$definitionId', answers: {$sum: 1},
+            wrong: {$sum: {$cond: ['$correct', 0, 1]}},
+            hinted: {$sum: {$cond: [{$gt: ['$hintLevel', 0]}, 1, 0]}},
+            avgScore: {$avg: '$score'},
+        }},
+        {$match: {$or: [{wrong: {$gt: 0}}, {hinted: {$gt: 0}}, {avgScore: {$lt: 0.75}}]}},
+        {$sort: {wrong: -1, avgScore: 1}},
+    ]).toArray();
+    const picked = rows.filter((r) => !excluded.has(r._id.toHexString())).slice(0, limit);
+    const defs = new Map((await database.collection<DefinitionDoc>('definitions').find({_id: {$in: picked.map((r) => r._id)}}).toArray())
+        .map((d) => [d._id.toHexString(), d]));
+    const items = picked.flatMap((r) => {
+        const def = defs.get(r._id.toHexString());
+        if (!def) return [];
+        return [{kind: 'practice' as const, lang: def.lang, mode: isFunctionWord(def.examples) ? 'chunk' : 'recognize', definition: publicDefinition(def)}];
+    });
+    return {nativeLanguage, learningLanguages, items: interleave<SessionItem>(items, []), weakTotal: rows.length};
 }
 
 // Liczniki dnia z bazy (przetrwają odświeżenie i zmianę urządzenia)
@@ -372,6 +409,10 @@ async function postReview(req: FastifyRequest) {
         sessionId: body.sessionId ?? null, attempt: body.attempt ?? null, gapCards: body.gapCards ?? null,
         gapMs: body.gapMs ?? null, variant: body.variant ?? null,
         stateBefore: existing?.state ?? State.New, stateAfter: card?.state ?? State.New,
+        // przewidywana przez FSRS szansa przypomnienia w chwili pytania (do wykresu kalibracji)
+        retrievabilityBefore: existing && existing.state !== State.New ? retrievability(existing, now) : null,
+        elapsedDaysBefore: existing?.last_review ? (now.getTime() - existing.last_review.getTime()) / 86_400_000 : null,
+        stabilityBefore: existing?.stability ?? null, difficultyBefore: existing?.difficulty ?? null,
         stabilityAfter: card?.stability ?? null, dueAfter: card?.due ?? null, reviewedAt: now,
     });
 
@@ -546,6 +587,17 @@ async function getStats(req: FastifyRequest) {
     return {languages: perLang.map(({_id, ...rest}) => ({lang: _id, ...rest})), reviewsToday, correctToday};
 }
 
+const detailQuery = z.object({tz: z.coerce.number().int().min(-900).max(900).default(0)});
+
+async function getStatsDetail(req: FastifyRequest) {
+    const {tz} = detailQuery.parse(req.query);
+    const database = await db();
+    const uid = userId(req);
+    const user = await loadUser(database, uid);
+    const {learningLanguages} = settingsOf(user);
+    return detailedStats(database, uid, learningLanguages, tz);
+}
+
 function wrap(handler: (req: FastifyRequest) => Promise<unknown>) {
     return async (req: FastifyRequest, reply: FastifyReply) => {
         try {
@@ -563,10 +615,12 @@ export function registerV2(server: FastifyInstance) {
     server.get('/v2/me', PROTECTED, wrap(getMe));
     server.put('/v2/settings', PROTECTED, wrap(putSettings));
     server.get('/v2/session', PROTECTED, wrap(getSession));
+    server.get('/v2/practice', PROTECTED, wrap(getPractice));
     server.post('/v2/review', PROTECTED, wrap(postReview));
     server.post('/v2/exercise/cloze', PROTECTED, wrap(postCloze));
     server.post('/v2/exercise/chunks', PROTECTED, wrap(postChunks));
     server.post('/v2/check', PROTECTED, wrap(postCheck));
     server.post('/v2/transcribe', PROTECTED, wrap(postTranscribe));
     server.get('/v2/stats', PROTECTED, wrap(getStats));
+    server.get('/v2/stats/detail', PROTECTED, wrap(getStatsDetail));
 }
