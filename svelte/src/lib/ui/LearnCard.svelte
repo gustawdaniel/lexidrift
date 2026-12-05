@@ -11,7 +11,10 @@
 	// Pierwsze spotkanie ze słowem. Zwykłe słowo: obraz, wymowa, znaczenie, przykład.
 	// Słowo funkcyjne (que, de, в…): kilka typowych zwrotów zamiast jednego "tłumaczenia".
 	// "Got it" = słowo wraca za 2 karty jako pytanie; "Already know it" = od razu do FSRS (Easy).
-	let { definition, native, onlearned }: { definition: Definition; native: Lang; onlearned: (alreadyKnown: boolean) => void } = $props();
+	// via = język objaśnień; mono = wprowadzamy słowo w języku nauki (definicja w nim), tłumaczenie mniejsze pod spodem
+	let { definition, via, mono, onlearned }: { definition: Definition; via: Lang; mono: boolean; onlearned: (alreadyKnown: boolean) => void } = $props();
+	const native = $derived(via);
+	const bridge = $derived(via !== definition.lang);
 	const example = $derived(definition.examples[0]);
 	let chunks = $state<Chunks | null>(null);
 	let chunksError = $state<string | null>(null);
@@ -32,7 +35,7 @@
 	$effect(() => {
 		if (!prefs.autoRead) return;
 		const sentence = definition.functionWord ? chunks?.chunks[0]?.text : example?.[definition.lang];
-		const translation = definition.functionWord ? chunks?.chunks[0]?.translation : example?.[native];
+		const translation = bridge ? (definition.functionWord ? chunks?.chunks[0]?.translation : example?.[native]) : undefined;
 		if (definition.functionWord && !chunks && !chunksError) return; // czekamy na zwroty
 		if (spokenFor === definition.id) return;
 		spokenFor = definition.id;
@@ -72,8 +75,13 @@
 		<Speak lang={definition.lang} text={definition.word} />
 		{#if example?.part_of_speech}<span class="font-mono text-xs text-faint">{example.part_of_speech}</span>{/if}
 	</div>
-	<p class="text-lg text-accent-ink">{definition.translation[native]}</p>
-	<p class="text-muted">{definition.definition[native]}</p>
+	{#if mono || !bridge}
+		<p class="text-lg text-accent-ink">{definition.definition[definition.lang]}</p>
+		{#if bridge}<p class="text-sm text-faint">≈ {definition.translation[native]}</p>{/if}
+	{:else}
+		<p class="text-lg text-accent-ink">{definition.translation[native]}</p>
+		<p class="text-muted">{definition.definition[native]}</p>
+	{/if}
 
 	{#if definition.functionWord}
 		{#if chunks}
@@ -84,7 +92,7 @@
 							<p class="flex-1">{c.text}</p>
 							<Speak lang={definition.lang} text={c.text} label="Play phrase" />
 						</div>
-						<p class="text-sm text-faint">{c.translation}</p>
+						{#if c.translation}<p class="text-sm text-faint">{c.translation}</p>{/if}
 					</li>
 				{/each}
 			</ul>
@@ -100,7 +108,7 @@
 				<p class="flex-1">{example[definition.lang]}</p>
 				<Speak lang={definition.lang} text={example[definition.lang]} label="Play example" />
 			</div>
-			<p class="text-sm text-faint">{example[native]}</p>
+			{#if bridge}<p class="text-sm text-faint">{example[native]}</p>{/if}
 		</div>
 	{/if}
 	<div class="flex gap-2 pt-2">

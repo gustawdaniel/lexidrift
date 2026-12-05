@@ -72,6 +72,7 @@ export interface SessionItem {
 	mode: Mode;
 	dueAt?: string;
 	card?: { state: number; stability: number; reps: number; lapses: number; retrievability: number };
+	explain?: { via: Lang; mono: boolean };
 	definition: Definition;
 }
 
@@ -91,6 +92,7 @@ export interface Me {
 	avatar: string;
 	nativeLanguage: Lang;
 	learningLanguages: Lang[];
+	explainVia: Partial<Record<Lang, Lang>>;
 	newPerDay: number;
 }
 

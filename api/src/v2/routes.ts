@@ -28,6 +28,7 @@ interface UserDoc {
     language: Lang;
     defaultLanguageToLearn: Lang;
     learningLanguages?: Lang[];
+    explainVia?: Partial<Record<Lang, Lang>>;
     newPerDay?: number;
 }
 
@@ -74,9 +75,31 @@ function settingsOf(user: UserDoc) {
         : [user.defaultLanguageToLearn ?? 'es'];
     return {
         nativeLanguage: user.language ?? 'en',
-        learningLanguages: learning.filter((l) => l !== user.language),
+        // można uczyć się też języka objaśnień (np. angielskiego po angielsku)
+        learningLanguages: learning,
+        // przez jaki język objaśniamy każdy język nauki; ten sam język = jednojęzycznie
+        explainVia: Object.fromEntries(learning.map((l) => [l, user.explainVia?.[l] ?? user.language ?? 'en'])) as Record<Lang, Lang>,
         newPerDay: user.newPerDay ?? 10,
     };
+}
+
+// Słowo dobrze utrwalone (S ≥ 21 dni) albo język na poziomie ~B1 → pytamy w języku nauki, tłumaczenie tylko jako podpowiedź.
+const MONO_WORD_STABILITY = 21;
+const MONO_LANGUAGE_MATURE = 1000;
+
+function explainFor(lang: Lang, via: Lang, card: Pick<CardDoc, 'stability' | 'state'> | null, languageMature: number) {
+    const always = via === lang;
+    const mono = always || (card !== null && card.state === State.Review && card.stability >= MONO_WORD_STABILITY)
+        || languageMature >= MONO_LANGUAGE_MATURE;
+    return {via, mono};
+}
+
+async function maturePerLang(database: Db, uid: ObjectId): Promise<Record<string, number>> {
+    const rows = await database.collection<CardDoc>('srs_cards').aggregate<{ _id: string; n: number }>([
+        {$match: {userId: uid, stability: {$gte: MONO_WORD_STABILITY}}},
+        {$group: {_id: '$lang', n: {$sum: 1}}},
+    ]).toArray();
+    return Object.fromEntries(rows.map((r) => [r._id, r.n]));
 }
 
 function publicDefinition(d: DefinitionDoc) {
@@ -184,6 +207,7 @@ async function getMe(req: FastifyRequest) {
 const settingsBody = z.object({
     nativeLanguage: langSchema.optional(),
     learningLanguages: z.array(langSchema).min(1).max(5).optional(),
+    explainVia: z.record(langSchema, langSchema).optional(),
     newPerDay: z.number().int().min(0).max(100).optional(),
 });
 
@@ -198,6 +222,7 @@ async function putSettings(req: FastifyRequest) {
         set.defaultLanguageToLearn = body.learningLanguages[0]; // stara aplikacja dalej działa
     }
     if (body.newPerDay !== undefined) set.newPerDay = body.newPerDay;
+    if (body.explainVia) set.explainVia = body.explainVia;
     await database.collection('users').updateOne({_id: uid}, {$set: set});
     return getMe(req);
 }
@@ -213,6 +238,7 @@ const sessionQuery = z.object({
 type SessionItem = {
     kind: 'review' | 'new' | 'practice'; lang: string; mode: string; dueAt?: string;
     card?: { state: number; stability: number; reps: number; lapses: number; retrievability: number };
+    explain: { via: Lang; mono: boolean };
     definition: ReturnType<typeof publicDefinition>;
 };
 
@@ -232,7 +258,8 @@ async function getSession(req: FastifyRequest) {
     const database = await db();
     const uid = userId(req);
     const user = await loadUser(database, uid);
-    const {learningLanguages, nativeLanguage, newPerDay} = settingsOf(user);
+    const {learningLanguages, nativeLanguage, newPerDay, explainVia} = settingsOf(user);
+    const mature = await maturePerLang(database, uid);
     const now = new Date();
     const cards = database.collection<CardDoc>('srs_cards');
 
@@ -271,13 +298,18 @@ async function getSession(req: FastifyRequest) {
         return [{
             kind: 'review' as const, lang: c.lang, mode: modeFor(c, isFunctionWord(def.examples)), dueAt: c.due.toISOString(),
             card: {state: c.state, stability: c.stability, reps: c.reps, lapses: c.lapses, retrievability: r},
+            explain: explainFor(c.lang as Lang, explainVia[c.lang as Lang], c, mature[c.lang] ?? 0),
             definition: publicDefinition(def),
         }];
     });
-    const newItems = freshDefs.map((d) => ({kind: 'new' as const, lang: d.lang, mode: 'learn' as const, definition: publicDefinition(d)}));
+    const newItems = freshDefs.map((d) => ({
+        kind: 'new' as const, lang: d.lang, mode: 'learn' as const,
+        explain: explainFor(d.lang, explainVia[d.lang], null, mature[d.lang] ?? 0),
+        definition: publicDefinition(d),
+    }));
 
     return {
-        nativeLanguage, learningLanguages,
+        nativeLanguage, learningLanguages, explainVia,
         items: interleave<SessionItem>(reviewItems, newItems).slice(0, limit),
         stats: {dueTotal, newLeft},
         today: await todayCounters(database, uid, today),
@@ -297,7 +329,9 @@ async function getPractice(req: FastifyRequest) {
     const database = await db();
     const uid = userId(req);
     const user = await loadUser(database, uid);
-    const {learningLanguages, nativeLanguage} = settingsOf(user);
+    const {learningLanguages, nativeLanguage, explainVia} = settingsOf(user);
+    const mature = await maturePerLang(database, uid);
+    const cardsById = new Map((await database.collection<CardDoc>('srs_cards').find({userId: uid}).toArray()).map((c) => [c.definitionId, c]));
     const today = startOfDay(new Date());
     const rows = await database.collection('srs_reviews').aggregate<{ _id: ObjectId; answers: number; wrong: number; avgScore: number; hinted: number }>([
         {$match: {userId: uid, reviewedAt: {$gte: today}, correct: {$in: [true, false]}, lang: {$in: learningLanguages}}},
@@ -316,9 +350,13 @@ async function getPractice(req: FastifyRequest) {
     const items = picked.flatMap((r) => {
         const def = defs.get(r._id.toHexString());
         if (!def) return [];
-        return [{kind: 'practice' as const, lang: def.lang, mode: isFunctionWord(def.examples) ? 'chunk' : 'recognize', definition: publicDefinition(def)}];
+        return [{
+            kind: 'practice' as const, lang: def.lang, mode: isFunctionWord(def.examples) ? 'chunk' : 'recognize',
+            explain: explainFor(def.lang, explainVia[def.lang], cardsById.get(def._id.toHexString()) ?? null, mature[def.lang] ?? 0),
+            definition: publicDefinition(def),
+        }];
     });
-    return {nativeLanguage, learningLanguages, items: interleave<SessionItem>(items, []), weakTotal: rows.length};
+    return {nativeLanguage, learningLanguages, explainVia, items: interleave<SessionItem>(items, []), weakTotal: rows.length};
 }
 
 // Liczniki dnia z bazy (przetrwają odświeżenie i zmianę urządzenia)
@@ -449,9 +487,9 @@ async function postCloze(req: FastifyRequest) {
     const {definitionId} = clozeBody.parse(req.body);
     const database = await db();
     const user = await loadUser(database, userId(req));
-    const {nativeLanguage} = settingsOf(user);
     const definition = await database.collection<DefinitionDoc>('definitions').findOne({_id: new ObjectId(definitionId)});
     if (!definition) throw Object.assign(new Error('Definition not found'), {statusCode: 404});
+    const nativeLanguage = settingsOf(user).explainVia[definition.lang] ?? settingsOf(user).nativeLanguage;
 
     const cache = database.collection('ai_exercises');
     const cached = await cache.find({definitionId: definition._id, nativeLang: nativeLanguage, kind: 'cloze'}).toArray();
@@ -482,9 +520,9 @@ async function postChunks(req: FastifyRequest) {
     const {definitionId} = chunksBody.parse(req.body);
     const database = await db();
     const user = await loadUser(database, userId(req));
-    const {nativeLanguage} = settingsOf(user);
     const definition = await database.collection<DefinitionDoc>('definitions').findOne({_id: new ObjectId(definitionId)});
     if (!definition) throw Object.assign(new Error('Definition not found'), {statusCode: 404});
+    const nativeLanguage = settingsOf(user).explainVia[definition.lang] ?? settingsOf(user).nativeLanguage;
 
     const cache = database.collection('ai_exercises');
     const cached = await cache.findOne({definitionId: definition._id, nativeLang: nativeLanguage, kind: 'chunks'});
@@ -512,6 +550,8 @@ const checkBody = z.object({
     prompt: z.string().max(500),
     // form = odpowiedź w języku nauki (produce/cloze/chunk); meaning = znaczenie w języku ojczystym (recognize)
     direction: z.enum(['form', 'meaning']).default('form'),
+    // w jakim języku uczeń podał znaczenie (jednojęzycznie = język nauki)
+    answerLang: langSchema.optional(),
 });
 
 async function postCheck(req: FastifyRequest) {
@@ -524,9 +564,10 @@ async function postCheck(req: FastifyRequest) {
     }
     const database = await db();
     const user = await loadUser(database, userId(req));
-    const {nativeLanguage} = settingsOf(user);
     const definition = await database.collection<DefinitionDoc>('definitions').findOne({_id: new ObjectId(body.definitionId)});
     if (!definition) throw Object.assign(new Error('Definition not found'), {statusCode: 404});
+    // ocena po jednojęzycznemu: znaczenie podane w języku nauki
+    const nativeLanguage = body.answerLang ?? settingsOf(user).explainVia[definition.lang] ?? settingsOf(user).nativeLanguage;
     // ta sama odpowiedź na to samo pytanie = ta sama ocena; AI pytamy tylko raz
     const cache = database.collection('ai_exercises');
     const cacheKey = {

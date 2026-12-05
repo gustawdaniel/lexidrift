@@ -26,6 +26,13 @@ async function chatJson<T>(system: string, user: string): Promise<T> {
     return JSON.parse(data.choices[0].message.content) as T;
 }
 
+// Jednojęzycznie (język objaśnień = język nauki) zamiast tłumaczenia prosimy o prostą parafrazę.
+function translationTask(lang: string, nativeLang: string, what: string): string {
+    return lang === nativeLang
+        ? `${what} explained as a simple ${langName(lang)} paraphrase that does not use the target word`
+        : `${what} translated naturally to ${langName(nativeLang)}`;
+}
+
 export interface ClozeExercise {
     sentence: string;     // zdanie w języku nauki z "___" w miejscu słowa
     answer: string;       // forma, która pasuje w lukę
@@ -38,7 +45,7 @@ export async function generateCloze(word: string, lang: string, nativeLang: stri
         'You create short vocabulary exercises for a language learner. Reply with JSON only.',
         `Write one natural, everyday ${langName(lang)} sentence (max 14 words) that uses the word "${word}" (meaning: ${meaning}).
 Replace the word (in the form used in the sentence) with "___".
-Return JSON: {"sentence": "...", "answer": "<exact form removed>", "translation": "<sentence translated to ${langName(nativeLang)}>", "hint": "<one short hint in ${langName(nativeLang)}, do not reveal the answer>"}.
+Return JSON: {"sentence": "...", "answer": "<exact form removed>", "translation": "<${translationTask(lang, nativeLang, 'the full sentence')}>", "hint": "<one short hint in ${langName(nativeLang)}, do not reveal the answer>"}.
 Use simple vocabulary around the target word.`,
     );
 }
@@ -99,7 +106,7 @@ export async function generateChunks(word: string, lang: string, nativeLang: str
         'You create vocabulary exercises built on high-frequency chunks (collocations, fixed phrases). Reply with JSON only.',
         `The ${langName(lang)} word "${word}" is a function word, so it must be learned in context.
 Give 4 very common, short ${langName(lang)} chunks or mini-sentences (2–7 words) that contain exactly "${word}" (same spelling and accents — not a different word that looks similar), each showing a different typical use. Prefer phrases a native speaker uses daily.
-For each: {"text": "<chunk>", "gapped": "<same chunk with the word replaced by ___>", "answer": "<exact form removed>", "translation": "<natural ${langName(nativeLang)} translation>"}.
+For each: {"text": "<chunk>", "gapped": "<same chunk with the word replaced by ___>", "answer": "<exact form removed>", "translation": "<${translationTask(lang, nativeLang, 'the chunk')}>"}.
 Return JSON: {"chunks": [...]}.`,
     );
     const valid = (res.chunks ?? []).filter((c) => c.text && c.gapped?.includes('___') && c.answer);

@@ -9,6 +9,7 @@
 	let native = $state<Lang>('pl');
 	let learning = $state<Lang[]>([]);
 	let newPerDay = $state(10);
+	let explainVia = $state<Partial<Record<Lang, Lang>>>({});
 	let saving = $state(false);
 	let message = $state<{ ok: boolean; text: string } | null>(null);
 
@@ -18,6 +19,7 @@
 		native = me.nativeLanguage;
 		learning = [...me.learningLanguages];
 		newPerDay = me.newPerDay;
+		explainVia = { ...me.explainVia };
 	});
 
 	function toggle(l: Lang) {
@@ -28,7 +30,7 @@
 		saving = true;
 		message = null;
 		try {
-			session.me = await api<Me>('/v2/settings', { method: 'PUT', body: { nativeLanguage: native, learningLanguages: learning, newPerDay } });
+			session.me = await api<Me>('/v2/settings', { method: 'PUT', body: { nativeLanguage: native, learningLanguages: learning, newPerDay, explainVia: Object.fromEntries(learning.map((l) => [l, explainVia[l] ?? native])) } });
 			learn.reset();
 			message = { ok: true, text: 'Saved.' };
 		} catch (e) {
@@ -45,7 +47,7 @@
 
 <section class="space-y-6">
 	<div>
-		<p class="label-caps mb-2">I speak</p>
+		<p class="label-caps mb-2">I speak (default language for explanations)</p>
 		<select class="field max-w-xs" bind:value={native}>
 			{#each LANGS as l (l)}<option value={l}>{LANG_FLAG[l]} {LANG_NAME[l]}</option>{/each}
 		</select>
@@ -54,7 +56,7 @@
 	<div>
 		<p class="label-caps mb-2">I learn (mixed in one session)</p>
 		<div class="flex flex-wrap gap-2">
-			{#each LANGS.filter((l) => l !== native) as l (l)}
+			{#each LANGS as l (l)}
 				<button class="btn {learning.includes(l) ? 'border-accent bg-accent-soft' : ''}" onclick={() => toggle(l)} aria-pressed={learning.includes(l)}>
 					{LANG_FLAG[l]} {LANG_NAME[l]}
 				</button>
@@ -62,6 +64,26 @@
 		</div>
 		<p class="mt-2 text-xs text-faint">Similar languages (e.g. Russian next to Polish) interfere more — each language has its own colour to keep them apart.</p>
 	</div>
+
+	{#if learning.length}
+		<div>
+			<p class="label-caps mb-2">Explained via</p>
+			<div class="space-y-2">
+				{#each learning as l (l)}
+					<label class="flex items-center gap-3 text-sm">
+						<span class="w-28">{LANG_FLAG[l]} {LANG_NAME[l]}</span>
+						<select class="field max-w-xs" value={explainVia[l] ?? native} onchange={(e) => (explainVia = { ...explainVia, [l]: e.currentTarget.value as Lang })}>
+							{#each LANGS as v (v)}<option value={v}>{v === l ? `${LANG_FLAG[v]} ${LANG_NAME[v]} only (monolingual)` : `${LANG_FLAG[v]} ${LANG_NAME[v]}`}</option>{/each}
+						</select>
+					</label>
+				{/each}
+			</div>
+			<p class="mt-2 text-xs text-faint">
+				Beginners learn faster with translations. Words you know well (stable for 21+ days) are then asked in the language itself — explain them or give a synonym — and translations become a hint.
+				Once ~1000 words of a language are mature, new words are introduced in that language too.
+			</p>
+		</div>
+	{/if}
 
 	<div>
 		<p class="label-caps mb-2">New words per language per day</p>

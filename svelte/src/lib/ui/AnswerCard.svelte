@@ -10,17 +10,21 @@
 	import { prefs } from '../state/prefs.svelte';
 
 	// Każde pytanie wymaga odpowiedzi (wpisanej albo powiedzianej) — bez samooceny.
-	// recognize: słowo → znaczenie po polsku; produce: znaczenie → słowo; cloze: luka w zdaniu; chunk: luka w typowym zwrocie.
+	// recognize: słowo → znaczenie; produce: znaczenie → słowo; cloze: luka w zdaniu; chunk: luka w typowym zwrocie.
+	// via = język objaśnień; mono = pytamy w języku nauki (dobrze utrwalone słowo / zaawansowany język / angielski po angielsku),
+	// tłumaczenie na via jest wtedy tylko drugą podpowiedzią.
 	let {
 		definition,
-		native,
+		via,
+		mono,
 		mode,
 		streak,
 		needed,
 		onanswer
 	}: {
 		definition: Definition;
-		native: Lang;
+		via: Lang;
+		mono: boolean;
 		mode: AnswerMode;
 		streak: number;
 		needed: number;
@@ -43,11 +47,18 @@
 	let answeredAt = 0;
 
 	const example = $derived(definition.examples[0]);
-	const answerLang = $derived<Lang>(mode === 'recognize' ? native : definition.lang);
+	const bridge = $derived(via !== definition.lang); // czy jest tłumaczenie na inny język
+	const native = $derived(via);
+	const target = $derived(definition.definition[definition.lang] ?? '');
+	const answerLang = $derived<Lang>(mode === 'recognize' && !mono ? via : definition.lang);
+	// tłumaczenie widać od razu w trybie dwujęzycznym, w jednojęzycznym dopiero po 2. podpowiedzi
+	const showTranslation = $derived(!mono || !bridge || hints >= 2);
 	const ready = $derived(mode === 'cloze' ? Boolean(cloze) : mode === 'chunk' ? Boolean(chunk) : true);
 	const expected = $derived(
 		mode === 'recognize'
-			? (definition.translation[native] ?? '')
+			? mono
+				? target
+				: (definition.translation[native] ?? '')
 			: mode === 'cloze'
 				? (cloze?.answer ?? definition.word)
 				: mode === 'chunk'
@@ -61,13 +72,15 @@
 				? (cloze?.sentence ?? '')
 				: mode === 'chunk'
 					? (chunk?.gapped ?? '')
-					: `${definition.translation[native]} — ${definition.definition[native]}`
+					: mono
+						? target
+						: `${definition.translation[native]} — ${definition.definition[native]}`
 	);
 	const hintLevel = $derived(Math.min(1, hints * 0.35));
 	// podpowiedź: najpierw obraz i kontekst, potem coraz więcej liter
-	const letters = $derived(hints < 1 ? '' : expected.slice(0, Math.max(1, Math.ceil(expected.length * (hints === 1 ? 0.2 : 0.5)))) + '…');
+	const letters = $derived(hints < 1 || (mode === 'recognize' && mono) ? '' : expected.slice(0, Math.max(1, Math.ceil(expected.length * (hints === 1 ? 0.2 : 0.5)))) + '…');
 	const label = $derived(
-		{ recognize: 'what does it mean?', produce: 'say it in', cloze: 'fill the gap', chunk: 'complete the phrase' }[mode]
+		{ recognize: mono ? 'explain it (or a synonym)' : 'what does it mean?', produce: 'say it in', cloze: 'fill the gap', chunk: 'complete the phrase' }[mode]
 	);
 
 	$effect(() => {
@@ -138,7 +151,7 @@
 		try {
 			verdict = await api<Verdict>('/v2/check', {
 				method: 'POST',
-				body: { definitionId: definition.id, answer, expected, prompt: promptText, direction: mode === 'recognize' ? 'meaning' : 'form' }
+				body: { definitionId: definition.id, answer, expected, prompt: promptText, direction: mode === 'recognize' ? 'meaning' : 'form', answerLang }
 			});
 		} catch (e) {
 			checkError = errorMessage(e);
@@ -208,15 +221,20 @@
 		</div>
 		{#if hints >= 1 && example}<p class="text-muted">{example[definition.lang]}</p>{/if}
 	{:else if mode === 'produce'}
-		<p class="text-2xl text-accent-ink">{definition.translation[native]}</p>
-		<p class="text-muted">{definition.definition[native]}</p>
+		{#if mono}
+			<p class="text-xl text-accent-ink">{target}</p>
+			{#if bridge && hints >= 2}<p class="text-muted">≈ {definition.translation[native]}</p>{/if}
+		{:else}
+			<p class="text-2xl text-accent-ink">{definition.translation[native]}</p>
+			<p class="text-muted">{definition.definition[native]}</p>
+		{/if}
 	{:else if mode === 'cloze' && cloze}
 		<p class="text-2xl leading-snug">{cloze.sentence}</p>
-		<p class="text-sm text-faint">{cloze.translation}</p>
+		{#if showTranslation}<p class="text-sm text-faint">{cloze.translation}</p>{/if}
 		{#if cloze.source === 'examples'}<p class="font-mono text-[11px] text-faint" title={cloze.aiError}>offline exercise (AI unavailable)</p>{/if}
 	{:else if mode === 'chunk' && chunk}
 		<p class="text-2xl leading-snug">{chunk.gapped}</p>
-		<p class="text-sm text-faint">{chunk.translation}</p>
+		{#if showTranslation}<p class="text-sm text-faint">{chunk.translation}</p>{/if}
 		{#if chunkSource?.source === 'examples'}<p class="font-mono text-[11px] text-faint" title={chunkSource.aiError}>offline exercise (AI unavailable)</p>{/if}
 	{/if}
 
@@ -224,10 +242,16 @@
 		{#if !definition.functionWord}<WordImage prompt={example?.image_prompt} />{/if}
 		<div class="space-y-1 rounded-md border border-accent/40 bg-accent-soft px-3 py-2 text-sm">
 			{#if mode === 'cloze' && cloze?.hint}<p>{cloze.hint}</p>{/if}
-			<p class="font-mono">
-				hint: <span class="font-semibold text-accent-ink">{letters}</span>
-				<span class="text-faint">({expected.length} letters{hints < 2 ? ' · one more hint shows half' : ''})</span>
-			</p>
+			{#if mode === 'recognize' && mono}
+				{#if example}<p>{example[definition.lang]}</p>{/if}
+				{#if hints >= 2 && bridge}<p class="font-mono">≈ <span class="font-semibold text-accent-ink">{definition.translation[native]}</span></p>{/if}
+				{#if hints < 2 && bridge}<p class="text-faint">one more hint shows the translation</p>{/if}
+			{:else}
+				<p class="font-mono">
+					hint: <span class="font-semibold text-accent-ink">{letters}</span>
+					<span class="text-faint">({expected.length} letters{hints < 2 ? ' · one more hint shows half' : ''})</span>
+				</p>
+			{/if}
 		</div>
 	{/if}
 
@@ -239,7 +263,7 @@
 				{onkeydown}
 				disabled={Boolean(verdict) || checking || !ready}
 				class="field h-10 text-base"
-				placeholder={(mode === 'recognize' ? `meaning in ${native.toUpperCase()}…` : `type in ${definition.lang.toUpperCase()}…`)}
+				placeholder={mode === 'recognize' ? (mono ? `explain in ${definition.lang.toUpperCase()} or give a synonym…` : `meaning in ${native.toUpperCase()}…`) : `type in ${definition.lang.toUpperCase()}…`}
 				autocomplete="off"
 				autocapitalize="off"
 				spellcheck="false"
@@ -278,8 +302,9 @@
 			<div class="flex items-center gap-2">
 				<span class="text-base font-semibold">{definition.word}</span>
 				<Speak lang={definition.lang} text={definition.word} />
-				<span class="text-accent-ink">{definition.translation[native]}</span>
+				{#if bridge}<span class="text-accent-ink">{definition.translation[native]}</span>{/if}
 			</div>
+			{#if mono || !bridge}<p class="text-muted">{target}</p>{/if}
 			{#if mode === 'chunk' && chunk}
 				<div class="flex items-center gap-2"><span>{chunk.text}</span><Speak lang={definition.lang} text={chunk.text} label="Play phrase" /></div>
 			{:else if mode === 'cloze' && cloze && fullSentence}
@@ -287,7 +312,7 @@
 				<p class="text-faint">{cloze.translation}</p>
 			{:else if example}
 				<div class="flex items-center gap-2"><span>{example[definition.lang]}</span><Speak lang={definition.lang} text={example[definition.lang]} label="Play example" /></div>
-				<p class="text-faint">{example[native]}</p>
+				{#if bridge}<p class="text-faint">{example[native]}</p>{/if}
 			{/if}
 		</div>
 		{#if sendError}<p class="rounded-md border border-bad/40 bg-bad-soft px-3 py-2 text-sm text-bad">Could not save the answer: {sendError}</p>{/if}

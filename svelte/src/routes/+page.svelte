@@ -17,6 +17,11 @@
 	const native = $derived(session.me?.nativeLanguage ?? 'pl');
 	const accuracy = $derived(learn.today.answers ? Math.round((learn.today.correct / learn.today.answers) * 100) : null);
 
+	// język objaśnień tej karty (stare zapisane kolejki nie mają pola explain)
+	function viaOf(e: Entry) {
+		return e.item.explain?.via ?? session.me?.explainVia?.[e.item.lang] ?? native;
+	}
+
 	async function learned(e: Entry, alreadyKnown: boolean) {
 		saveError = null;
 		try {
@@ -61,11 +66,12 @@
 	<div class="rounded-xl border-l-4 border border-line bg-panel p-5 shadow-sm {LANG_BORDER[entry.item.lang]}">
 		{#key entry.key + ':' + entry.attempts + ':' + entry.mode}
 			{#if entry.mode === 'learn'}
-				<LearnCard definition={entry.item.definition} {native} onlearned={(known) => learned(entry, known)} />
+				<LearnCard definition={entry.item.definition} via={viaOf(entry)} mono={entry.item.explain?.mono ?? false} onlearned={(known) => learned(entry, known)} />
 			{:else}
 				<AnswerCard
 					definition={entry.item.definition}
-					{native}
+					via={viaOf(entry)}
+					mono={entry.item.explain?.mono ?? false}
 					mode={entry.mode as AnswerMode}
 					streak={entry.streak}
 					needed={learn.needed(entry)}
