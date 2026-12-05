@@ -121,7 +121,18 @@ class LearnState {
 	finishedThisSession = $state(0);
 	dueTotal = $state(0);
 	// liczniki całego dnia z bazy + to, co doszło od ostatniego pobrania
-	today = $state({ answers: 0, correct: 0, newWords: 0, finished: 0 });
+	today = $state({ answers: 0, correct: 0, newWords: 0, finished: 0, minutes: 0 });
+	newLeft = $state(0);
+
+	// Postęp dnia w słowach: zrobione / (zrobione + zaległe + nowe do wprowadzenia + to, co jeszcze w kolejce).
+	// Słowo z kolejki, które już poszło do FSRS, ale jeszcze je doćwiczasz, liczy się jako niezrobione.
+	get progress(): { done: number; total: number; ratio: number } {
+		const inQueueCommitted = this.queue.filter((e) => e.committed && !e.isPractice).length;
+		const done = Math.max(0, this.today.finished - inQueueCommitted);
+		const remaining = this.dueTotal + this.newLeft + this.queue.filter((e) => !e.isPractice).length;
+		const total = done + remaining;
+		return { done, total, ratio: total ? done / total : 1 };
+	}
 	private lastShown = $state<{ word: string; lang: string } | null>(null);
 	private shownCount = 0;
 	private seq = 0;
@@ -217,6 +228,7 @@ class LearnState {
 			const res = await api<SessionResponse>(`/v2/session?limit=20&exclude=${encodeURIComponent(exclude)}&pending=${encodeURIComponent(pending)}`);
 			this.dueTotal = res.stats.dueTotal;
 			this.today = res.today;
+			this.newLeft = Object.values(res.stats.newLeft).reduce((x, y) => x + y, 0);
 			const have = new Set(this.queue.map((e) => e.item.definition.id));
 			const fresh = res.items.filter((i) => !have.has(i.definition.id)).map((i) => this.wrap(i));
 			this.queue = [...this.queue, ...fresh];
@@ -334,6 +346,7 @@ class LearnState {
 
 		this.reviewedThisSession++;
 		this.today.answers++;
+		this.today.minutes += Math.min(p.timeTakenMs, 120_000) / 60_000;
 		if (p.correct) {
 			this.correctThisSession++;
 			this.today.correct++;
@@ -370,6 +383,17 @@ class LearnState {
 		}
 		this.afterChange();
 		return res;
+	}
+
+	// zadanie było błędne: bez kary, słowo wraca za chwilę z innym ćwiczeniem
+	voidAnswer(entry: Entry) {
+		void api('/v2/review', {
+			method: 'POST',
+			body: { definitionId: entry.item.definition.id, mode: entry.mode, event: 'invalid', commit: false, sessionId: this.sessionId, attempt: entry.attempts }
+		}).catch(() => undefined);
+		const rest = this.take(entry);
+		this.reinsert(rest, { ...entry, key: `${entry.item.definition.id}:${this.seq++}` }, FIRST_GAP);
+		this.afterChange();
 	}
 
 	skip(entry: Entry) {

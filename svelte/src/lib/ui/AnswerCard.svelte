@@ -20,7 +20,8 @@
 		mode,
 		streak,
 		needed,
-		onanswer
+		onanswer,
+		onvoid
 	}: {
 		definition: Definition;
 		via: Lang;
@@ -29,6 +30,8 @@
 		streak: number;
 		needed: number;
 		onanswer: (p: AnswerPayload) => Promise<unknown>;
+		// zadanie okazało się błędne: nie liczymy odpowiedzi
+		onvoid: () => void;
 	} = $props();
 
 	let cloze = $state<Cloze | null>(null);
@@ -151,13 +154,34 @@
 		try {
 			verdict = await api<Verdict>('/v2/check', {
 				method: 'POST',
-				body: { definitionId: definition.id, answer, expected, prompt: promptText, direction: mode === 'recognize' ? 'meaning' : 'form', answerLang }
+				body: { definitionId: definition.id, answer, expected, prompt: promptText, direction: mode === 'recognize' ? 'meaning' : 'form', answerLang, exercise: shownExercise() }
 			});
 		} catch (e) {
 			checkError = errorMessage(e);
 		} finally {
 			checking = false;
 		}
+	}
+
+	// ćwiczenie z cache, które jest na ekranie (do usunięcia, gdy błędne)
+	function shownExercise() {
+		if (mode === 'chunk' && chunk) return { kind: 'chunk' as const, text: chunk.text };
+		if (mode === 'cloze' && cloze) return { kind: 'cloze' as const, text: cloze.sentence };
+		return undefined;
+	}
+
+	let reporting = $state(false);
+	async function reportBroken() {
+		const ex = shownExercise();
+		if (!ex || reporting) return;
+		reporting = true;
+		stopSpeaking();
+		try {
+			await api('/v2/exercise/report', { method: 'POST', body: { definitionId: definition.id, ...ex } });
+		} catch {
+			// zgłoszenie nieudane — i tak nie liczymy tej odpowiedzi
+		}
+		onvoid();
 	}
 
 	async function submit(correct: boolean) {
@@ -188,6 +212,7 @@
 		if (e.key !== 'Enter') return;
 		e.preventDefault();
 		if (!verdict) void check();
+		else if (verdict.exerciseBroken) onvoid();
 		else void submit(verdict.correct);
 	}
 
@@ -197,7 +222,7 @@
 	}
 </script>
 
-<svelte:window onkeydown={(e) => verdict && e.key === 'Enter' && !(e.target instanceof HTMLInputElement) && submit(verdict.correct)} />
+<svelte:window onkeydown={(e) => verdict && e.key === 'Enter' && !(e.target instanceof HTMLInputElement) && (verdict.exerciseBroken ? onvoid() : submit(verdict.correct))} />
 
 <article class="space-y-4">
 	<div class="flex items-center justify-between gap-2">
@@ -285,7 +310,14 @@
 		</div>
 	{/if}
 
-	{#if verdict}
+	{#if verdict?.exerciseBroken}
+		<div class="space-y-2 rounded-md border border-warn/40 bg-warn-soft p-3 text-sm">
+			<p class="font-semibold text-warn">This exercise was broken</p>
+			<p>The expected answer “{expected}” does not really fit. It has been removed and this answer does not count.</p>
+			{#if verdict.feedback}<p class="text-faint">{verdict.feedback}</p>{/if}
+		</div>
+		<button class="btn-primary w-full" onclick={() => { stopSpeaking(); onvoid(); }}>Next<Kbd k="⏎" /></button>
+	{:else if verdict}
 		<div class="space-y-2 rounded-md border p-3 {verdict.correct ? 'border-ok/40 bg-ok-soft' : 'border-bad/40 bg-bad-soft'}">
 			<div class="flex flex-wrap items-center gap-2">
 				<span class="font-semibold {verdict.correct ? 'text-ok' : 'text-bad'}">{verdict.correct ? 'Correct' : 'Not quite'}</span>
@@ -321,6 +353,14 @@
 				<button class="btn" onclick={() => submit(true)} disabled={sending} title="Count it as correct">I was right</button>
 			{/if}
 			<button class="btn-primary flex-1" onclick={() => submit(verdict!.correct)} disabled={sending}>Next<Kbd k="⏎" /></button>
+		</div>
+	{/if}
+
+	{#if (mode === 'chunk' || mode === 'cloze') && ready && !verdict?.exerciseBroken}
+		<div class="flex justify-end">
+			<button class="text-[11px] text-faint hover:text-bad" onclick={reportBroken} disabled={reporting} title="The exercise itself is wrong — remove it, this answer won't count">
+				{reporting ? 'reporting…' : 'exercise is wrong?'}
+			</button>
 		</div>
 	{/if}
 </article>

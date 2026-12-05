@@ -81,7 +81,7 @@ export interface SessionResponse {
 	learningLanguages: Lang[];
 	items: SessionItem[];
 	stats: { dueTotal: number; newLeft: Record<string, number> };
-	today: { answers: number; correct: number; newWords: number; finished: number };
+	today: { answers: number; correct: number; newWords: number; finished: number; minutes: number };
 	latency: Record<string, number>;
 }
 
@@ -135,6 +135,7 @@ export interface Cloze {
 }
 
 export interface Verdict {
+	exerciseBroken?: boolean;
 	correct: boolean;
 	feedback: string;
 	correctForm: string;

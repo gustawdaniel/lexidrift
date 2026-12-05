@@ -11,7 +11,7 @@ import {
     retrievability, review, scoreAnswer, State,
 } from './srs';
 import {detailedStats} from './stats';
-import {generateChunks, generateCloze, judgeAnswer, judgeMeaning, normalize, quickMatch, transcribe} from './ai';
+import {type Chunk, validGap, generateChunks, generateCloze, judgeAnswer, judgeMeaning, normalize, quickMatch, transcribe} from './ai';
 
 const PROTECTED: RouteShorthandOptions = {config: {isProtected: true}};
 const LANGS = ['en', 'de', 'es', 'pl', 'ru'] as const;
@@ -362,13 +362,17 @@ async function getPractice(req: FastifyRequest) {
 // Liczniki dnia z bazy (przetrwają odświeżenie i zmianę urządzenia)
 async function todayCounters(database: Db, uid: ObjectId, today: Date) {
     const reviews = database.collection('srs_reviews');
-    const [answers, correct, newWords, finished] = await Promise.all([
+    const [answers, correct, newWords, finished, minutes] = await Promise.all([
         reviews.countDocuments({userId: uid, reviewedAt: {$gte: today}, correct: {$in: [true, false]}}),
         reviews.countDocuments({userId: uid, reviewedAt: {$gte: today}, correct: true}),
         database.collection('srs_cards').countDocuments({userId: uid, createdAt: {$gte: today}}),
         reviews.distinct('definitionId', {userId: uid, reviewedAt: {$gte: today}, committed: true}).then((ids) => ids.length),
+        reviews.aggregate<{ ms: number }>([
+            {$match: {userId: uid, reviewedAt: {$gte: today}, correct: {$in: [true, false]}}},
+            {$group: {_id: null, ms: {$sum: {$min: ['$timeTakenMs', 120_000]}}}},
+        ]).toArray().then((r) => Math.round((r[0]?.ms ?? 0) / 6000) / 10),
     ]);
-    return {answers, correct, newWords, finished};
+    return {answers, correct, newWords, finished, minutes};
 }
 
 // Mediana Twojego czasu odpowiedzi (na znak) per rodzaj pytania — punkt odniesienia dla "szybko/wolno".
@@ -391,7 +395,7 @@ const reviewBody = z.object({
     definitionId: z.string(),
     mode: z.enum(['learn', 'recognize', 'produce', 'cloze', 'chunk']),
     // event: zwykła odpowiedź albo zdarzenie bez oceny (obejrzenie nowego słowa, pominięcie karty)
-    event: z.enum(['answer', 'seen', 'skip']).default('answer'),
+    event: z.enum(['answer', 'seen', 'skip', 'invalid']).default('answer'),
     correct: z.boolean().optional(),
     hintLevel: z.number().min(0).max(1).default(0),
     answer: z.string().max(300).optional(),
@@ -526,7 +530,11 @@ async function postChunks(req: FastifyRequest) {
 
     const cache = database.collection('ai_exercises');
     const cached = await cache.findOne({definitionId: definition._id, nativeLang: nativeLanguage, kind: 'chunks'});
-    if (cached) return {chunks: cached.exercise.chunks, source: 'ai'};
+    if (cached) {
+        const ok = (cached.exercise.chunks as Chunk[]).filter((c) => validGap(c.text, c.gapped, c.answer, definition.word));
+        if (ok.length >= 2) return {chunks: ok, source: 'ai'};
+        await cache.deleteOne({_id: cached._id});
+    }
     try {
         const chunks = await generateChunks(definition.word, definition.lang, nativeLanguage);
         if (!chunks.length) throw new Error('AI returned no usable chunks');
@@ -552,6 +560,8 @@ const checkBody = z.object({
     direction: z.enum(['form', 'meaning']).default('form'),
     // w jakim języku uczeń podał znaczenie (jednojęzycznie = język nauki)
     answerLang: langSchema.optional(),
+    // które ćwiczenie z cache było pokazane (żeby usunąć je, gdy okaże się błędne)
+    exercise: z.object({kind: z.enum(['chunk', 'cloze']), text: z.string().max(500)}).optional(),
 });
 
 async function postCheck(req: FastifyRequest) {
@@ -583,12 +593,59 @@ async function postCheck(req: FastifyRequest) {
                 definition: definition.definition[nativeLanguage] ?? '', answer: body.answer,
             })
             : await judgeAnswer({lang: definition.lang, nativeLang: nativeLanguage, expected: body.expected, answer: body.answer, prompt: body.prompt});
+        if (verdict.exerciseBroken && body.exercise) {
+            // zepsute zadanie: nie liczymy, usuwamy z cache, zapisujemy do przeglądu
+            await removeExercise(database, definition._id, body.exercise.kind, body.exercise.text);
+            await database.collection('exercise_reports').insertOne({
+                definitionId: definition._id, word: definition.word, lang: definition.lang, kind: body.exercise.kind,
+                text: body.exercise.text, expected: body.expected, answer: body.answer, by: 'ai', createdAt: new Date(),
+            });
+            return {...verdict, by: 'ai'};
+        }
         await cache.insertOne({...cacheKey, exercise: verdict, model: config.AI_MODEL, createdAt: new Date()});
         return {...verdict, by: 'ai'};
     } catch (error) {
         req.log.warn(error);
         return {correct: false, feedback: '', correctForm: body.expected, by: 'fallback', aiError: (error as Error).message};
     }
+}
+
+// Usuwa jedno zepsute ćwiczenie z cache (zwrot z zestawu albo wariant zdania z luką)
+async function removeExercise(database: Db, definitionId: ObjectId, kind: 'chunk' | 'cloze', text: string) {
+    const cache = database.collection('ai_exercises');
+    if (kind === 'chunk') {
+        const doc = await cache.findOne({definitionId, kind: 'chunks'});
+        const chunks = (doc?.exercise?.chunks ?? []) as { text: string; gapped: string }[];
+        const left = chunks.filter((c) => c.text !== text && c.gapped !== text);
+        if (doc && left.length < 2) await cache.deleteOne({_id: doc._id}); // za mało — przy następnym razie wygenerujemy nowe
+        else if (doc) await cache.updateOne({_id: doc._id}, {$set: {'exercise.chunks': left}});
+    } else {
+        await cache.deleteMany({definitionId, kind: 'cloze', $or: [{'exercise.sentence': text}]});
+    }
+    // oceny odpowiedzi do tego zadania też są niewiarygodne
+    await cache.deleteMany({definitionId, kind: 'verdict'});
+}
+
+const reportBody = z.object({
+    definitionId: z.string(),
+    kind: z.enum(['chunk', 'cloze']),
+    text: z.string().max(500),
+    reason: z.string().max(300).optional(),
+});
+
+// Uczeń zgłasza: "to ćwiczenie jest błędne" — usuwamy je i zapisujemy zgłoszenie
+async function postReport(req: FastifyRequest) {
+    const body = reportBody.parse(req.body);
+    const database = await db();
+    const uid = userId(req);
+    const definition = await database.collection<DefinitionDoc>('definitions').findOne({_id: new ObjectId(body.definitionId)});
+    if (!definition) throw Object.assign(new Error('Definition not found'), {statusCode: 404});
+    await removeExercise(database, definition._id, body.kind, body.text);
+    await database.collection('exercise_reports').insertOne({
+        definitionId: definition._id, word: definition.word, lang: definition.lang, kind: body.kind,
+        text: body.text, reason: body.reason ?? null, by: 'user', userId: uid, createdAt: new Date(),
+    });
+    return {ok: true};
 }
 
 const transcribeBody = z.object({
@@ -661,6 +718,7 @@ export function registerV2(server: FastifyInstance) {
     server.post('/v2/exercise/cloze', PROTECTED, wrap(postCloze));
     server.post('/v2/exercise/chunks', PROTECTED, wrap(postChunks));
     server.post('/v2/check', PROTECTED, wrap(postCheck));
+    server.post('/v2/exercise/report', PROTECTED, wrap(postReport));
     server.post('/v2/transcribe', PROTECTED, wrap(postTranscribe));
     server.get('/v2/stats', PROTECTED, wrap(getStats));
     server.get('/v2/stats/detail', PROTECTED, wrap(getStatsDetail));

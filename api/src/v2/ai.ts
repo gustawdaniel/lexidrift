@@ -41,6 +41,14 @@ export interface ClozeExercise {
 }
 
 export async function generateCloze(word: string, lang: string, nativeLang: string, meaning: string): Promise<ClozeExercise> {
+    for (let attempt = 0; attempt < 2; attempt++) {
+        const ex = await generateClozeOnce(word, lang, nativeLang, meaning);
+        if (validGap(ex.sentence?.replace('___', ex.answer ?? ''), ex.sentence, ex.answer, word) && hasToken(ex.sentence.replace('___', ex.answer), ex.answer)) return ex;
+    }
+    throw new Error(`AI produced an invalid exercise for "${word}"`);
+}
+
+async function generateClozeOnce(word: string, lang: string, nativeLang: string, meaning: string): Promise<ClozeExercise> {
     return chatJson<ClozeExercise>(
         'You create short vocabulary exercises for a language learner. Reply with JSON only.',
         `Write one natural, everyday ${langName(lang)} sentence (max 14 words) that uses the word "${word}" (meaning: ${meaning}).
@@ -51,6 +59,7 @@ Use simple vocabulary around the target word.`,
 }
 
 export interface AnswerVerdict {
+    exerciseBroken?: boolean; // AI uznało, że samo zadanie jest błędne (oczekiwana odpowiedź nie pasuje)
     correct: boolean;     // poprawne (dopuszczalne literówki w akcentach, synonimy pasujące do znaczenia)
     feedback: string;     // jedno-dwa zdania w języku ojczystym: co było nie tak / dlaczego
     correctForm: string;  // poprawna odpowiedź
@@ -63,9 +72,48 @@ export async function judgeAnswer(params: {
         'You are a precise but kind language tutor. Reply with JSON only.',
         `The learner studies ${langName(params.lang)}. Task shown to them: "${params.prompt}".
 Expected answer: "${params.expected}". Learner answered: "${params.answer}".
+First check the exercise itself: if the expected answer does not actually fit the task (e.g. it is only part of another word, the gap does not match it, or the sentence with the expected answer is wrong), set "exerciseBroken": true.
 Accept the answer if it is a correct ${langName(params.lang)} word or form with the same meaning in this context (ignore case and minor accent mistakes). Reject other words, wrong forms that change meaning, or different languages.
-Return JSON: {"correct": true|false, "feedback": "<max 2 short sentences in ${langName(params.nativeLang)}; if wrong explain the difference or give a memory hook>", "correctForm": "<best correct answer>"}.`,
+Return JSON: {"exerciseBroken": true|false, "correct": true|false, "feedback": "<max 2 short sentences in ${langName(params.nativeLang)}; if wrong explain the difference or give a memory hook>", "correctForm": "<best correct answer>"}.`,
     );
+}
+
+// ---- walidacja ćwiczeń od AI (bez AI): luka musi być w miejscu osobnego słowa ----
+
+function escapeRe(text: string): string {
+    return text.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+}
+
+function squash(text: string): string {
+    return text.normalize('NFC').replace(/\s+/g, ' ').trim().toLowerCase();
+}
+
+// czy "answer" występuje w zdaniu jako osobne słowo (nie kawałek innego: "с" ≠ "Сколько")
+export function hasToken(sentence: string, answer: string): boolean {
+    return new RegExp(`(^|[^\\p{L}\\p{N}])${escapeRe(answer)}(?=$|[^\\p{L}\\p{N}])`, 'iu').test(sentence);
+}
+
+// odpowiedź to to słowo albo jego forma (wspólny początek), a nie coś zupełnie innego
+export function isFormOf(answer: string, word: string): boolean {
+    const a = normalize(answer);
+    const w = normalize(word);
+    if (!a || a.split(' ').length > 3) return false;
+    if (a === w) return true;
+    const k = Math.min(3, w.length, a.length);
+    return w.length > 2 && a.slice(0, k) === w.slice(0, k);
+}
+
+/**
+ * Ćwiczenie z luką jest poprawne, gdy:
+ * - luka "___" jest dokładnie jedna,
+ * - wstawienie odpowiedzi w lukę daje dokładnie pełne zdanie,
+ * - odpowiedź jest w pełnym zdaniu osobnym słowem i jest formą ćwiczonego słowa.
+ */
+export function validGap(full: string | undefined, gapped: string | undefined, answer: string | undefined, word: string): boolean {
+    if (!full || !gapped || !answer) return false;
+    if (gapped.split('___').length !== 2) return false;
+    if (squash(gapped.replace('___', answer)) !== squash(full)) return false;
+    return hasToken(full, answer) && isFormOf(answer, word);
 }
 
 // Porównanie bez AI: wielkość liter, akcenty i interpunkcja nie mają znaczenia
@@ -109,7 +157,7 @@ Give 4 very common, short ${langName(lang)} chunks or mini-sentences (2–7 word
 For each: {"text": "<chunk>", "gapped": "<same chunk with the word replaced by ___>", "answer": "<exact form removed>", "translation": "<${translationTask(lang, nativeLang, 'the chunk')}>"}.
 Return JSON: {"chunks": [...]}.`,
     );
-    const valid = (res.chunks ?? []).filter((c) => c.text && c.gapped?.includes('___') && c.answer);
+    const valid = (res.chunks ?? []).filter((c) => validGap(c.text, c.gapped, c.answer, word));
     // tylko dokładnie to słowo (que ≠ qué); gdy słowo się odmienia (el/la/los), zostawiamy wszystkie
     const exact = valid.filter((c) => c.answer.toLowerCase() === word.toLowerCase());
     return exact.length >= 2 ? exact : valid;

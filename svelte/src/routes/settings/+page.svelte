@@ -101,6 +101,13 @@
 	</div>
 
 	<div>
+		<p class="label-caps mb-2">Daily time goal</p>
+		<label class="flex items-center gap-2 text-sm">
+			<input type="number" min="5" max="180" step="5" class="field w-24" value={prefs.dailyMinutes} onchange={(e) => prefs.setDailyMinutes(Math.max(5, Number(e.currentTarget.value) || 20))} /> minutes of answering per day
+		</label>
+	</div>
+
+	<div>
 		<p class="label-caps mb-2">Auto-read</p>
 		<label class="flex items-center gap-2 text-sm">
 			<input type="checkbox" checked={prefs.autoRead} onchange={(e) => prefs.setAutoRead(e.currentTarget.checked)} />

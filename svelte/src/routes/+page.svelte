@@ -7,6 +7,7 @@
 	import LearnCard from '#lib/ui/LearnCard.svelte';
 	import AnswerCard from '#lib/ui/AnswerCard.svelte';
 	import LangBadge from '#lib/ui/LangBadge.svelte';
+	import { prefs } from '#lib/state/prefs.svelte.js';
 
 	let saveError = $state<string | null>(null);
 
@@ -52,6 +53,27 @@
 	</span>
 </div>
 
+<!-- postęp dnia: słowa (zaległe + nowe) i czas względem celu -->
+{#if learn.today.answers || learn.progress.total}
+	{@const pr = learn.progress}
+	{@const minRatio = Math.min(1, learn.today.minutes / Math.max(1, prefs.dailyMinutes))}
+	<div class="mb-4 space-y-1.5" title="Words: reviews due + new words for today. Time: minutes answering vs your daily goal (Settings).">
+		<div class="flex items-center gap-2 font-mono text-[11px] text-faint">
+			<span class="w-12">words</span>
+			<div class="h-1.5 flex-1 overflow-hidden rounded-full bg-line"><div class="h-full rounded-full {pr.ratio >= 1 ? 'bg-ok' : 'bg-accent'}" style="width:{pr.ratio * 100}%"></div></div>
+			<span class="w-20 text-right">{pr.done}/{pr.total}</span>
+		</div>
+		<div class="flex items-center gap-2 font-mono text-[11px] text-faint">
+			<span class="w-12">time</span>
+			<div class="h-1.5 flex-1 overflow-hidden rounded-full bg-line"><div class="h-full rounded-full {minRatio >= 1 ? 'bg-ok' : 'bg-test'}" style="width:{minRatio * 100}%"></div></div>
+			<span class="w-20 text-right">{Math.round(learn.today.minutes)}/{prefs.dailyMinutes} min</span>
+		</div>
+		{#if pr.ratio >= 1 || minRatio >= 1}
+			<p class="text-xs text-ok">{pr.ratio >= 1 ? "Today's words are done." : 'Daily time goal reached.'} You can stop here — or keep going / drill weak words.</p>
+		{/if}
+	</div>
+{/if}
+
 {#if saveError}
 	<p class="mb-4 rounded-md border border-bad/40 bg-bad-soft px-3 py-2 text-sm text-bad">Could not save: {saveError}</p>
 {/if}
@@ -76,6 +98,7 @@
 					streak={entry.streak}
 					needed={learn.needed(entry)}
 					onanswer={(p) => answered(entry, p)}
+					onvoid={() => learn.voidAnswer(entry)}
 				/>
 			{/if}
 		{/key}
