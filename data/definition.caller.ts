@@ -29,6 +29,8 @@ async function main() {
             }),
             headers: {
                 'Content-Type': 'application/json',
+                // skrypt wsadowy: token usługowy (SERVICE_TOKEN z .env lexify)
+                'X-Service-Token': process.env.SERVICE_TOKEN ?? '',
             }
         });
         const definition = await definitionResponse.json();

@@ -28,6 +28,8 @@ export const serverVariables = z.object({
     AI_MODEL: z.string().default('gpt-4o-mini'),
     TRANSCRIBE_MODEL: z.string().default('gpt-4o-mini-transcribe'),
     LEXIFY_URL: z.string().default('https://lexify.lexidrift.com'),
+    // token usługowy dla wywołań API → lexify/vocalize (ten sam SERVICE_TOKEN w ich .env)
+    SERVICE_TOKEN: z.string().default(''),
 });
 
 export const config = serverVariables.parse(process.env);

@@ -18,6 +18,7 @@ import {checkCorrectness} from "../../core/checkCorrectness";
 import {checkAnswerCorrectness} from "../../core/checkAnswerCorrectness";
 import cors from '@fastify/cors'
 import Fastify from 'fastify'
+import {installGuard, limitsFromEnv} from './guard';
 
 function getMessage(error: any): string {
     if (error instanceof Error) {
@@ -94,8 +95,19 @@ export class ApiAdapter implements InputAdapter {
     }
 
     async startServer(port: number) {
-        const fastify = Fastify({logger: true});
+        // trustProxy: za Caddy prawdziwe IP klienta jest w X-Forwarded-For
+        const fastify = Fastify({logger: true, trustProxy: true});
         await fastify.register(cors, {});
+
+        // Każde wywołanie może kosztować zapytanie do gpt-4o: tylko zalogowani (JWT z api.lexidrift.com)
+        // albo serwer z tokenem usługowym; limity per użytkownik i per IP.
+        installGuard(fastify, ['/define', '/check', '/check-if-my-answer-was-correct'], {
+            jwtSecret: process.env.JWT_SECRET ?? '',
+            serviceToken: process.env.SERVICE_TOKEN || undefined,
+            issuer: 'api.lexidrift.com',
+            perUser: limitsFromEnv('LEXIFY_LIMIT_USER', [{max: 20, windowMs: 60_000}, {max: 300, windowMs: 86_400_000}]),
+            perIp: limitsFromEnv('LEXIFY_LIMIT_IP', [{max: 40, windowMs: 60_000}, {max: 600, windowMs: 86_400_000}]),
+        });
 
         // Define the /define route with types
         fastify.post('/define', async (req: FastifyRequest<{ Body: DefinitionSelector }>, reply: FastifyReply) => {
