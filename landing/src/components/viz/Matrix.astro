@@ -1,0 +1,31 @@
+---
+// Macierz język × poziom przewidywania: komórka = faktyczna − przewidziana trafność (pp), kolor rozbieżny, blednie przy małym n.
+interface Props { rows: string[]; columns: string[]; cells: [number, number][][] } // [wartość, n]
+const { rows, columns, cells } = Astro.props;
+const bg = ([v, n]: [number, number]) => {
+	const s = Math.min(1, Math.abs(v) / 0.2) * Math.min(1, Math.sqrt(n / 40));
+	return `color-mix(in oklab, ${v >= 0 ? 'var(--viz-pos)' : 'var(--viz-neg)'} ${Math.round(s * 85)}%, var(--viz-mid))`;
+};
+const f = (v: number) => `${v >= 0 ? '+' : '−'}${Math.abs(v * 100).toFixed(0)}`;
+---
+
+<div class="overflow-x-auto">
+	<table class="w-full border-separate border-spacing-[3px] font-mono text-[11px]">
+		<thead>
+			<tr><th></th>{columns.map((c) => <th class="pb-1 text-center font-normal text-ld-faint">{c}</th>)}</tr>
+		</thead>
+		<tbody>
+			{rows.map((r, i) => (
+				<tr>
+					<td class="pr-2 text-ld-muted">{r}</td>
+					{cells[i].map((c) => (
+						<td class={`h-10 rounded text-center ${Math.abs(c[0]) > 0.12 && c[1] >= 20 ? 'text-white' : 'text-ld-ink'}`} style={`background:${bg(c)}`} title={`${f(c[0])} pp · n=${c[1]}`}>
+							<div>{f(c[0])}</div>
+							<div class="text-[9px] opacity-70">n={c[1]}</div>
+						</td>
+					))}
+				</tr>
+			))}
+		</tbody>
+	</table>
+</div>

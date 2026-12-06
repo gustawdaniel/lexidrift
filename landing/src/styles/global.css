@@ -44,32 +44,69 @@ html { scroll-behavior: smooth; }
 	--viz-es: #f47230;
 	--viz-ru: #00b894;
 	--viz-de: #f2a600;
+	--viz-pos: #257de0;
+	--viz-neg: #ec4647;
+	--viz-mid: #efefef;
 	--viz-grid: #e7e7e7;
 	--viz-axis: #c2c2c2;
 }
 
-@media (prefers-color-scheme: dark) {
-	:root {
-		--ld-bg: #121110;
-		--ld-panel: #1a1918;
-		--ld-sunken: #232120;
-		--ld-line: #2e2c2a;
-		--ld-ink: #f5f5f4;
-		--ld-muted: #c4c0bc;
-		--ld-faint: #8f8a85;
-		--ld-accent: #7b93f5;
-		--ld-accent-ink: #c7d2fe;
-		--ld-accent-soft: #1e2440;
-		--ld-on-accent: #0b1020;
-		--ld-ok: #4ade80;
-		--ld-ok-soft: #12291b;
-		--ld-bad: #f87171;
-		--ld-bad-soft: #2c1414;
-		--viz-en: #338ced;
-		--viz-es: #e76624;
-		--viz-ru: #00a888;
-		--viz-de: #d28e05;
-		--viz-grid: #303030;
-		--viz-axis: #474747;
-	}
+/* ciemny: wybierany przełącznikiem (domyślnie wg ustawień systemu, patrz Layout.astro) */
+:root[data-theme='dark'] {
+	--ld-bg: #121110;
+	--ld-panel: #1a1918;
+	--ld-sunken: #232120;
+	--ld-line: #2e2c2a;
+	--ld-ink: #f5f5f4;
+	--ld-muted: #c4c0bc;
+	--ld-faint: #8f8a85;
+	--ld-accent: #7b93f5;
+	--ld-accent-ink: #c7d2fe;
+	--ld-accent-soft: #1e2440;
+	--ld-on-accent: #0b1020;
+	--ld-ok: #4ade80;
+	--ld-ok-soft: #12291b;
+	--ld-bad: #f87171;
+	--ld-bad-soft: #2c1414;
+	--viz-en: #338ced;
+	--viz-es: #e76624;
+	--viz-ru: #00a888;
+	--viz-de: #d28e05;
+	--viz-grid: #303030;
+	--viz-axis: #474747;
+
+	--viz-pos: #338ced;
+	--viz-neg: #eb6263;
+	--viz-mid: #383838;
+	color-scheme: dark;
+}
+
+/* terminal: czarne tło, zielony fosfor, wszystko monospace (jak motyw "terminal" w aplikacji) */
+:root[data-theme='hacker'] {
+	--font-sans: 'IBM Plex Mono', ui-monospace, monospace;
+	--ld-bg: #000000;
+	--ld-panel: #050a05;
+	--ld-sunken: #0b140b;
+	--ld-line: #173317;
+	--ld-ink: #4dff7c;
+	--ld-muted: #2fcf5a;
+	--ld-faint: #22a446;
+	--ld-accent: #4dff7c;
+	--ld-accent-ink: #b8ffc9;
+	--ld-accent-soft: #0c2a12;
+	--ld-on-accent: #000000;
+	--ld-ok: #4dff7c;
+	--ld-ok-soft: #0c2a12;
+	--ld-bad: #ff5f56;
+	--ld-bad-soft: #2e0d0b;
+	--viz-en: #338ced;
+	--viz-es: #e76624;
+	--viz-ru: #00a888;
+	--viz-de: #d28e05;
+	--viz-pos: #338ced;
+	--viz-neg: #eb6263;
+	--viz-mid: #383838;
+	--viz-grid: #173317;
+	--viz-axis: #1f5a2a;
+	color-scheme: dark;
 }

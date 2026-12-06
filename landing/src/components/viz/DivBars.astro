@@ -1,0 +1,32 @@
+---
+// Słupki rozbieżne od zera z 95% CI: w prawo = lepiej niż przewidział FSRS, w lewo = gorzej.
+interface Row { label: string; value: number; ci: number }
+interface Props { rows: Row[] }
+const { rows } = Astro.props;
+const W = 480, L = 70, R = 62, RH = 28, TOP = 18;
+const ext = Math.max(...rows.map((r) => Math.abs(r.value) + r.ci)) * 1.15;
+const sx = (v: number) => L + ((v + ext) / (2 * ext)) * (W - L - R);
+const H = TOP + rows.length * RH + 4;
+const pp = (v: number) => `${v >= 0 ? '+' : '−'}${Math.abs(v * 100).toFixed(1)} pp`;
+---
+
+<svg viewBox={`0 0 ${W} ${H}`} class="w-full" role="img" aria-label="actual minus predicted recall per language">
+	<text x={L} y="11" font-size="11" class="fill-ld-faint font-mono">← worse than predicted</text>
+	<text x={W - R} y="11" text-anchor="end" font-size="11" class="fill-ld-faint font-mono">better →</text>
+	{rows.map((r, i) => {
+		const y = TOP + i * RH + RH / 2;
+		const x0 = sx(0), x1 = sx(r.value);
+		return (
+			<g>
+				<title>{`${r.label}: ${pp(r.value)} (95% CI ${pp(r.value - r.ci)} … ${pp(r.value + r.ci)})`}</title>
+				<text x={L - 8} y={y} dy="0.32em" text-anchor="end" font-size="12" class="fill-ld-muted font-mono">{r.label}</text>
+				<rect x={Math.min(x0, x1)} y={y - 7} width={Math.max(2, Math.abs(x1 - x0))} height="14" rx="3" fill={r.value >= 0 ? 'var(--viz-pos)' : 'var(--viz-neg)'} />
+				<line x1={sx(r.value - r.ci)} x2={sx(r.value + r.ci)} y1={y} y2={y} stroke="var(--ld-ink)" stroke-width="1.5" opacity="0.6" />
+				<line x1={sx(r.value - r.ci)} x2={sx(r.value - r.ci)} y1={y - 4} y2={y + 4} stroke="var(--ld-ink)" stroke-width="1.5" opacity="0.6" />
+				<line x1={sx(r.value + r.ci)} x2={sx(r.value + r.ci)} y1={y - 4} y2={y + 4} stroke="var(--ld-ink)" stroke-width="1.5" opacity="0.6" />
+				<text x={W - R + 6} y={y} dy="0.32em" font-size="12" class="fill-ld-ink font-mono">{pp(r.value)}</text>
+			</g>
+		);
+	})}
+	<line x1={sx(0)} x2={sx(0)} y1={TOP - 2} y2={H} stroke="var(--viz-axis)" stroke-width="1.5" />
+</svg>

@@ -1,0 +1,89 @@
+---
+// Linie / punkty: skala liniowa albo log, pasmo (lo–hi) albo wąsy, linia odniesienia, etykiety na końcach linii.
+export interface Series {
+	key: string;
+	label: string;
+	color: string;
+	points: [number, number][];
+	band?: [number, number, number][]; // [x, lo, hi]
+	errors?: [number, number, number][]; // wąsy [x, lo, hi]
+	dashed?: boolean;
+}
+interface Props {
+	series: Series[];
+	x: [number, number];
+	y: [number, number];
+	xLog?: boolean;
+	xTicks: [number, string][];
+	yTicks: [number, string][];
+	ref?: 'diagonal' | number;
+	markers?: boolean;
+	noLine?: boolean;
+	endLabels?: boolean;
+	height?: number;
+	width?: number; // szerokość viewBox: 960 dla wykresów na całą szerokość (tekst w tej samej skali)
+	xLabel?: string;
+	fmtY?: (v: number) => string;
+	fmtX?: (v: number) => string;
+}
+const { series, x, y, xLog = false, xTicks, yTicks, ref, markers = false, noLine = false, endLabels = true, height = 220, width = 480, xLabel, fmtY = (v) => v.toFixed(2), fmtX = (v) => v.toFixed(2) } = Astro.props;
+const W = width, L = 44, R = endLabels ? 46 : 10, T = 8, B = xLabel ? 36 : 22;
+const PW = W - L - R, PH = height - T - B;
+const sx = (v: number) => L + (xLog ? (Math.log(v) - Math.log(x[0])) / (Math.log(x[1]) - Math.log(x[0])) : (v - x[0]) / (x[1] - x[0])) * PW;
+const sy = (v: number) => T + (1 - (Math.min(y[1], Math.max(y[0], v)) - y[0]) / (y[1] - y[0])) * PH;
+const path = (pts: [number, number][]) => pts.map(([a, b], i) => `${i ? 'L' : 'M'}${sx(a).toFixed(1)},${sy(b).toFixed(1)}`).join('');
+const area = (band: [number, number, number][]) =>
+	band.map(([a, , hi], i) => `${i ? 'L' : 'M'}${sx(a).toFixed(1)},${sy(hi).toFixed(1)}`).join('') +
+	[...band].reverse().map(([a, lo]) => `L${sx(a).toFixed(1)},${sy(lo).toFixed(1)}`).join('') + 'Z';
+// etykiety na końcach, rozsunięte
+const ends = endLabels
+	? series
+			.filter((s) => !noLine && s.points.length)
+			.map((s) => ({ s, y: sy(s.points[s.points.length - 1][1]), x: sx(s.points[s.points.length - 1][0]) }))
+			.sort((a, b) => a.y - b.y)
+	: [];
+for (let i = 1; i < ends.length; i++) if (ends[i].y - ends[i - 1].y < 14) ends[i].y = ends[i - 1].y + 14;
+---
+
+{series.length >= 2 && (
+	<div class="mb-1.5 flex flex-wrap gap-x-3 gap-y-1 font-mono text-[11px] text-ld-muted">
+		{series.map((s) => (
+			<span class="inline-flex items-center gap-1.5">
+				{noLine ? <span class="inline-block h-2 w-2 rounded-full" style={`background:${s.color}`}></span> : <span class="inline-block h-[2px] w-3.5" style={`background:${s.color}`}></span>}
+				{s.label}
+			</span>
+		))}
+	</div>
+)}
+<svg viewBox={`0 0 ${W} ${height}`} class="w-full" role="img" aria-label={series.map((s) => s.label).join(', ')}>
+	{yTicks.map(([v, l]) => (
+		<g>
+			<line x1={L} x2={L + PW} y1={sy(v)} y2={sy(v)} stroke="var(--viz-grid)" />
+			<text x={L - 6} y={sy(v)} dy="0.32em" text-anchor="end" font-size="11" class="fill-ld-faint font-mono">{l}</text>
+		</g>
+	))}
+	{xTicks.map(([v, l]) => <text x={sx(v)} y={T + PH + 15} text-anchor="middle" font-size="11" class="fill-ld-faint font-mono">{l}</text>)}
+	<line x1={L} x2={L + PW} y1={T + PH} y2={T + PH} stroke="var(--viz-axis)" />
+	{xLabel && <text x={L + PW / 2} y={height - 4} text-anchor="middle" font-size="11" class="fill-ld-faint font-mono">{xLabel}</text>}
+	{ref === 'diagonal' && <line x1={sx(Math.max(x[0], y[0]))} y1={sy(Math.max(x[0], y[0]))} x2={sx(Math.min(x[1], y[1]))} y2={sy(Math.min(x[1], y[1]))} stroke="var(--viz-axis)" stroke-dasharray="4 4" />}
+	{typeof ref === 'number' && <line x1={L} x2={L + PW} y1={sy(ref)} y2={sy(ref)} stroke="var(--viz-axis)" stroke-width="1.5" />}
+	{series.map((s) => (
+		<g>
+			{s.band && <path d={area(s.band)} fill={s.color} opacity="0.13" />}
+			{!noLine && <path d={path(s.points)} fill="none" stroke={s.color} stroke-width="2" stroke-linejoin="round" stroke-linecap="round" stroke-dasharray={s.dashed ? '5 4' : undefined} />}
+			{s.errors?.map(([a, lo, hi]) => <line x1={sx(a)} x2={sx(a)} y1={sy(lo)} y2={sy(hi)} stroke={s.color} stroke-width="1.5" opacity="0.7" />)}
+			{markers &&
+				s.points.map(([a, b]) => (
+					<circle cx={sx(a)} cy={sy(b)} r="4" fill={s.color} stroke="var(--ld-panel)" stroke-width="2">
+						<title>{`${s.label}: ${fmtX(a)} → ${fmtY(b)}`}</title>
+					</circle>
+				))}
+		</g>
+	))}
+	{ends.map((e) => (
+		<g>
+			<line x1={e.x + 4} x2={e.x + 10} y1={e.y} y2={e.y} stroke={e.s.color} stroke-width="2" />
+			<text x={e.x + 13} y={e.y} dy="0.32em" font-size="11" class="fill-ld-muted font-mono">{e.s.label}</text>
+		</g>
+	))}
+</svg>

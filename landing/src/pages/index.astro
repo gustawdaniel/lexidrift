@@ -1,5 +1,16 @@
 ---
 import Layout from '../layouts/Layout.astro';
+import ThemeToggle from '../components/ThemeToggle.astro';
+import Bars from '../components/viz/Bars.astro';
+import Lines from '../components/viz/Lines.astro';
+import Strips from '../components/viz/Strips.astro';
+import DivBars from '../components/viz/DivBars.astro';
+import Matrix from '../components/viz/Matrix.astro';
+import * as demo from '../lib/demo';
+
+const pct = (v: number) => `${Math.round(v * 100)}%`;
+const sec = (v: number) => `${v < 10 ? v.toFixed(1) : Math.round(v)}s`;
+const logTicks: [number, string][] = [[1, '1s'], [2, '2s'], [5, '5s'], [10, '10s'], [20, '20s'], [40, '40s']];
 
 const APP = 'https://app.lexidrift.com';
 const GITHUB = 'https://github.com/gustawdaniel/lexidrift';
@@ -54,38 +65,6 @@ const faqs = [
 	{ q: 'Is it open source?', a: 'Yes, the whole project is on GitHub.' }
 ];
 
-// ilustracja: krzywe "jaki odsetek odpowiedzi w ciągu t sekund" dla 4 języków (kształt jak w /stats → Response time)
-const W = 400, H = 220, L = 40, B = 26, T = 10;
-const sx = (s: number) => L + ((Math.log(s) - Math.log(0.8)) / (Math.log(40) - Math.log(0.8))) * (W - L - 12);
-const sy = (p: number) => T + (1 - p) * (H - T - B);
-const curve = (median: number, spread: number) => {
-	const pts: string[] = [];
-	for (let i = 0; i <= 60; i++) {
-		const s = 0.8 * Math.pow(40 / 0.8, i / 60);
-		const z = (Math.log(s) - Math.log(median)) / spread;
-		const p = 1 / (1 + Math.exp(-1.7 * z));
-		pts.push(`${i ? 'L' : 'M'}${sx(s).toFixed(1)},${sy(p).toFixed(1)}`);
-	}
-	return pts.join('');
-};
-const ecdf = [
-	{ lang: 'en', color: 'var(--viz-en)', d: curve(3.2, 0.55) },
-	{ lang: 'es', color: 'var(--viz-es)', d: curve(4.1, 0.6) },
-	{ lang: 'de', color: 'var(--viz-de)', d: curve(5.0, 0.6) },
-	{ lang: 'ru', color: 'var(--viz-ru)', d: curve(6.6, 0.5) }
-];
-// ilustracja: wykres kalibracji (przewidziane R vs faktyczna trafność)
-const CW = 240, CH = 220, CL = 32, CB = 26;
-const cx = (v: number) => CL + ((v - 0.4) / 0.6) * (CW - CL - 10);
-const cy = (v: number) => 8 + (1 - (v - 0.4) / 0.6) * (CH - 8 - CB);
-const calib = [
-	[0.55, 0.62, 0.5, 0.73],
-	[0.75, 0.8, 0.71, 0.87],
-	[0.83, 0.86, 0.8, 0.91],
-	[0.88, 0.87, 0.83, 0.91],
-	[0.93, 0.95, 0.92, 0.97],
-	[0.97, 0.98, 0.96, 0.99]
-];
 ---
 
 <Layout title="Lexidrift — several languages, one daily session" description="Learn Spanish, Russian, German, English and Polish together in one daily session. Type or say the answer, FSRS spaced repetition, words in context, detailed stats. Free and open source.">
@@ -101,7 +80,8 @@ const calib = [
 					<a href="#faq" class="hover:text-ld-ink">FAQ</a>
 					<a href={GITHUB} class="hover:text-ld-ink" data-umami-event="SM:Github" data-umami-event-place="navbar">GitHub</a>
 				</nav>
-				<a href={APP} class="ml-auto rounded-md bg-ld-accent px-3.5 py-1.5 text-sm font-medium text-ld-on-accent hover:opacity-90" data-umami-event="App" data-umami-event-place="navbar">Open the app</a>
+				<span class="ml-auto"><ThemeToggle /></span>
+				<a href={APP} class="rounded-md bg-ld-accent px-3.5 py-1.5 text-sm font-medium text-ld-on-accent hover:opacity-90" data-umami-event="App" data-umami-event-place="navbar">Open the app</a>
 			</div>
 		</header>
 
@@ -187,61 +167,121 @@ const calib = [
 			</p>
 		</section>
 
-		<!-- statystyki -->
+		<!-- statystyki: dłuższy przegląd -->
 		<section id="stats" class="scroll-mt-16 border-y border-ld-line bg-ld-panel">
-			<div class="mx-auto grid max-w-6xl gap-12 px-5 py-20 lg:grid-cols-[1fr_1.25fr]">
-				<div>
-					<p class="font-mono text-[11px] tracking-wider text-ld-accent uppercase">for mind hackers</p>
-					<h2 class="mt-3 text-3xl font-semibold tracking-tight sm:text-4xl">Look under the hood of your own memory</h2>
-					<ul class="mt-6 space-y-4 text-ld-muted">
-						<li><span class="font-medium text-ld-ink">Response time.</span> Distributions per language and question type, quantiles, daily trends, speed vs accuracy.</li>
-						<li><span class="font-medium text-ld-ink">Expectation vs reality.</span> Before every review FSRS predicts your chance of recall. See where you beat that prediction and where you fall short — per language, with confidence intervals.</li>
-						<li><span class="font-medium text-ld-ink">Every word.</span> Stability, difficulty, recall probability now, lapses, next review.</li>
-						<li><span class="font-medium text-ld-ink">Raw data.</span> Every answer exportable as CSV or JSON — take it to pandas or R.</li>
-					</ul>
+			<div class="mx-auto max-w-6xl px-5 py-20">
+				<p class="font-mono text-[11px] tracking-wider text-ld-accent uppercase">for mind hackers</p>
+				<h2 class="mt-3 max-w-3xl text-3xl font-semibold tracking-tight sm:text-4xl">Look under the hood of your own memory</h2>
+				<p class="mt-4 max-w-3xl text-ld-muted">
+					Every attempt is logged: the answer, how long it took, the hints, and what FSRS predicted just before the question. The stats pages turn that log into the charts below — per language, filterable by period, exportable as CSV for your own analysis.
+				</p>
+				<p class="mt-2 font-mono text-[11px] text-ld-faint">illustrations with sample data — in the app every chart is drawn from your own answers</p>
+
+				<div class="mt-10 grid grid-cols-2 gap-px overflow-hidden rounded-xl border border-ld-line bg-ld-line sm:grid-cols-3 lg:grid-cols-6">
+					{demo.kpis.map(([label, value]) => (
+						<div class="bg-ld-bg p-4">
+							<div class="font-mono text-[10px] tracking-wider text-ld-faint uppercase">{label}</div>
+							<div class="mt-1 font-mono text-2xl">{value}</div>
+						</div>
+					))}
 				</div>
-				<div class="grid items-start gap-4 sm:grid-cols-[1.6fr_1fr]">
-					<figure class="rounded-xl border border-ld-line bg-ld-bg p-4">
-						<figcaption class="font-mono text-[11px] text-ld-faint uppercase">answered within t seconds</figcaption>
-						<svg viewBox={`0 0 ${W} ${H}`} class="mt-2 w-full" role="img" aria-label="Illustration: cumulative response-time curves for four languages">
-							{[0, 0.5, 1].map((p) => (
-								<g>
-									<line x1={L} x2={W - 12} y1={sy(p)} y2={sy(p)} stroke="var(--viz-grid)" />
-									<text x={L - 6} y={sy(p)} dy="0.32em" text-anchor="end" font-size="13" class="fill-ld-faint font-mono">{p * 100}%</text>
-								</g>
-							))}
-							{[1, 2, 5, 10, 20, 40].map((s) => (
-								<text x={sx(s)} y={H - 6} text-anchor="middle" font-size="13" class="fill-ld-faint font-mono">{s}s</text>
-							))}
-							{ecdf.map((c) => <path d={c.d} fill="none" stroke={c.color} stroke-width="2.5" stroke-linecap="round" />)}
-						</svg>
-						<div class="mt-2 flex gap-3 font-mono text-[11px] text-ld-muted">
-							{ecdf.map((c) => (
-								<span class="inline-flex items-center gap-1.5"><span class="inline-block h-[2px] w-3.5" style={`background:${c.color}`}></span>{c.lang}</span>
+
+				<!-- 1. czas odpowiedzi -->
+				<h3 class="mt-16 text-xl font-semibold">1 · Response time</h3>
+				<p class="mt-2 max-w-3xl text-ld-muted">How fast a word comes back is the earliest sign of how well it is stored — long before you start getting it wrong.</p>
+				<div class="mt-6 grid gap-4 lg:grid-cols-2">
+					<figure class="rounded-xl border border-ld-line bg-ld-bg p-5">
+						<figcaption class="mb-2"><span class="font-medium">Answered within t seconds</span><span class="block text-sm text-ld-faint">Cumulative distribution per language. Further left = faster recall.</span></figcaption>
+						<Lines series={demo.ecdf} x={[0.8, 40]} y={[0, 1]} xLog xTicks={logTicks} yTicks={[[0, '0%'], [0.5, '50%'], [1, '100%']]} xLabel="seconds (log)" />
+					</figure>
+					<figure class="rounded-xl border border-ld-line bg-ld-bg p-5">
+						<figcaption class="mb-2"><span class="font-medium">Which question slows you down</span><span class="block text-sm text-ld-faint">Quantiles per language × question type: line p10–p90, bar p25–p75, tick = median.</span></figcaption>
+						<Strips rows={demo.strips} />
+					</figure>
+					<figure class="rounded-xl border border-ld-line bg-ld-bg p-5">
+						<figcaption class="mb-3"><span class="font-medium">Distribution per language</span><span class="block text-sm text-ld-faint">Share of answers per time bucket. A long right tail = words you have to dig for.</span></figcaption>
+						<div class="grid grid-cols-2 gap-x-4 gap-y-3">
+							{demo.histograms.map((h) => (
+								<div>
+									<p class="font-mono text-[11px] text-ld-muted">{demo.FLAG[h.lang]} {h.lang}</p>
+									<Bars items={h.items} colorA={demo.color(h.lang)} nameA="share" height={140} labelEvery={3} fmt={(v) => `${v.toFixed(1)}%`} />
+								</div>
 							))}
 						</div>
 					</figure>
-					<figure class="rounded-xl border border-ld-line bg-ld-bg p-4">
-						<figcaption class="font-mono text-[11px] text-ld-faint uppercase">predicted vs actual recall</figcaption>
-						<svg viewBox={`0 0 ${CW} ${CH}`} class="mt-2 w-full" role="img" aria-label="Illustration: calibration of predicted recall against actual recall">
-							{[0.4, 0.7, 1].map((v) => (
-								<g>
-									<line x1={CL} x2={CW - 10} y1={cy(v)} y2={cy(v)} stroke="var(--viz-grid)" />
-									<text x={CL - 5} y={cy(v)} dy="0.32em" text-anchor="end" font-size="13" class="fill-ld-faint font-mono">{Math.round(v * 100)}</text>
-								</g>
-							))}
-							<line x1={cx(0.4)} y1={cy(0.4)} x2={cx(1)} y2={cy(1)} stroke="var(--viz-axis)" stroke-dasharray="4 4" />
-							{calib.map(([p, a, lo, hi]) => (
-								<g>
-									<line x1={cx(p)} x2={cx(p)} y1={cy(lo)} y2={cy(hi)} stroke="var(--viz-es)" stroke-width="1.5" opacity="0.7" />
-									<circle cx={cx(p)} cy={cy(a)} r="4" fill="var(--viz-es)" stroke="var(--ld-bg)" stroke-width="2" />
-								</g>
-							))}
-							<text x={CW - 10} y={CH - 6} text-anchor="end" font-size="13" class="fill-ld-faint font-mono">predicted →</text>
-						</svg>
-						<p class="mt-2 font-mono text-[11px] text-ld-faint">above the diagonal = better than predicted</p>
+					<figure class="rounded-xl border border-ld-line bg-ld-bg p-5">
+						<figcaption class="mb-2"><span class="font-medium">Speed vs accuracy</span><span class="block text-sm text-ld-faint">Accuracy of answers given in each time bucket, with 95% intervals. Slow answers are often guesses.</span></figcaption>
+						<Lines series={demo.speedAccuracy} x={[1.2, 32]} y={[0.3, 1]} xLog xTicks={[[2, '2s'], [5, '5s'], [10, '10s'], [20, '20s']]} yTicks={[[0.4, '40%'], [0.7, '70%'], [1, '100%']]} markers xLabel="response time (log)" fmtX={sec} fmtY={pct} />
 					</figure>
-					<p class="font-mono text-[10px] text-ld-faint sm:col-span-2">illustration — the real charts are drawn from your own answers</p>
+					<figure class="rounded-xl border border-ld-line bg-ld-bg p-5 lg:col-span-2">
+						<figcaption class="mb-2"><span class="font-medium">Getting faster</span><span class="block text-sm text-ld-faint">Daily median response time over the last 30 days.</span></figcaption>
+						<Lines series={demo.latencyTrend} x={[0, 29]} y={[0, 11]} xTicks={[[0, '30 d ago'], [10, '20 d'], [20, '10 d'], [29, 'today']]} yTicks={[[0, '0s'], [5, '5s'], [10, '10s']]} height={240} width={960} />
+					</figure>
+				</div>
+
+				<!-- 2. oczekiwania vs rzeczywistość -->
+				<h3 class="mt-16 text-xl font-semibold">2 · Expectation vs reality</h3>
+				<p class="mt-2 max-w-3xl text-ld-muted">Before every review FSRS predicts the chance you will recall the word. Comparing that with what actually happened shows, per language, whether your memory is better or worse than the model thinks — and where exactly.</p>
+				<div class="mt-6 grid gap-4 lg:grid-cols-2">
+					<figure class="rounded-xl border border-ld-line bg-ld-bg p-5">
+						<figcaption class="mb-2"><span class="font-medium">Better or worse than predicted</span><span class="block text-sm text-ld-faint">Actual − predicted recall in percentage points, 95% interval. Whiskers crossing zero = could be luck.</span></figcaption>
+						<DivBars rows={demo.surplus} />
+					</figure>
+					<figure class="rounded-xl border border-ld-line bg-ld-bg p-5">
+						<figcaption class="mb-2"><span class="font-medium">Reliability diagram</span><span class="block text-sm text-ld-faint">Reviews grouped by prediction (two languages shown). On the dashed diagonal = perfectly calibrated; above = beating the model.</span></figcaption>
+						<Lines series={demo.reliability.filter((r) => r.key === 'en' || r.key === 'ru')} x={[0.5, 1]} y={[0.5, 1]} xTicks={[[0.5, '50%'], [0.75, '75%'], [1, '100%']]} yTicks={[[0.5, '50%'], [0.75, '75%'], [1, '100%']]} ref="diagonal" markers noLine endLabels={false} xLabel="predicted recall" fmtX={pct} fmtY={pct} />
+					</figure>
+					<figure class="rounded-xl border border-ld-line bg-ld-bg p-5">
+						<figcaption class="mb-2"><span class="font-medium">Where the model is off</span><span class="block text-sm text-ld-faint">Language × prediction level. Blue = recalled more often than predicted, red = less, faded = few answers.</span></figcaption>
+						<Matrix rows={demo.LANGS.map((l) => `${demo.FLAG[l]} ${l}`)} columns={demo.R_BINS.map((b) => `${b}%`)} cells={demo.matrix} />
+					</figure>
+					<figure class="rounded-xl border border-ld-line bg-ld-bg p-5">
+						<figcaption class="mb-2"><span class="font-medium">Skill or luck?</span><span class="block text-sm text-ld-faint">Running Σ(recalled − predicted). The shaded band is ±2σ of pure chance; leaving it means a real difference.</span></figcaption>
+						<Lines series={demo.cumulative} x={[0, 600]} y={[-28, 28]} xTicks={[[0, '0'], [200, '200'], [400, '400'], [600, '600 reviews']]} yTicks={[[-20, '−20'], [0, '0'], [20, '+20']]} ref={0} />
+					</figure>
+				</div>
+
+				<!-- 3. pamięć i postęp -->
+				<h3 class="mt-16 text-xl font-semibold">3 · Memory and progress</h3>
+				<p class="mt-2 max-w-3xl text-ld-muted">The state of every word in the scheduler, what is coming up, and the habits behind it.</p>
+				<div class="mt-6 grid gap-4 lg:grid-cols-2">
+					<figure class="rounded-xl border border-ld-line bg-ld-bg p-5 lg:col-span-2">
+						<figcaption class="mb-2"><span class="font-medium">Activity · last 60 days</span><span class="block text-sm text-ld-faint">Answers and correct answers per day.</span></figcaption>
+						<Bars items={demo.activity} nameA="answers" nameB="correct" colorA="var(--viz-en)" colorB="var(--viz-ru)" height={200} width={960} labelEvery={7} />
+					</figure>
+					<figure class="rounded-xl border border-ld-line bg-ld-bg p-5">
+						<figcaption class="mb-2"><span class="font-medium">Forgetting curve</span><span class="block text-sm text-ld-faint">First-try recall by days since the previous review, observed vs FSRS prediction.</span></figcaption>
+						<Lines series={demo.forgetting} x={[0, 60]} y={[0.6, 1]} xTicks={[[0, '0'], [15, '15'], [30, '30'], [45, '45'], [60, '60 d']]} yTicks={[[0.6, '60%'], [0.8, '80%'], [1, '100%']]} markers fmtX={(v) => `${v.toFixed(0)} d`} fmtY={pct} />
+					</figure>
+					<figure class="rounded-xl border border-ld-line bg-ld-bg p-5">
+						<figcaption class="mb-2"><span class="font-medium">Memory stability</span><span class="block text-sm text-ld-faint">How long each word would last before recall drops to 90%.</span></figcaption>
+						<Bars items={demo.stability} nameA="words" colorA="var(--ld-accent)" height={170} />
+					</figure>
+					<figure class="rounded-xl border border-ld-line bg-ld-bg p-5">
+						<figcaption class="mb-2"><span class="font-medium">Review forecast</span><span class="block text-sm text-ld-faint">Words becoming due in the next 30 days.</span></figcaption>
+						<Bars items={demo.forecast} nameA="due" colorA="var(--viz-de)" height={150} labelEvery={5} />
+					</figure>
+					<figure class="rounded-xl border border-ld-line bg-ld-bg p-5">
+						<figcaption class="mb-2"><span class="font-medium">Time of day</span><span class="block text-sm text-ld-faint">Median response time by hour — late sessions are slower.</span></figcaption>
+						<Lines series={demo.hours} x={[6, 23]} y={[0, 10]} xTicks={[[8, '8h'], [12, '12h'], [16, '16h'], [20, '20h']]} yTicks={[[0, '0s'], [5, '5s'], [10, '10s']]} markers height={200} fmtX={(v) => `${v}:00`} fmtY={sec} />
+					</figure>
+					<figure class="rounded-xl border border-ld-line bg-ld-bg p-5 lg:col-span-2">
+						<figcaption class="mb-3"><span class="font-medium">Every word, sortable</span><span class="block text-sm text-ld-faint">O−E = recalled minus expected over first-try reviews: the words that keep surprising the model.</span></figcaption>
+						<div class="overflow-x-auto">
+							<table class="w-full font-mono text-xs">
+								<thead class="text-ld-faint"><tr>{['word', 'n', 'acc', 'time', 'O−E ↑', 'S', 'D', 'R now', 'due'].map((h, i) => <th class={`py-1.5 ${i ? 'text-right' : 'text-left'}`}>{h}</th>)}</tr></thead>
+								<tbody>
+									{demo.words.map((w) => (
+										<tr class="border-t border-ld-line">
+											<td class="py-1.5">{w.w}</td><td class="text-right">{w.n}</td><td class="text-right">{w.acc}</td><td class="text-right">{w.t}</td>
+											<td class={`text-right ${w.oe.startsWith('−') ? 'text-ld-bad' : 'text-ld-ok'}`}>{w.oe}</td>
+											<td class="text-right">{w.S}</td><td class="text-right">{w.D}</td><td class="text-right">{w.R}</td><td class="text-right">{w.due}</td>
+										</tr>
+									))}
+								</tbody>
+							</table>
+						</div>
+					</figure>
 				</div>
 			</div>
 		</section>

@@ -1,0 +1,32 @@
+---
+// Kwantyle w wierszu: cienka kreska p10–p90, gruby pasek p25–p75, znacznik mediany. Oś log (sekundy).
+interface Row { label: string; color: string; q: [number, number, number, number, number] }
+interface Props { rows: Row[]; domain?: [number, number]; ticks?: number[] }
+const { rows, domain = [0.8, 40], ticks = [1, 2, 5, 10, 20, 40] } = Astro.props;
+const W = 480, L = 118, R = 10, RH = 24;
+const PW = W - L - R;
+const sx = (v: number) => L + ((Math.log(v) - Math.log(domain[0])) / (Math.log(domain[1]) - Math.log(domain[0]))) * PW;
+const H = rows.length * RH + 20;
+const f = (v: number) => (v < 10 ? v.toFixed(1) : Math.round(v)) + 's';
+---
+
+<svg viewBox={`0 0 ${W} ${H}`} class="w-full" role="img" aria-label="response time quantiles">
+	{ticks.map((t) => (
+		<g>
+			<line x1={sx(t)} x2={sx(t)} y1="0" y2={rows.length * RH} stroke="var(--viz-grid)" />
+			<text x={sx(t)} y={rows.length * RH + 15} text-anchor="middle" font-size="11" class="fill-ld-faint font-mono">{t}s</text>
+		</g>
+	))}
+	{rows.map((r, i) => {
+		const y = i * RH + RH / 2;
+		return (
+			<g>
+				<title>{`${r.label}: median ${f(r.q[2])} · IQR ${f(r.q[1])}–${f(r.q[3])} · p10–p90 ${f(r.q[0])}–${f(r.q[4])}`}</title>
+				<text x={L - 8} y={y} dy="0.32em" text-anchor="end" font-size="11" class="fill-ld-muted font-mono">{r.label}</text>
+				<line x1={sx(r.q[0])} x2={sx(r.q[4])} y1={y} y2={y} stroke={r.color} stroke-width="2" opacity="0.55" />
+				<rect x={sx(r.q[1])} y={y - 5} width={sx(r.q[3]) - sx(r.q[1])} height="10" rx="3" fill={r.color} />
+				<line x1={sx(r.q[2])} x2={sx(r.q[2])} y1={y - 8} y2={y + 8} stroke="var(--ld-ink)" stroke-width="2" />
+			</g>
+		);
+	})}
+</svg>
