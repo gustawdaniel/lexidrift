@@ -1,0 +1,180 @@
+---
+// Podstrona jednego słowa: tłumaczenia, definicje, przykłady w kontekście. Generowana przy buildzie z bazy definicji.
+import Layout from '../../../layouts/Layout.astro';
+import SiteHeader from '../../../components/SiteHeader.astro';
+import SiteFooter from '../../../components/SiteFooter.astro';
+import {type Definition, LANG_FLAG, LANG_NAME, LANG_ORDER, getDefinitions, partOfSpeech, shortText, wordPath, wordSlug} from '../../../lib/definitions';
+import type {Language} from '../../../lib/types';
+
+export async function getStaticPaths() {
+	const defs = await getDefinitions();
+	const byLang = new Map<Language, Definition[]>();
+	for (const d of defs) byLang.set(d.lang, [...(byLang.get(d.lang) ?? []), d]);
+	return defs.map((def) => {
+		const list = byLang.get(def.lang)!;
+		const i = list.indexOf(def);
+		return {
+			params: {lang: def.lang, word: wordSlug(def.word)},
+			props: {def, prev: list[i - 1] ?? null, next: list[i + 1] ?? null, nearby: list.slice(Math.max(0, i - 6), i + 7).filter((d) => d !== def)},
+		};
+	});
+}
+
+interface Props {
+	def: Definition;
+	prev: Definition | null;
+	next: Definition | null;
+	nearby: Definition[];
+}
+
+const {def, prev, next, nearby} = Astro.props;
+const lang = def.lang;
+const name = LANG_NAME[lang];
+const pos = partOfSpeech(def);
+const meaning = def.translation.en && lang !== 'en' ? def.translation.en : null;
+const others = LANG_ORDER.filter((l) => l !== lang && def.translation[l]);
+const path = wordPath(lang, def.word);
+const APP = 'https://app.lexidrift.com';
+
+const title = `${def.word} — ${name} word: meaning${meaning ? ` "${meaning}"` : ''}, translations & examples | Lexidrift`;
+// opis w wynikach wyszukiwania: znaczenie + pierwsze zdanie definicji, do ~160 znaków
+const lead = `${def.word} (${name}${pos ? ` ${pos}` : ''})${meaning ? ` means "${meaning}"` : ''}.`;
+const description = shortText(`${lead} ${shortText(def.definition.en ?? def.definition[lang], 400)}`, 160).replace(/\.\s*$/, '.') ;
+
+// słowo w przykładzie pogrubione (cała forma, bez rozróżniania wielkości liter)
+const escapeRe = (s: string) => s.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+function highlight(sentence: string): {text: string; mark: boolean}[] {
+	const re = new RegExp(`(^|[^\\p{L}])(${escapeRe(def.word)})(?=$|[^\\p{L}])`, 'iu');
+	const m = sentence.match(re);
+	if (!m || m.index === undefined) return [{text: sentence, mark: false}];
+	const start = m.index + m[1].length;
+	return [
+		{text: sentence.slice(0, start), mark: false},
+		{text: m[2], mark: true},
+		{text: sentence.slice(start + m[2].length), mark: false},
+	];
+}
+
+const jsonLd = {
+	'@context': 'https://schema.org',
+	'@type': 'DefinedTerm',
+	name: def.word,
+	inLanguage: lang,
+	description: def.definition.en ?? def.definition[lang] ?? '',
+	url: new URL(path, 'https://lexidrift.com').href,
+	inDefinedTermSet: {'@type': 'DefinedTermSet', name: `${name} vocabulary — most frequent words`, url: `https://lexidrift.com/${lang}/`},
+};
+---
+
+<Layout title={title} description={description} path={path}>
+	<script slot="head" type="application/ld+json" set:html={JSON.stringify(jsonLd)} />
+	<div class="min-h-screen bg-ld-bg font-sans text-ld-ink antialiased">
+		<SiteHeader />
+
+		<main class="mx-auto max-w-3xl px-5 py-12">
+			<nav class="font-mono text-xs text-ld-faint" aria-label="Breadcrumb">
+				<a href="/" class="hover:text-ld-ink">lexidrift</a> /
+				<a href={`/${lang}/`} class="hover:text-ld-ink">{name} words</a> /
+				<span class="text-ld-muted">{def.word}</span>
+			</nav>
+
+			<header class="mt-6">
+				<p class="font-mono text-xs tracking-wider text-ld-accent uppercase">{LANG_FLAG[lang]} {name}{pos ? ` · ${pos}` : ''} · #{def.rank} most frequent</p>
+				<h1 class="mt-3 text-5xl font-semibold tracking-tight" lang={lang}>{def.word}</h1>
+				{meaning && <p class="mt-3 text-2xl text-ld-muted">{meaning}</p>}
+			</header>
+
+			{others.length > 0 && (
+				<section class="mt-8">
+					<h2 class="font-mono text-[11px] tracking-wider text-ld-faint uppercase">Translations</h2>
+					<ul class="mt-3 flex flex-wrap gap-2">
+						{others.map((l) => (
+							<li class="rounded-full border border-ld-line bg-ld-panel px-3 py-1 text-sm">
+								<span class="text-ld-faint">{LANG_FLAG[l]} {LANG_NAME[l]}</span> <span lang={l} class="font-medium">{def.translation[l]}</span>
+							</li>
+						))}
+					</ul>
+				</section>
+			)}
+
+			<section class="mt-10">
+				<h2 class="font-mono text-[11px] tracking-wider text-ld-faint uppercase">Definition</h2>
+				<div class="mt-3 space-y-3">
+					{def.definition[lang] && (
+						<p class="rounded-xl border border-ld-line bg-ld-panel p-4 text-lg" lang={lang}>
+							<span class="mr-2 font-mono text-xs text-ld-faint">{lang}</span>{def.definition[lang]}
+						</p>
+					)}
+					{lang !== 'en' && def.definition.en && (
+						<p class="rounded-xl border border-ld-line bg-ld-panel p-4 text-ld-muted">
+							<span class="mr-2 font-mono text-xs text-ld-faint">en</span>{def.definition.en}
+						</p>
+					)}
+				</div>
+				{LANG_ORDER.some((l) => l !== lang && l !== 'en' && def.definition[l]) && (
+					<details class="mt-3 text-sm text-ld-muted">
+						<summary class="cursor-pointer text-ld-faint">Definition in other languages</summary>
+						<ul class="mt-2 space-y-2">
+							{LANG_ORDER.filter((l) => l !== lang && l !== 'en' && def.definition[l]).map((l) => (
+								<li lang={l}><span class="mr-2 font-mono text-xs text-ld-faint">{l}</span>{def.definition[l]}</li>
+							))}
+						</ul>
+					</details>
+				)}
+			</section>
+
+			{def.examples.some((e) => e[lang]) && (
+				<section class="mt-10">
+					<h2 class="font-mono text-[11px] tracking-wider text-ld-faint uppercase">Examples in context</h2>
+					<ol class="mt-3 space-y-3">
+						{def.examples.filter((e) => e[lang]).map((e) => (
+							<li class="rounded-xl border border-ld-line bg-ld-panel p-4">
+								<p class="text-lg" lang={lang}>
+									{highlight(e[lang]!).map((part) => (part.mark ? <strong class="text-ld-accent">{part.text}</strong> : part.text))}
+								</p>
+								{lang !== 'en' && e.en && <p class="mt-1 text-ld-muted">{e.en}</p>}
+								{LANG_ORDER.some((l) => l !== lang && l !== 'en' && e[l]) && (
+									<details class="mt-2 text-sm text-ld-faint">
+										<summary class="cursor-pointer">Other languages</summary>
+										<ul class="mt-1 space-y-1">
+											{LANG_ORDER.filter((l) => l !== lang && l !== 'en' && e[l]).map((l) => (
+												<li lang={l}><span class="mr-2 font-mono text-xs">{l}</span>{e[l]}</li>
+											))}
+										</ul>
+									</details>
+								)}
+							</li>
+						))}
+					</ol>
+				</section>
+			)}
+
+			<section class="mt-12 rounded-2xl border border-ld-line bg-ld-panel p-6 md:p-8">
+				<h2 class="text-xl font-semibold">Remember <span lang={lang}>{def.word}</span> for good</h2>
+				<p class="mt-2 text-ld-muted">
+					Lexidrift teaches the most frequent {name} words in context: you type or say the answer, and spaced repetition brings each word back right before you would forget it. Free.
+				</p>
+				<a href={APP} class="mt-5 inline-block rounded-md bg-ld-accent px-5 py-2.5 font-medium text-ld-on-accent hover:opacity-90" data-umami-event="App" data-umami-event-place="word-page">Learn {name} words</a>
+			</section>
+
+			<nav class="mt-10 flex items-center justify-between gap-4 font-mono text-sm" aria-label="Previous and next word">
+				{prev ? <a href={wordPath(lang, prev.word)} class="text-ld-muted hover:text-ld-ink">← <span lang={lang}>{prev.word}</span></a> : <span></span>}
+				<a href={`/${lang}/`} class="text-ld-faint hover:text-ld-ink">all {name} words</a>
+				{next ? <a href={wordPath(lang, next.word)} class="text-ld-muted hover:text-ld-ink"><span lang={lang}>{next.word}</span> →</a> : <span></span>}
+			</nav>
+
+			{nearby.length > 0 && (
+				<section class="mt-10">
+					<h2 class="font-mono text-[11px] tracking-wider text-ld-faint uppercase">Similar frequency</h2>
+					<ul class="mt-3 flex flex-wrap gap-2">
+						{nearby.map((d) => (
+							<li><a href={wordPath(lang, d.word)} class="inline-block rounded-md border border-ld-line px-2.5 py-1 text-sm hover:border-ld-accent" lang={lang}>{d.word}{d.translation.en && lang !== 'en' ? <span class="text-ld-faint"> · {d.translation.en}</span> : null}</a></li>
+						))}
+					</ul>
+				</section>
+			)}
+		</main>
+
+		<SiteFooter />
+	</div>
+</Layout>

@@ -3,14 +3,18 @@ import {getWords} from "../../lib/mongo";
 import WordsList from "../../components/WordsList.astro";
 import type {Language} from "../../lib/types";
 import Layout from "../../layouts/Layout.astro";
+import {LANG_NAME} from "../../lib/definitions";
 export const lang: Language = "es";
 
 export async function getStaticPaths({paginate}) {
-    const words = await getWords({lang});
+    const words = await getWords({lang: "es"});
     return paginate(words, {pageSize: 1000});
 }
 const {page} = Astro.props;
+const name = LANG_NAME[lang];
+const title = page.currentPage === 1 ? `Most frequent ${name} words — frequency list with translations | Lexidrift` : `${name} frequency list, words ${page.start + 1}–${page.end + 1} | Lexidrift`;
+const description = `The ${page.currentPage === 1 ? "1000" : `${page.start + 1}–${page.end + 1}`} most frequent ${name} words, with translations, definitions and example sentences for the core vocabulary.`;
 ---
-<Layout>
+<Layout title={title} description={description}>
 <WordsList lang={lang} page={page}/>
 </Layout>

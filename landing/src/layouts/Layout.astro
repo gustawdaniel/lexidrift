@@ -4,11 +4,15 @@ import "../styles/global.css";
 interface Props {
 	title?: string;
 	description?: string;
+	// ścieżka strony (np. /es/word/casa/) — adres kanoniczny i og:url
+	path?: string;
 }
 const {
 	title = 'Lexidrift',
-	description = 'Learn several languages in one daily session: type or say the answer, spaced repetition with FSRS, words in context, free.'
+	description = 'Learn several languages in one daily session: type or say the answer, spaced repetition with FSRS, words in context, free.',
+	path = Astro.url.pathname
 } = Astro.props;
+const canonical = new URL(path, 'https://lexidrift.com').href;
 ---
 
 <!doctype html>
@@ -23,7 +27,9 @@ const {
 		<meta property="og:title" content={title} />
 		<meta property="og:description" content={description} />
 		<meta property="og:type" content="website" />
-		<meta property="og:url" content="https://lexidrift.com/" />
+		<meta property="og:url" content={canonical} />
+		<link rel="canonical" href={canonical} />
+		<meta property="og:site_name" content="Lexidrift" />
 		<meta name="color-scheme" content="light dark" />
 		<link rel="preconnect" href="https://fonts.googleapis.com" />
 		<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
@@ -37,6 +43,7 @@ const {
 				if (theme === 'dark' || theme === 'hacker') document.documentElement.dataset.theme = theme;
 			} catch {}
 		</script>
+		<slot name="head" />
 		<style>
 			html,
 			body {
