@@ -1,4 +1,5 @@
 import {defineConfig} from 'vitest/config';
+import webpush from 'web-push';
 
 // Zmienne dla config.ts (parsowane przy imporcie). MONGO_URI nadpisuje test/setup.ts (MongoDB w pamięci).
 process.env.MONGO_URI = 'mongodb://127.0.0.1:1/lexidrift_test';
@@ -15,6 +16,10 @@ process.env.VIDEO_CONVERTER_LONG_POOLING_SEC = '1';
 process.env.OPENAI_API_KEY = '';
 process.env.LEXIFY_URL = 'http://127.0.0.1:9';
 process.env.SENTRY_DSN = '';
+// świeże klucze VAPID na każde uruchomienie (bez kluczy w repo); samo wysyłanie jest mockowane w testach
+const vapid = webpush.generateVAPIDKeys();
+process.env.VAPID_PUBLIC_KEY = vapid.publicKey;
+process.env.VAPID_PRIVATE_KEY = vapid.privateKey;
 
 export default defineConfig({
     test: {

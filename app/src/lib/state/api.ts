@@ -96,6 +96,8 @@ export interface Me {
 	learningLanguages: Lang[];
 	explainVia: Partial<Record<Lang, Lang>>;
 	newPerDay: number;
+	// wieczorne przypomnienie (Web Push); available = serwer ma klucze VAPID
+	reminder?: { enabled: boolean; time: string; available: boolean };
 }
 
 export interface ReviewResult {

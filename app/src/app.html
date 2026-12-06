@@ -18,6 +18,12 @@
 		</script>
 		<script src="https://accounts.google.com/gsi/client" async defer></script>
 		<link rel="icon" href="/favicon.svg" type="image/svg+xml" />
+		<!-- PWA: instalacja na telefonie (iOS wymaga instalacji do powiadomień push) -->
+		<link rel="manifest" href="/manifest.webmanifest" />
+		<link rel="apple-touch-icon" href="/apple-touch-icon.png" />
+		<meta name="theme-color" content="#2f4fd8" />
+		<meta name="apple-mobile-web-app-capable" content="yes" />
+		<meta name="apple-mobile-web-app-title" content="lexidrift" />
 		<title>lexidrift</title>
 		%sveltekit.head%
 	</head>

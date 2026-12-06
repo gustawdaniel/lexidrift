@@ -12,6 +12,7 @@ Szczegóły usług, portów i deployu: `README.md`.
 | Cloudflare (Pages, DNS) | `~/.config/cloudflare.env` |
 | Sekrety usług na produkcji | `/root/<usługa>.lexidrift.com/.env` na hoście `lexidrift` (188.245.164.95), poza gitem |
 | Lokalny dev API | `api/.env` (gitignored) |
+| Klucze VAPID (push) | `VAPID_PUBLIC_KEY` / `VAPID_PRIVATE_KEY` w `/root/api.lexidrift.com/.env` |
 
 Wczytanie bez wypisywania: `set -a; . ~/.config/bugsink/lexidrift.env; set +a`.
 Jeśli pliku nie ma — poproś użytkownika o jego utworzenie, nie zgaduj tokenu.
@@ -35,6 +36,13 @@ Przed pracą nad błędami sprawdź Bugsink — to najlepsze źródło prawdy o 
 Push na `main` → GitHub Actions per usługa (filtr ścieżek) → obraz do `registry.preciselab.space` → `docker compose up` na hoście.
 Landing: Cloudflare Pages buduje z GitHuba (`landing/`). Po pushu sprawdzaj `gh run list` — skrypt deployu robi
 `compose down` przed `up`, więc kontener, który nie wstanie, oznacza przerwę w działaniu usługi.
+
+## PWA i przypomnienia
+
+`app/` jest instalowalną PWA (`static/manifest.webmanifest`, `src/service-worker.ts`: cache tylko powłoki, API zawsze przez sieć).
+Wieczorne przypomnienie: Web Push z API (`api/src/v2/reminders.ts`, pętla co minutę po starcie serwera), subskrypcje w
+`push_subscriptions`, ustawienia w `users.reminder` (`time` HH:MM + `tz`). Wysyła raz dziennie, w oknie 2 h od wybranej
+godziny, tylko gdy coś zostało na dziś. iOS: push działa tylko w zainstalowanej PWA (Dodaj do ekranu głównego).
 
 ## Pułapki
 

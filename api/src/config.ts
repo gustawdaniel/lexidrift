@@ -29,6 +29,10 @@ export const serverVariables = z.object({
     LEXIFY_URL: z.string().default('https://lexify.lexidrift.com'),
     // token usługowy dla wywołań API → lexify/vocalize (ten sam SERVICE_TOKEN w ich .env)
     SERVICE_TOKEN: z.string().default(''),
+    // Web Push (wieczorne przypomnienie); bez kluczy przypomnienia są wyłączone
+    VAPID_PUBLIC_KEY: z.string().default(''),
+    VAPID_PRIVATE_KEY: z.string().default(''),
+    VAPID_SUBJECT: z.string().default('https://lexidrift.com'),
 });
 
 export const config = serverVariables.parse(process.env);

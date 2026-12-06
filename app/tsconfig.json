@@ -3,5 +3,7 @@
 	"compilerOptions": {
 		"strict": true
 	},
-	"include": ["src", "vite.config.ts"]
+	"include": ["src", "vite.config.ts"],
+	// service worker ma własny kontekst typów (tsconfig.service-worker.json)
+	"exclude": ["src/service-worker", "src/service-worker.ts"]
 }

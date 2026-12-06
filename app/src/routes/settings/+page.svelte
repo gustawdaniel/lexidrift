@@ -4,6 +4,7 @@
 	import { learn } from '#lib/state/learn.svelte.js';
 	import { theme, THEMES } from '#lib/state/theme.svelte.js';
 	import { prefs } from '#lib/state/prefs.svelte.js';
+	import ReminderSettings from '#lib/ui/ReminderSettings.svelte';
 	import { LANG_FLAG, LANG_NAME, LANGS, type Lang } from '#lib/langs.js';
 
 	let native = $state<Lang>('pl');
@@ -114,6 +115,8 @@
 			Read words and sentences aloud automatically (saved in this browser)
 		</label>
 	</div>
+
+	<ReminderSettings />
 
 	<div class="flex items-center gap-3">
 		<button class="btn-primary" onclick={save} disabled={saving || learning.filter((l) => l !== native).length === 0}>{saving ? 'Saving…' : 'Save'}</button>

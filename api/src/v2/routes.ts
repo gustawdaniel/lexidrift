@@ -11,6 +11,7 @@ import {
     retrievability, review, scoreAnswer, State,
 } from './srs';
 import {detailedStats, statsLog} from './stats';
+import {type PushSubscriptionDoc, type Reminder, parseTime, pushConfigured, sendToUser} from './reminders';
 import {type Chunk, validGap, generateChunks, generateCloze, judgeAnswer, judgeMeaning, normalize, quickMatch, transcribe} from './ai';
 
 const PROTECTED: RouteShorthandOptions = {config: {isProtected: true}};
@@ -30,6 +31,7 @@ interface UserDoc {
     learningLanguages?: Lang[];
     explainVia?: Partial<Record<Lang, Lang>>;
     newPerDay?: number;
+    reminder?: Reminder;
 }
 
 interface DefinitionDoc {
@@ -53,6 +55,8 @@ async function db(): Promise<Db> {
         await database.collection('srs_reviews').createIndex({userId: 1, reviewedAt: -1});
         await database.collection('ai_exercises').createIndex({definitionId: 1, nativeLang: 1, kind: 1});
         await database.collection('ai_exercises').createIndex({definitionId: 1, kind: 1, answer: 1});
+        await database.collection('push_subscriptions').createIndex({endpoint: 1}, {unique: true});
+        await database.collection('push_subscriptions').createIndex({userId: 1});
     })();
     await indexesReady;
     return database;
@@ -214,7 +218,61 @@ async function getMe(req: FastifyRequest) {
     return {
         id: user._id.toHexString(), email: user.email, fullName: user.fullName, avatar: user.avatar,
         ...settingsOf(user),
+        reminder: {enabled: Boolean(user.reminder?.enabled), time: user.reminder?.time ?? DEFAULT_REMINDER_TIME, available: pushConfigured()},
     };
+}
+
+// ---- wieczorne przypomnienie (Web Push) ----
+const DEFAULT_REMINDER_TIME = '21:30';
+const timeSchema = z.string().refine((t) => parseTime(t) !== null, 'HH:MM');
+const tzSchema = z.number().int().min(-900).max(900);
+
+const subscribeBody = z.object({
+    subscription: z.object({endpoint: z.string().url().max(1000), keys: z.object({p256dh: z.string().max(200), auth: z.string().max(100)})}),
+    time: timeSchema.default(DEFAULT_REMINDER_TIME),
+    tz: tzSchema,
+});
+
+async function postPushSubscribe(req: FastifyRequest) {
+    if (!pushConfigured()) throw Object.assign(new Error('Push is not configured'), {statusCode: 503});
+    const body = subscribeBody.parse(req.body);
+    const database = await db();
+    const uid = userId(req);
+    const now = new Date();
+    await database.collection<PushSubscriptionDoc>('push_subscriptions').updateOne(
+        {endpoint: body.subscription.endpoint},
+        {$set: {userId: uid, keys: body.subscription.keys, updatedAt: now}, $setOnInsert: {endpoint: body.subscription.endpoint, createdAt: now}},
+        {upsert: true},
+    );
+    await database.collection('users').updateOne({_id: uid}, {$set: {'reminder.enabled': true, 'reminder.time': body.time, 'reminder.tz': body.tz}});
+    return getMe(req);
+}
+
+const unsubscribeBody = z.object({endpoint: z.string().max(1000).optional()});
+
+async function postPushUnsubscribe(req: FastifyRequest) {
+    const body = unsubscribeBody.parse(req.body ?? {});
+    const database = await db();
+    const uid = userId(req);
+    const subs = database.collection('push_subscriptions');
+    if (body.endpoint) await subs.deleteOne({userId: uid, endpoint: body.endpoint});
+    // bez urządzeń albo wyłączone świadomie → przypomnienie wyłączone
+    await database.collection('users').updateOne({_id: uid}, {$set: {'reminder.enabled': false}});
+    return getMe(req);
+}
+
+const reminderBody = z.object({time: timeSchema, tz: tzSchema});
+
+async function putReminder(req: FastifyRequest) {
+    const body = reminderBody.parse(req.body);
+    const database = await db();
+    await database.collection('users').updateOne({_id: userId(req)}, {$set: {'reminder.time': body.time, 'reminder.tz': body.tz}, $unset: {'reminder.lastDay': ''}});
+    return getMe(req);
+}
+
+async function postPushTest(req: FastifyRequest) {
+    const sent = await sendToUser(await db(), userId(req), {title: 'lexidrift', body: 'Notifications work. See you this evening.', tag: 'ld-test'});
+    return {sent};
 }
 
 const settingsBody = z.object({
@@ -745,6 +803,11 @@ function wrap(handler: (req: FastifyRequest) => Promise<unknown>) {
 
 export function registerV2(server: FastifyInstance) {
     server.get('/v2/me', PROTECTED, wrap(getMe));
+    server.get('/v2/push/key', PROTECTED, wrap(async () => ({publicKey: pushConfigured() ? config.VAPID_PUBLIC_KEY : null})));
+    server.post('/v2/push/subscribe', PROTECTED, wrap(postPushSubscribe));
+    server.post('/v2/push/unsubscribe', PROTECTED, wrap(postPushUnsubscribe));
+    server.post('/v2/push/test', PROTECTED, wrap(postPushTest));
+    server.put('/v2/reminder', PROTECTED, wrap(putReminder));
     server.put('/v2/settings', PROTECTED, wrap(putSettings));
     server.get('/v2/session', PROTECTED, wrap(getSession));
     server.get('/v2/practice', PROTECTED, wrap(getPractice));

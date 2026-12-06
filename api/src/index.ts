@@ -1,5 +1,7 @@
 import './sentry';
 import {getFastifyInstance} from './fastify';
+import {getDb} from './db';
+import {startReminderLoop} from './v2/reminders';
 import { config } from './config';
 
 const app = getFastifyInstance();
@@ -11,5 +13,6 @@ app.listen(
             throw err;
         }
         console.info(`server listening on ${host}`);
+        startReminderLoop(getDb);
     },
 );
