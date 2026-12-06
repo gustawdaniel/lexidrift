@@ -15,14 +15,12 @@ interface Word {
 
 const WORDS_LIMIT = 20000;
 
+// jedno połączenie na cały build: Astro 7 generuje strony języków równolegle,
+// a zamykanie klienta po każdym zapytaniu przerywało kursory innych języków ("cursor not found")
+let connected: Promise<MongoClient> | null = null;
+
 export async function getWords(filter: { lang: Language }): Promise<Word[]> {
-    try {
-        await client.connect();
-        const database = client.db(dbName);
-        const collection = database.collection(collectionName);
-        const words = await collection.find<Word>(filter).limit(WORDS_LIMIT).toArray();
-        return words;
-    } finally {
-        await client.close();
-    }
+    connected ??= client.connect();
+    const database = (await connected).db(dbName);
+    return database.collection(collectionName).find<Word>(filter).limit(WORDS_LIMIT).toArray();
 }

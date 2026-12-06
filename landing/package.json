@@ -11,15 +11,15 @@
     "astro": "astro"
   },
   "dependencies": {
-    "@astrojs/vue": "^5.1.4",
+    "@astrojs/vue": "^7.1.6",
     "@heroicons/vue": "^2.2.0",
     "@iconify/vue": "^4.3.0",
     "@tailwindcss/vite": "^4.3.5",
-    "astro": "^5.18.2",
+    "astro": "^7.4.14",
     "mongodb": "^6.22.0",
     "tailwindcss": "^4.3.5",
     "vue": "^3.5.47",
-    "zod": "^3.25.76"
+    "zod": "^4.6.7"
   },
   "packageManager": "pnpm@10.7.1",
   "devDependencies": {

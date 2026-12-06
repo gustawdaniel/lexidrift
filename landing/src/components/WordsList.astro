@@ -33,10 +33,9 @@ const {page, lang} = Astro.props;
     <main class="space-y-2">
         {page.data.map((word: Word) =>
                 <div class="rounded-md border px-4 py-1 font-mono text-sm">
-                    {word.word} - {word.count}
-                    | {word.correctness === true ? 'yes' : (word.correctness === false ? 'no' :
-                        <button  data-action="check" data-lang={lang} data-word={word.word}>C</button>)} |
-                    <button data-action="define" data-lang={lang} data-word={word.word}>D</button>
+                    {/* Astro 7 kompresuje białe znaki między wyrażeniami — spacje jawnie */}
+                    {word.word}{' - '}{word.count}{' | '}{word.correctness === true ? 'yes' : (word.correctness === false ? 'no' :
+                        <button  data-action="check" data-lang={lang} data-word={word.word}>C</button>)}{' | '}<button data-action="define" data-lang={lang} data-word={word.word}>D</button>
                 </div>
         )}
     </main>

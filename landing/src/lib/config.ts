@@ -8,8 +8,9 @@ const envVars = {
 
 // Define the configuration schema
 const configSchema = z.object({
+    // zod 4: `required_error` zastąpione przez `error`
     MONGO_URI: z.string({
-        required_error: "FATAL ERROR: MONGO_URI is missing from environment variables.",
+        error: (issue) => issue.input === undefined ? "FATAL ERROR: MONGO_URI is missing from environment variables." : undefined,
     }).min(1, "FATAL ERROR: MONGO_URI is empty!"),
     MONGO_DB_NAME: z.string().default("lexi_drift"),
     NODE_ENV: z.enum(['test', 'e2e', 'development', 'production']).default('production'),
