@@ -1,3 +1,4 @@
+import {reportFastifyErrors} from "../../sentry";
 import {InputAdapter, SpeakResponse, SpeakSelector} from "../../ports/io.port";
 import {FastifyRequest, FastifyReply} from 'fastify';
 import Fastify from 'fastify'
@@ -32,6 +33,7 @@ export class ApiAdapter implements InputAdapter {
     async startServer(port: number) {
         // trustProxy: za Caddy prawdziwe IP klienta jest w X-Forwarded-For
         const fastify = Fastify({logger: true, trustProxy: true});
+        reportFastifyErrors(fastify);
         await fastify.register(cors, {});
 
         // Synteza i zapis do S3 tylko dla zalogowanych (JWT z api.lexidrift.com) albo serwera z tokenem usługowym

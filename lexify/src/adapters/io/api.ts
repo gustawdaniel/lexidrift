@@ -1,3 +1,4 @@
+import {reportFastifyErrors} from "../../sentry";
 import {
     AnswerCorrectness,
     AnswerCorrectnessResponse,
@@ -97,6 +98,7 @@ export class ApiAdapter implements InputAdapter {
     async startServer(port: number) {
         // trustProxy: za Caddy prawdziwe IP klienta jest w X-Forwarded-For
         const fastify = Fastify({logger: true, trustProxy: true});
+        reportFastifyErrors(fastify);
         await fastify.register(cors, {});
 
         // Każde wywołanie może kosztować zapytanie do gpt-4o: tylko zalogowani (JWT z api.lexidrift.com)

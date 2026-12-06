@@ -66,6 +66,13 @@ na hoście `lexidrift` (188.245.164.95). Sekrety **nie** jadą przez CI — leż
 | `vocalize` | vocalize.lexidrift.com (:80) | 4000 | `deploy-vocalize.yml` |
 | `video` | video.lexidrift.com | 8080 | `deploy-video.yml` |
 
+## Błędy (Bugsink)
+
+Wszystkie usługi zgłaszają wyjątki do [Bugsink](https://lexidrift.bugsink.com) (zgodny z Sentry), z tagiem `service`:
+backendy (`api`, `lexify`, `vocalize`, `imagify`, `video`) czytają `SENTRY_DSN` z `/root/<usługa>.lexidrift.com/.env`
+(bez tej zmiennej zgłaszanie jest wyłączone), frontend `app` ma DSN w `src/hooks.client.ts` (tylko build produkcyjny).
+Zgłaszane są tylko wyjątki i odpowiedzi 5xx — błędy 4xx (walidacja, autoryzacja, limity) nie.
+
 ## Znane problemy
 
 - **Node 26 usunął `buffer.SlowBuffer`**, a `jsonwebtoken → jwa → buffer-equal-constant-time@1.0.1`

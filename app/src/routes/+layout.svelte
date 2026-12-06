@@ -7,6 +7,7 @@
 	import { session } from '#lib/state/session.svelte.js';
 	import { theme } from '#lib/state/theme.svelte.js';
 	import ThemeToggle from '#lib/ui/ThemeToggle.svelte';
+	import * as Sentry from '@sentry/browser';
 
 	let { children }: { children: Snippet } = $props();
 	let meError = $state<string | null>(null);
@@ -28,6 +29,7 @@
 		api<Me>('/v2/me')
 			.then((me) => {
 				session.me = me;
+				Sentry.setUser({ id: me.id }); // tylko id, bez e-maila
 			})
 			.catch((e) => (meError = errorMessage(e)));
 	});

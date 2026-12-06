@@ -1,3 +1,4 @@
+import './sentry';
 import {closeMongoStorage} from './adapters/db/mongo';
 import {initDefinitionMongoStorage} from './adapters/models/definition/mongo';
 import {initWordMongoStorage} from './adapters/models/word/mongo';

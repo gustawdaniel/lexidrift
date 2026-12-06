@@ -1,3 +1,4 @@
+import "./sentry";
 import {startApiServer} from "./adapters/io/api";
 import {startCliInterface} from "./adapters/io/cli";
 import {LoggerAdapter} from "./ports/logger.port";

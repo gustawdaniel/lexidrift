@@ -4,6 +4,7 @@ import fastify, {
     FastifyRequest, RouteShorthandOptions,
 } from 'fastify';
 import {config} from "./config";
+import {reportFastifyErrors} from "./sentry";
 import cors from '@fastify/cors';
 import fastifySensible from '@fastify/sensible';
 import {FastifyRouteConfig} from "fastify/types/route";
@@ -57,6 +58,7 @@ export function getFastifyInstance(): FastifyInstance {
         bodyLimit: 100 * 1048576,
     });
 
+    reportFastifyErrors(app);
     app.register(cors, {});
     app.register(fastifySensible);
 

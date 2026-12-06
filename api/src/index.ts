@@ -1,3 +1,4 @@
+import './sentry';
 import {getFastifyInstance} from './fastify';
 import { config } from './config';
 

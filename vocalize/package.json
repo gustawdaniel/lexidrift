@@ -29,6 +29,7 @@
     "@aws-sdk/client-s3": "^3.717.0",
     "@fastify/cors": "^10.0.1",
     "@ilawy/gtts": "npm:@jsr/ilawy__gtts@^1.0.2",
+    "@sentry/node": "^10",
     "fastify": "^5.2.0"
   }
 }

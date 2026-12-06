@@ -1,3 +1,4 @@
+import {reportFastifyErrors} from "../../sentry";
 import {ImageResponse, ImageSelector, InputAdapter} from "../../ports/io.port";
 import cors from '@fastify/cors'
 import {FastifyRequest, FastifyReply} from 'fastify';
@@ -70,6 +71,7 @@ export class ApiAdapter implements InputAdapter {
 
     async startServer(port: number) {
         const fastify = Fastify({logger: true});
+        reportFastifyErrors(fastify);
         await fastify.register(cors, {});
         fastify.register(fastifySensible);
 

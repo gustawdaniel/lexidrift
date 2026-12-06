@@ -341,6 +341,13 @@ async fn get_elapsed_time(last_run: web::Data<Arc<Mutex<Instant>>>) -> impl Resp
 
 #[actix_web::main]
 async fn main() -> std::io::Result<()> {
+    // Bugsink: bez SENTRY_DSN klient jest wyłączony (dsn = None). Guard musi żyć do końca main.
+    let mut options = sentry::ClientOptions::default();
+    options.release = sentry::release_name!();
+    options.environment = Some("production".into());
+    let _sentry = sentry::init((std::env::var("SENTRY_DSN").ok(), options));
+    sentry::configure_scope(|scope| scope.set_tag("service", "video"));
+
     ensure_cache_dir();
 
     let last_run = Arc::new(Mutex::new(Instant::now()));

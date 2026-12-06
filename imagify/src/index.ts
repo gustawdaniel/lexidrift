@@ -1,3 +1,4 @@
+import "./sentry";
 import {startCliInterface} from "./adapters/io/cli";
 import {startApiServer} from "./adapters/io/api";
 import {S3Adapter} from "./adapters/storage/s3";
