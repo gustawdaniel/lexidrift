@@ -17,6 +17,16 @@ Szczegóły usług, portów i deployu: `README.md`.
 Wczytanie bez wypisywania: `set -a; . ~/.config/bugsink/lexidrift.env; set +a`.
 Jeśli pliku nie ma — poproś użytkownika o jego utworzenie, nie zgaduj tokenu.
 
+## Kopie danych (lokalnie, `backup/` jest w .gitignore)
+
+- `backup/turso-lexidrift-2026-12-05.json` — cache odpowiedzi gpt-4o z lexify (z niego odbudowano definicje).
+- `backup/old-3p7sz-2026-12-06/` — pełny `mongodump --gzip` starej bazy produkcyjnej (klaster `cluster0.3p7sz`, adres w `.env.mongo`),
+  czasy aplikacji Vue: 17 kont, historia nauki do kwietnia 2026. `contacts.csv` obok to e-maile starych użytkowników
+  (dane osobowe — nigdy do repo ani na zewnątrz bez zgody właściciela). Odtworzenie: `mongorestore --gzip --nsInclude='lexi_drift.*' …`
+  do **osobnej** bazy, nie do `lexi_drift`.
+- Decyzja 2026-12-06: starej historii **nie** łączymy z obecną bazą (inny model powtórek). Kopia służy archiwizacji
+  i kontaktowi ze starymi użytkownikami (informacja, że kod jest open source).
+
 ## Błędy: Bugsink
 
 Instancja tylko dla LexiDrift: https://lexidrift.bugsink.com (projekt 1, każda aplikacja ma własną instancję Bugsink).
