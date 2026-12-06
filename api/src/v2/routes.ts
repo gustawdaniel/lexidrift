@@ -110,10 +110,23 @@ function publicDefinition(d: DefinitionDoc) {
     };
 }
 
-function startOfDay(now: Date): Date {
-    const d = new Date(now);
-    d.setUTCHours(0, 0, 0, 0);
-    return d;
+const DAY_MS = 86_400_000;
+
+// strefa czasowa użytkownika: nagłówek X-TZ-Offset = Date.getTimezoneOffset() (CET zimą = -60)
+function tzOf(req: FastifyRequest): number {
+    const v = Number(req.headers['x-tz-offset']);
+    return Number.isFinite(v) && Math.abs(v) <= 900 ? Math.round(v) : 0;
+}
+
+// północ w strefie użytkownika (jako chwila UTC)
+function startOfDay(now: Date, tz = 0): Date {
+    const local = now.getTime() - tz * 60_000;
+    return new Date(Math.floor(local / DAY_MS) * DAY_MS + tz * 60_000);
+}
+
+// FSRS planuje w dniach (bez kroków krótkoterminowych), więc jak w Anki: karta z dzisiejszą datą jest do powtórki od rana
+function endOfDay(now: Date, tz = 0): Date {
+    return new Date(startOfDay(now, tz).getTime() + DAY_MS);
 }
 
 async function lexifyDefine(word: string, lang: Lang): Promise<boolean> {
@@ -261,20 +274,22 @@ async function getSession(req: FastifyRequest) {
     const {learningLanguages, nativeLanguage, newPerDay, explainVia} = settingsOf(user);
     const mature = await maturePerLang(database, uid);
     const now = new Date();
+    const tz = tzOf(req);
+    const dueBy = endOfDay(now, tz);
     const cards = database.collection<CardDoc>('srs_cards');
 
-    // zaległe; najpierw te najbliższe zapomnienia (najniższe R wg FSRS)
-    const dueQuery = {userId: uid, lang: {$in: learningLanguages}, due: {$lte: now}, definitionId: {$nin: excluded}};
+    // zaległe (wszystko z dzisiejszą datą); najpierw te najbliższe zapomnienia (najniższe R wg FSRS)
+    const dueQuery = {userId: uid, lang: {$in: learningLanguages}, due: {$lt: dueBy}, definitionId: {$nin: excluded}};
     const dueCandidates = await cards.find(dueQuery).sort({due: 1}).limit(limit * 3).toArray();
     const dueCards = dueCandidates
         .map((c) => ({c, r: retrievability(c, now)}))
         .sort((a, b) => a.r - b.r)
         .slice(0, limit);
-    const dueTotal = await cards.countDocuments({userId: uid, lang: {$in: learningLanguages}, due: {$lte: now}});
+    const dueTotal = await cards.countDocuments({userId: uid, lang: {$in: learningLanguages}, due: {$lt: dueBy}});
 
     // nowych mniej, gdy zaległości rosną
     const throttle = dueTotal > 100 ? 0 : dueTotal > 50 ? 0.5 : 1;
-    const today = startOfDay(now);
+    const today = startOfDay(now, tz);
     const budget = {lexifyCalls: MAX_LEXIFY_CALLS_PER_SESSION};
     const newLeft: Record<string, number> = {};
     const freshDefs: DefinitionDoc[] = [];
@@ -332,7 +347,7 @@ async function getPractice(req: FastifyRequest) {
     const {learningLanguages, nativeLanguage, explainVia} = settingsOf(user);
     const mature = await maturePerLang(database, uid);
     const cardsById = new Map((await database.collection<CardDoc>('srs_cards').find({userId: uid}).toArray()).map((c) => [c.definitionId, c]));
-    const today = startOfDay(new Date());
+    const today = startOfDay(new Date(), tzOf(req));
     const rows = await database.collection('srs_reviews').aggregate<{ _id: ObjectId; answers: number; wrong: number; avgScore: number; hinted: number }>([
         {$match: {userId: uid, reviewedAt: {$gte: today}, correct: {$in: [true, false]}, lang: {$in: learningLanguages}}},
         {$group: {
@@ -684,7 +699,7 @@ async function getStats(req: FastifyRequest) {
     const database = await db();
     const uid = userId(req);
     const now = new Date();
-    const today = startOfDay(now);
+    const today = startOfDay(now, tzOf(req));
     const perLang = await database.collection<CardDoc>('srs_cards').aggregate<{
         _id: string; total: number; due: number; learning: number; young: number; mature: number; newToday: number;
     }>([

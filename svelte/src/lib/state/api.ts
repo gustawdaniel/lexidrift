@@ -23,6 +23,8 @@ export async function api<T>(path: string, init: { method?: string; body?: unkno
 	const headers: Record<string, string> = {};
 	if (init.body !== undefined) headers['Content-Type'] = 'application/json';
 	if (init.auth !== false && session.token) headers.Authorization = `Bearer ${session.token}`;
+	// "dziś" liczy serwer w Twojej strefie czasowej (limit nowych słów, karty na dziś)
+	headers['X-TZ-Offset'] = String(new Date().getTimezoneOffset());
 	let res: Response;
 	try {
 		res = await fetch(`${API_URL}${path}`, {

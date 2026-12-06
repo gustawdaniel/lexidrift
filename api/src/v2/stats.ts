@@ -42,6 +42,8 @@ function acc(rows: ReviewRow[]) {
 
 export async function detailedStats(database: Db, uid: ObjectId, langs: string[], tzOffsetMin: number) {
     const now = new Date();
+    // koniec dzisiejszego dnia użytkownika: karty z dzisiejszą datą są już do powtórki
+    const dayEnd = new Date((Math.floor((now.getTime() - tzOffsetMin * 60_000) / DAY) + 1) * DAY + tzOffsetMin * 60_000);
     const reviewsAll = await database.collection<ReviewRow>('srs_reviews')
         .find({userId: uid}, {projection: {userId: 0, answer: 0}}).sort({reviewedAt: 1}).toArray();
     const cards = await database.collection<CardDoc>('srs_cards').find({userId: uid}).toArray();
@@ -68,7 +70,7 @@ export async function detailedStats(database: Db, uid: ObjectId, langs: string[]
         streak,
         studyMinutes: Math.round(studyMs / 60_000),
         expectedKnown: Math.round(expectedKnown * 10) / 10,
-        dueNow: cards.filter((c) => c.due <= now).length,
+        dueNow: cards.filter((c) => c.due < dayEnd).length,
         lapses: cards.reduce((s, c) => s + c.lapses, 0),
         mature: cards.filter((c) => c.stability >= 21).length,
         hintRate: answers.length ? answers.filter((r) => (r.hintLevel ?? 0) > 0).length / answers.length : null,
@@ -209,7 +211,7 @@ export async function detailedStats(database: Db, uid: ObjectId, langs: string[]
         const lc = cards.filter((c) => c.lang === lang);
         return {
             lang, cards: lc.length, ...acc(rows),
-            dueNow: lc.filter((c) => c.due <= now).length,
+            dueNow: lc.filter((c) => c.due < dayEnd).length,
             expectedKnown: Math.round(lc.filter((c) => c.state !== State.New).reduce((s, c) => s + retrievability(c, now), 0) * 10) / 10,
             medianStability: quantile(lc.map((c) => c.stability).sort((a, b) => a - b), 0.5),
         };

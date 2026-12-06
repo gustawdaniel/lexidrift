@@ -85,7 +85,7 @@
 				['words in FSRS', String(o.cards), 'cards with a schedule'],
 				['expected known now', num(o.expectedKnown), 'Σ retrievability over all cards: how many you would recall right now'],
 				['mature (S≥21d)', String(o.mature), 'stability of 3+ weeks'],
-				['due now', String(o.dueNow), 'reviews waiting'],
+				['due today', String(o.dueNow), 'reviews waiting today'],
 				['answers', String(o.answers), `${o.events} logged events in total`],
 				['accuracy (all)', pc(o.accuracy), 'all attempts incl. in-session repeats'],
 				['first-try accuracy', pc(o.firstTryAccuracy), 'attempts that went to FSRS: real long-term recall'],
