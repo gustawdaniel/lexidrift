@@ -110,11 +110,12 @@
 		if (xScale === 'log') return [0.1, 0.2, 0.5, 1, 2, 5, 10, 20, 50, 100, 200, 500, 1000].filter((v) => v >= xd[0] && v <= xd[1]);
 		const n = Math.max(2, Math.floor(W / 90));
 		if (xScale === 'time') {
-			// znaczniki o północy, co pełną liczbę dni
+			// znaczniki w południe (tam leżą punkty dzienne), co pełną liczbę dni
 			const DAY = 86_400_000;
 			const step = Math.max(1, Math.ceil((xd[1] - xd[0]) / DAY / n)) * DAY;
 			const first = new Date(xd[0]);
-			first.setHours(24, 0, 0, 0);
+			first.setHours(12, 0, 0, 0);
+			if (first.getTime() < xd[0]) first.setDate(first.getDate() + 1);
 			const out: number[] = [];
 			for (let t = first.getTime(); t <= xd[1]; t += step) out.push(t);
 			return out;
