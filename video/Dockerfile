@@ -23,7 +23,7 @@ FROM debian:latest
 WORKDIR /app
 
 # Install dependencies in a single step
-RUN apt update && apt install -y bash ffmpeg
+RUN apt update && apt install -y bash ffmpeg ca-certificates
 
 # Copy compiled binary
 #COPY --from=build /opt/target/release/main .

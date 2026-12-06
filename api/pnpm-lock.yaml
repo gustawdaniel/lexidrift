@@ -6,7 +6,7 @@ settings:
 
 patchedDependencies:
   buffer-equal-constant-time@1.0.1:
-    hash: 90836696f162fc5dcdbe736fb066b169c2c70de799349e883a00d7563065a08c
+    hash: jm57pvtvg5mpfwumj4xajgul7i
     path: patches/buffer-equal-constant-time@1.0.1.patch
 
 importers:
@@ -3275,7 +3275,7 @@ snapshots:
 
   bson@6.10.3: {}
 
-  buffer-equal-constant-time@1.0.1(patch_hash=90836696f162fc5dcdbe736fb066b169c2c70de799349e883a00d7563065a08c): {}
+  buffer-equal-constant-time@1.0.1(patch_hash=jm57pvtvg5mpfwumj4xajgul7i): {}
 
   bundle-require@5.1.0(esbuild@0.24.2):
     dependencies:
@@ -3603,13 +3603,13 @@ snapshots:
 
   jwa@1.4.1:
     dependencies:
-      buffer-equal-constant-time: 1.0.1(patch_hash=90836696f162fc5dcdbe736fb066b169c2c70de799349e883a00d7563065a08c)
+      buffer-equal-constant-time: 1.0.1(patch_hash=jm57pvtvg5mpfwumj4xajgul7i)
       ecdsa-sig-formatter: 1.0.11
       safe-buffer: 5.2.1
 
   jwa@2.0.0:
     dependencies:
-      buffer-equal-constant-time: 1.0.1(patch_hash=90836696f162fc5dcdbe736fb066b169c2c70de799349e883a00d7563065a08c)
+      buffer-equal-constant-time: 1.0.1(patch_hash=jm57pvtvg5mpfwumj4xajgul7i)
       ecdsa-sig-formatter: 1.0.11
       safe-buffer: 5.2.1
 
