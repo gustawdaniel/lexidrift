@@ -226,3 +226,87 @@ export async function detailedStats(database: Db, uid: ObjectId, langs: string[]
         hardest, coverage,
     };
 }
+
+// Surowy log do analiz w przeglądarce (/v2/stats/log): kolumnowo, żeby było lekko.
+// Każdy wiersz = jedna odpowiedź (correct true/false); słowa i tryby jako indeksy.
+export const LOG_COLUMNS = [
+    't', // chwila odpowiedzi (ms epoch)
+    'w', // indeks słowa w `words`
+    'm', // indeks trybu w `modes`
+    'ok', // 1 = dobrze, 0 = źle
+    'ms', // czas odpowiedzi
+    'med', // Twoja mediana czasu dla tego trybu w chwili odpowiedzi (ms)
+    'h', // poziom podpowiedzi (0, 0.5, 1…)
+    'R', // przewidziana przez FSRS szansa przypomnienia (null = nowe słowo)
+    'c', // 1 = poszło do FSRS (pierwsza próba dnia / koniec nauki nowego słowa)
+    'sc', // wynik 0–1
+    'el', // dni od poprzedniej powtórki
+    'S', // stabilność przed (dni)
+    'D', // trudność przed
+    'att', // która próba w sesji
+    'gap', // ile kart minęło od poprzedniego pokazania
+    'len', // długość oczekiwanej odpowiedzi (znaki)
+] as const;
+
+const LOG_LIMIT = 100_000;
+
+export async function statsLog(database: Db, uid: ObjectId) {
+    const rows = await database.collection<ReviewRow & {medianLatency?: number | null; answerLength?: number | null; stabilityBefore?: number | null; difficultyBefore?: number | null}>('srs_reviews')
+        .find({userId: uid, correct: {$in: [true, false]}}, {projection: {userId: 0, answer: 0}})
+        .sort({reviewedAt: -1}).limit(LOG_LIMIT).toArray();
+    rows.reverse();
+    const cards = await database.collection<CardDoc>('srs_cards').find({userId: uid}).toArray();
+
+    const words: [string, string, number | null][] = []; // [słowo, język, ranga]
+    const wordIdx = new Map<string, number>();
+    const cardById = new Map(cards.map((c) => [c.definitionId, c]));
+    const idxOf = (id: string, word: string, lang: string) => {
+        let i = wordIdx.get(id);
+        if (i === undefined) {
+            i = words.length;
+            words.push([word, lang, cardById.get(id)?.rank ?? null]);
+            wordIdx.set(id, i);
+        }
+        return i;
+    };
+    const modes: string[] = [];
+    const modeOf = (m: string) => {
+        let i = modes.indexOf(m);
+        if (i < 0) i = modes.push(m) - 1;
+        return i;
+    };
+    const r3 = (v: number | null | undefined) => (typeof v === 'number' && Number.isFinite(v) ? Math.round(v * 1000) / 1000 : null);
+
+    const data = rows.map((r) => [
+        r.reviewedAt.getTime(),
+        idxOf(r.definitionId.toHexString(), r.word, r.lang),
+        modeOf(r.mode),
+        r.correct ? 1 : 0,
+        r.timeTakenMs ?? null,
+        r.medianLatency ?? null,
+        r.hintLevel ?? 0,
+        r3(r.retrievabilityBefore),
+        r.committed ? 1 : 0,
+        r3(r.score),
+        r3(r.elapsedDaysBefore),
+        r3(r.stabilityBefore),
+        r3(r.difficultyBefore),
+        r.attempt ?? null,
+        r.gapCards ?? null,
+        r.answerLength ?? null,
+    ]);
+
+    const now = new Date();
+    const cardRows = cards.map((c) => [
+        idxOf(c.definitionId, c.word, c.lang),
+        r3(c.stability), r3(c.difficulty), c.state, c.due.getTime(), c.reps, c.lapses,
+        c.state === State.New ? null : r3(retrievability(c, now)), c.createdAt.getTime(),
+    ]);
+
+    return {
+        generatedAt: now.toISOString(),
+        columns: LOG_COLUMNS, modes, words, rows: data, truncated: rows.length >= LOG_LIMIT,
+        cardColumns: ['w', 'S', 'D', 'state', 'due', 'reps', 'lapses', 'R', 'created'],
+        cards: cardRows,
+    };
+}

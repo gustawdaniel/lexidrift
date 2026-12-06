@@ -1,0 +1,276 @@
+<script lang="ts">
+	import { LANG_FLAG, type Lang } from '#lib/langs.js';
+	import { binOf, dayKey, groupBy, makeBins, median, pc, quantiles, secs, wilson, type Answer } from '#lib/stats/log.js';
+	import { stats, vizColor } from '#lib/stats/state.svelte.js';
+	import Panel from '#lib/ui/stats/Panel.svelte';
+	import LineChart, { type Series } from '#lib/ui/viz/LineChart.svelte';
+	import Columns from '#lib/ui/viz/Columns.svelte';
+	import QuantileStrip, { type StripRow } from '#lib/ui/viz/QuantileStrip.svelte';
+
+	// Czas odpowiedzi: rozkład, kwantyle, trend, kompromis szybkość–trafność, zależność od przewidzianego R.
+	let outcome = $state<'correct' | 'all' | 'wrong'>('correct');
+	let mode = $state<string>('all');
+
+	const CAP = 120_000; // dłuższe = odejście od komputera
+	const base = $derived(stats.answers.filter((a) => a.ms !== null && a.ms > 0 && a.ms <= CAP && (mode === 'all' || a.mode === mode)));
+	const timed = $derived(base.filter((a) => (outcome === 'all' ? true : outcome === 'correct' ? a.ok : !a.ok)));
+	const langs = $derived(stats.activeLangs.filter((l) => timed.some((a) => a.lang === l)));
+	const byLang = $derived(groupBy(timed, (a) => a.lang));
+	const modes = $derived([...new Set(stats.answers.map((a) => a.mode))]);
+	const ms = (rows: Answer[]) => rows.map((a) => a.ms!);
+
+	// ---- tabela per język ----
+	const table = $derived(
+		langs.map((l) => {
+			const rows = byLang.get(l) ?? [];
+			const [p10, p25, p50, p75, p90] = quantiles(ms(rows), [0.1, 0.25, 0.5, 0.75, 0.9]);
+			const rel = rows.filter((a) => a.med).map((a) => a.ms! / a.med!);
+			const geo = rows.length ? Math.exp(rows.reduce((s, a) => s + Math.log(a.ms!), 0) / rows.length) : null;
+			const recent = rows.filter((a) => a.t >= Date.now() - 7 * 86_400_000);
+			const before = rows.filter((a) => a.t < Date.now() - 7 * 86_400_000 && a.t >= Date.now() - 28 * 86_400_000);
+			return {
+				lang: l, n: rows.length, p10, p25, p50, p75, p90, geo,
+				under3: rows.length ? rows.filter((a) => a.ms! < 3000).length / rows.length : null,
+				relMedian: median(rel),
+				trend: recent.length >= 10 && before.length >= 10 ? median(ms(recent))! / median(ms(before))! - 1 : null
+			};
+		})
+	);
+
+	// ---- histogramy (koszyki logarytmiczne) ----
+	const EDGES = [0, 1000, 1400, 2000, 2800, 4000, 5600, 8000, 11_000, 16_000, 23_000, 32_000, 45_000, CAP + 1];
+	const bins = makeBins(EDGES, (lo, hi, i) => (i === 0 ? '<1' : i === EDGES.length - 2 ? '45+' : `${+(lo / 1000).toFixed(1)}`));
+	const hists = $derived(
+		langs.map((l) => {
+			const counts = bins.map(() => ({ n: 0 }));
+			for (const a of byLang.get(l) ?? []) {
+				const i = binOf(bins, a.ms!);
+				if (i >= 0) counts[i].n++;
+			}
+			const total = counts.reduce((s, c) => s + c.n, 0) || 1;
+			return {
+				lang: l,
+				items: bins.map((b, i) => ({
+					label: b.label,
+					value: counts[i].n / total,
+					note: `${counts[i].n} answers · ${b.label === '<1' ? 'under 1 s' : `${(b.lo / 1000).toFixed(1)}–${(b.hi / 1000).toFixed(1)} s`}`
+				}))
+			};
+		})
+	);
+
+	// ---- dystrybuanta empiryczna ----
+	const ecdf = $derived<Series[]>(
+		langs.map((l) => {
+			const s = ms(byLang.get(l) ?? []).sort((a, b) => a - b);
+			const step = Math.max(1, Math.floor(s.length / 200));
+			const points = [];
+			for (let i = 0; i < s.length; i++) if (i % step === 0 || i === s.length - 1) points.push({ x: s[i] / 1000, y: (i + 1) / s.length, note: `n=${s.length}` });
+			return { key: l, label: `${LANG_FLAG[l]} ${l}`, color: vizColor(l), points };
+		})
+	);
+
+	// ---- kwantyle per język × tryb ----
+	const strips = $derived<StripRow[]>(
+		langs.flatMap((l) =>
+			[...groupBy(byLang.get(l) ?? [], (a) => a.mode).entries()]
+				.filter(([, rows]) => rows.length >= 3)
+				.sort((a, b) => b[1].length - a[1].length)
+				.map(([m, rows]) => {
+					const q = quantiles(ms(rows), [0.1, 0.25, 0.5, 0.75, 0.9]) as [number, number, number, number, number];
+					return { key: `${l}-${m}`, label: `${LANG_FLAG[l]} ${l}`, sub: m, color: vizColor(l), q, n: rows.length };
+				})
+		)
+	);
+
+	// ---- trend dzienny: mediana (+ IQR) ----
+	const trend = $derived<Series[]>(
+		langs.map((l) => {
+			const days = [...groupBy(byLang.get(l) ?? [], (a) => dayKey(a.t)).entries()].sort((a, b) => (a[0] < b[0] ? -1 : 1));
+			return {
+				key: l,
+				label: `${LANG_FLAG[l]} ${l}`,
+				color: vizColor(l),
+				points: days.map(([d, rows]) => {
+					const [p25, p50, p75] = quantiles(ms(rows), [0.25, 0.5, 0.75]);
+					return { x: new Date(`${d}T12:00:00`).getTime(), y: p50! / 1000, lo: p25! / 1000, hi: p75! / 1000, note: `n=${rows.length}` };
+				})
+			};
+		})
+	);
+
+	// ---- szybkość vs trafność (wszystkie odpowiedzi) ----
+	const SA_EDGES = [0, 2000, 3000, 4500, 6500, 9500, 14_000, 20_000, CAP + 1];
+	const saBins = makeBins(SA_EDGES, (lo, hi) => `${lo / 1000}–${hi > CAP ? '∞' : hi / 1000}s`);
+	const mid = (i: number) => (i === SA_EDGES.length - 2 ? 30 : Math.sqrt(Math.max(1000, SA_EDGES[i]) * SA_EDGES[i + 1]) / 1000);
+	const speedAcc = $derived<Series[]>(
+		langs.map((l) => {
+			const rows = base.filter((a) => a.lang === l);
+			const g = groupBy(rows, (a) => binOf(saBins, a.ms!));
+			return {
+				key: l,
+				label: `${LANG_FLAG[l]} ${l}`,
+				color: vizColor(l),
+				points: saBins
+					.map((b, i) => {
+						const r = g.get(i) ?? [];
+						if (r.length < 3) return null;
+						const ok = r.filter((a) => a.ok).length;
+						const ci = wilson(ok, r.length)!;
+						return { x: mid(i), y: ok / r.length, lo: ci[0], hi: ci[1], note: `${b.label} · n=${r.length}` };
+					})
+					.filter((p) => p !== null)
+			};
+		})
+	);
+
+	// ---- czas vs przewidziane R (powtórki, poprawne) ----
+	const R_EDGES = [0, 0.5, 0.7, 0.8, 0.9, 0.95, 1.0001];
+	const rBins = makeBins(R_EDGES, (lo, hi) => `${Math.round(lo * 100)}–${Math.min(100, Math.round(hi * 100))}%`);
+	const latByR = $derived<Series[]>(
+		langs.map((l) => {
+			const rows = (byLang.get(l) ?? []).filter((a) => a.R !== null && a.committed);
+			const g = groupBy(rows, (a) => binOf(rBins, a.R!));
+			return {
+				key: l,
+				label: `${LANG_FLAG[l]} ${l}`,
+				color: vizColor(l),
+				points: rBins
+					.map((b, i) => {
+						const r = g.get(i) ?? [];
+						if (r.length < 3) return null;
+						const [p25, p50, p75] = quantiles(ms(r), [0.25, 0.5, 0.75]);
+						return { x: r.reduce((s, a) => s + a.R!, 0) / r.length, y: p50! / 1000, lo: p25! / 1000, hi: p75! / 1000, note: `R ${b.label} · n=${r.length}` };
+					})
+					.filter((p) => p !== null)
+			};
+		})
+	);
+
+	// ---- czas vs która próba w sesji ----
+	const byAttempt = $derived<Series[]>(
+		langs.map((l) => {
+			const g = groupBy((byLang.get(l) ?? []).filter((a) => a.attempt), (a) => Math.min(6, a.attempt!));
+			return {
+				key: l,
+				label: `${LANG_FLAG[l]} ${l}`,
+				color: vizColor(l),
+				points: [...g.entries()]
+					.filter(([, r]) => r.length >= 3)
+					.sort((a, b) => a[0] - b[0])
+					.map(([k, r]) => ({ x: k, y: median(ms(r))! / 1000, note: `attempt ${k === 6 ? '6+' : k} · n=${r.length}` }))
+			};
+		})
+	);
+
+	// ---- pora dnia ----
+	const byHour = $derived<Series[]>(
+		langs.map((l) => {
+			const g = groupBy(byLang.get(l) ?? [], (a) => new Date(a.t).getHours());
+			return {
+				key: l,
+				label: `${LANG_FLAG[l]} ${l}`,
+				color: vizColor(l),
+				points: [...g.entries()]
+					.filter(([, r]) => r.length >= 3)
+					.sort((a, b) => a[0] - b[0])
+					.map(([h, r]) => ({ x: h, y: median(ms(r))! / 1000, note: `${h}:00–${h}:59 · n=${r.length}` }))
+			};
+		})
+	);
+
+	// ---- szybkość względem Twojej mediany ----
+	const REL_EDGES = [0, 0.5, 0.71, 1, 1.41, 2, 2.83, 4, 1e9];
+	const relBins = makeBins(REL_EDGES, (lo, hi, i) => ['<½×', '½–0.7×', '0.7–1×', '1–1.4×', '1.4–2×', '2–2.8×', '2.8–4×', '4×+'][i]);
+	const relHist = $derived.by(() => {
+		const rows = timed.filter((a) => a.med);
+		const counts = relBins.map(() => 0);
+		for (const a of rows) {
+			const i = binOf(relBins, a.ms! / a.med!);
+			if (i >= 0) counts[i]++;
+		}
+		return relBins.map((b, i) => ({ label: b.label, value: rows.length ? counts[i] / rows.length : 0, note: `${counts[i]} answers` }));
+	});
+
+	const s1 = (v: number) => `${v < 10 ? v.toFixed(1) : Math.round(v)}s`;
+	const dateFmt = (t: number) => new Date(t).toLocaleDateString(undefined, { month: 'short', day: 'numeric' });
+</script>
+
+<svelte:head><title>Response time · stats · lexidrift</title></svelte:head>
+
+<div class="mb-4 flex flex-wrap items-center gap-2 text-xs">
+	<span class="label-caps">answers</span>
+	{#each [['correct', 'correct'], ['all', 'all'], ['wrong', 'wrong']] as [v, label] (v)}
+		<button class="rounded-full border px-2.5 py-0.5 font-mono {outcome === v ? 'border-accent bg-accent-soft text-accent-ink' : 'border-line text-muted'}" onclick={() => (outcome = v as typeof outcome)}>{label}</button>
+	{/each}
+	<span class="label-caps ml-3">question type</span>
+	<select class="field h-7 w-auto py-0 text-xs" bind:value={mode}>
+		<option value="all">all</option>
+		{#each modes as m (m)}<option value={m}>{m}</option>{/each}
+	</select>
+	<span class="ml-auto font-mono text-[11px] text-faint">n={timed.length} · answers over 2 min ignored</span>
+</div>
+
+<div class="space-y-4">
+	<Panel title="per language" hint="geo mean = typical time robust to outliers · vs your median = time ÷ your running median for that question type (1.0× = usual) · trend = last 7 days vs the 3 weeks before">
+		<div class="overflow-x-auto">
+			<table class="w-full font-mono text-xs">
+				<thead class="text-faint">
+					<tr><th class="py-1 text-left">lang</th><th class="text-right">n</th><th class="text-right">p10</th><th class="text-right">p25</th><th class="text-right">median</th><th class="text-right">p75</th><th class="text-right">p90</th><th class="text-right">geo mean</th><th class="text-right">&lt;3s</th><th class="text-right">vs your median</th><th class="text-right">trend</th></tr>
+				</thead>
+				<tbody>
+					{#each table as r (r.lang)}
+						<tr class="border-t border-line-soft">
+							<td class="py-1"><span class="mr-1 inline-block h-2 w-2 rounded-full" style="background:{vizColor(r.lang)}"></span>{LANG_FLAG[r.lang as Lang]} {r.lang}</td>
+							<td class="text-right">{r.n}</td><td class="text-right">{secs(r.p10)}</td><td class="text-right">{secs(r.p25)}</td><td class="text-right text-ink">{secs(r.p50)}</td><td class="text-right">{secs(r.p75)}</td><td class="text-right">{secs(r.p90)}</td>
+							<td class="text-right">{secs(r.geo)}</td><td class="text-right">{pc(r.under3)}</td>
+							<td class="text-right">{r.relMedian === null ? '—' : `${r.relMedian.toFixed(2)}×`}</td>
+							<td class="text-right {r.trend === null ? '' : r.trend < 0 ? 'text-ok' : 'text-bad'}">{r.trend === null ? '—' : `${r.trend < 0 ? '↓' : '↑'} ${Math.abs(r.trend * 100).toFixed(0)}%`}</td>
+						</tr>
+					{:else}
+						<tr><td colspan="11" class="py-3 text-center text-faint">no timed answers in this filter</td></tr>
+					{/each}
+				</tbody>
+			</table>
+		</div>
+	</Panel>
+
+	<Panel title="distribution" hint="share of answers per time bucket (seconds, log-spaced) — a long right tail = words you have to dig for">
+		<div class="grid gap-4 sm:grid-cols-2">
+			{#each hists as h (h.lang)}
+				<Columns title="{LANG_FLAG[h.lang as Lang]} {h.lang}" items={h.items} color={vizColor(h.lang)} height={110} format={(v) => pc(v, 1)} labelEvery={2} />
+			{/each}
+		</div>
+	</Panel>
+
+	<Panel title="cumulative distribution (ECDF)" hint="what share of answers came within t seconds. Curve further left = faster. Compare the languages at a glance.">
+		<LineChart series={ecdf} kind="step" xScale="log" xDomain={[0.5, 120]} yDomain={[0, 1]} xFormat={s1} yFormat={(v) => pc(v)} xLabel="seconds (log)" band={false} />
+	</Panel>
+
+	<Panel title="quantiles by language × question type" hint="which kind of question slows you down">
+		<QuantileStrip rows={strips} />
+	</Panel>
+
+	<Panel title="daily median" hint="median response time per day; the shaded band is the middle 50% (shown when ≤2 languages are visible)">
+		<LineChart series={trend} kind="linepoints" xScale="time" xFormat={dateFmt} yFormat={s1} yLabel="seconds" />
+	</Panel>
+
+	<div class="grid gap-4 lg:grid-cols-2">
+		<Panel title="speed vs accuracy" hint="accuracy of answers given in each time bucket (all answers, with 95% CI). Steep drop = slow answers are usually guesses.">
+			<LineChart series={speedAcc} kind="linepoints" xScale="log" xDomain={[1, 40]} xTicks={[1, 2, 3, 5, 10, 20, 40]} yDomain={[0, 1]} xFormat={s1} yFormat={(v) => pc(v)} xLabel="response time (log)" height={240} />
+		</Panel>
+		<Panel title="time vs predicted recall" hint="median time of correct reviews by FSRS-predicted R before the question. Weak memories should take longer.">
+			<LineChart series={latByR} kind="linepoints" xDomain={[0.3, 1]} xFormat={(v) => pc(v)} yFormat={s1} xLabel="predicted recall R" height={240} />
+		</Panel>
+		<Panel title="time by attempt in session" hint="does a word get faster on the 2nd, 3rd… showing within a session?">
+			<LineChart series={byAttempt} kind="linepoints" xDomain={[0.8, 6.2]} xTicks={[1, 2, 3, 4, 5, 6]} xFormat={(v) => (v === 6 ? '6+' : String(v))} yFormat={s1} xLabel="attempt" height={220} />
+		</Panel>
+		<Panel title="time of day" hint="median response time by hour (your local time)">
+			<LineChart series={byHour} kind="linepoints" xDomain={[0, 23]} xTicks={[0, 4, 8, 12, 16, 20]} xFormat={(v) => `${v}h`} yFormat={s1} xLabel="hour" height={220} />
+		</Panel>
+	</div>
+
+	<Panel title="relative to your usual speed" hint="time ÷ your median for that question type at the moment of answering. The score uses this: much slower than usual lowers the FSRS rating.">
+		<Columns items={relHist} color="var(--accent)" height={110} format={(v) => pc(v, 1)} />
+	</Panel>
+</div>

@@ -10,7 +10,7 @@ import {
     type CardDoc, DEFAULT_MEDIAN_LATENCY, isFunctionWord, modeFor, normalizedLatency, Rating, ratingFromScore,
     retrievability, review, scoreAnswer, State,
 } from './srs';
-import {detailedStats} from './stats';
+import {detailedStats, statsLog} from './stats';
 import {type Chunk, validGap, generateChunks, generateCloze, judgeAnswer, judgeMeaning, normalize, quickMatch, transcribe} from './ai';
 
 const PROTECTED: RouteShorthandOptions = {config: {isProtected: true}};
@@ -461,7 +461,7 @@ async function postReview(req: FastifyRequest) {
     await database.collection('srs_reviews').insertOne({
         userId: uid, definitionId: new ObjectId(body.definitionId), lang: definition.lang, word: definition.word,
         mode: body.mode, event: body.event, correct: body.correct ?? null, hintLevel: body.hintLevel, answer: body.answer ?? null,
-        timeTakenMs: body.timeTakenMs, latencyNorm: body.correct ? normalizedLatency(body.timeTakenMs, answerLength) : null,
+        timeTakenMs: body.timeTakenMs, answerLength, latencyNorm: body.correct ? normalizedLatency(body.timeTakenMs, answerLength) : null,
         score, rating: body.event === 'answer' ? rating : null, committed: body.commit && body.event === 'answer', medianLatency,
         sessionId: body.sessionId ?? null, attempt: body.attempt ?? null, gapCards: body.gapCards ?? null,
         gapMs: body.gapMs ?? null, variant: body.variant ?? null,
@@ -756,4 +756,5 @@ export function registerV2(server: FastifyInstance) {
     server.post('/v2/transcribe', PROTECTED, wrap(postTranscribe));
     server.get('/v2/stats', PROTECTED, wrap(getStats));
     server.get('/v2/stats/detail', PROTECTED, wrap(getStatsDetail));
+    server.get('/v2/stats/log', PROTECTED, wrap(async (req: FastifyRequest) => statsLog(await db(), userId(req))));
 }

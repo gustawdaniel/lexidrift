@@ -1,0 +1,80 @@
+<script lang="ts">
+	import type { Snippet } from 'svelte';
+	import { page } from '$app/state';
+	import { LANG_FLAG } from '#lib/langs.js';
+	import { PERIODS, stats, vizColor } from '#lib/stats/state.svelte.js';
+
+	let { children }: { children: Snippet } = $props();
+
+	const tabs = [
+		{ href: '/stats', label: 'Overview' },
+		{ href: '/stats/time', label: 'Response time' },
+		{ href: '/stats/calibration', label: 'Expectation vs reality' },
+		{ href: '/stats/words', label: 'Words' }
+	];
+	const onLogTab = $derived(page.url.pathname !== '/stats');
+
+	$effect(() => {
+		if (onLogTab) void stats.load();
+	});
+
+	function exportLog(format: 'json' | 'csv') {
+		const log = stats.log;
+		if (!log) return;
+		let blob: Blob;
+		if (format === 'json') blob = new Blob([JSON.stringify(log)], { type: 'application/json' });
+		else {
+			const cols = ['time', 'lang', 'word', 'rank', 'mode', 'correct', 'ms', 'median_ms', 'hint', 'R_before', 'committed', 'score', 'elapsed_days', 'S_before', 'D_before', 'attempt', 'gap_cards', 'answer_len'];
+			const esc = (v: unknown) => (v === null || v === undefined ? '' : /[",\n]/.test(String(v)) ? `"${String(v).replace(/"/g, '""')}"` : String(v));
+			const lines = log.answers.map((a) =>
+				[new Date(a.t).toISOString(), a.lang, a.word, a.rank, a.mode, a.ok ? 1 : 0, a.ms, a.med, a.hint, a.R, a.committed ? 1 : 0, a.score, a.elapsed, a.S, a.D, a.attempt, a.gap, a.len].map(esc).join(',')
+			);
+			blob = new Blob([[cols.join(','), ...lines].join('\n')], { type: 'text/csv' });
+		}
+		const a = document.createElement('a');
+		a.href = URL.createObjectURL(blob);
+		a.download = `lexidrift-answers-${log.generatedAt.slice(0, 10)}.${format}`;
+		a.click();
+		setTimeout(() => URL.revokeObjectURL(a.href), 5000);
+	}
+</script>
+
+<nav class="mb-4 flex flex-wrap gap-1 border-b border-line">
+	{#each tabs as t (t.href)}
+		<a
+			href={t.href}
+			class="-mb-px border-b-2 px-2.5 py-1.5 text-[13px] {page.url.pathname === t.href ? 'border-accent text-ink' : 'border-transparent text-muted hover:text-ink'}">{t.label}</a
+		>
+	{/each}
+</nav>
+
+{#if onLogTab}
+	<div class="mb-4 flex flex-wrap items-center gap-2">
+		{#each stats.langs as l (l)}
+			{@const on = !stats.hidden.includes(l)}
+			<button
+				class="inline-flex items-center gap-1.5 rounded-full border px-2.5 py-0.5 font-mono text-xs {on ? 'border-line bg-panel text-ink' : 'border-line-soft text-faint line-through'}"
+				onclick={() => stats.toggle(l)}
+				title="show / hide {l}"
+			>
+				<span class="inline-block h-2 w-2 rounded-full" style="background:{on ? vizColor(l) : 'var(--line)'}"></span>{LANG_FLAG[l]} {l}
+			</button>
+		{/each}
+		<select class="field ml-auto h-7 w-auto py-0 text-xs" bind:value={stats.period}>
+			{#each PERIODS as p (p.value)}<option value={p.value}>{p.label}</option>{/each}
+		</select>
+		<button class="btn h-7 text-xs" onclick={() => stats.load(true)} disabled={stats.loading}>{stats.loading ? 'loading…' : 'refresh'}</button>
+		<button class="btn h-7 text-xs" onclick={() => exportLog('csv')} disabled={!stats.log} title="every answer as a row — for pandas / R / a spreadsheet">csv</button>
+		<button class="btn h-7 text-xs" onclick={() => exportLog('json')} disabled={!stats.log}>json</button>
+	</div>
+	{#if stats.error}
+		<p class="rounded-md border border-bad/40 bg-bad-soft px-3 py-2 text-sm text-bad">{stats.error}</p>
+	{:else if !stats.log}
+		<div class="h-40 animate-pulse rounded-xl bg-sunken"></div>
+	{:else}
+		{#if stats.log.truncated}<p class="mb-3 font-mono text-[11px] text-warn">showing the latest 100 000 answers</p>{/if}
+		{@render children()}
+	{/if}
+{:else}
+	{@render children()}
+{/if}

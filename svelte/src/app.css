@@ -62,11 +62,32 @@
 	--l-ru: #be123c;
 	--l-de: #a16207;
 	--l-pl: #7e22ce;
+	/* wykresy: paleta kategoryczna per język (sloty 1–5, sprawdzone walidatorem), oś rozbieżna niebieski↔czerwony */
+	--viz-en: #257de0;
+	--viz-es: #f47230;
+	--viz-ru: #00b894;
+	--viz-de: #f2a600;
+	--viz-pl: #ee7fac;
+	--viz-pos: #257de0;
+	--viz-neg: #ec4647;
+	--viz-mid: #efefef;
+	--viz-grid: #e7e7e7;
+	--viz-axis: #c2c2c2;
 	color-scheme: light;
 }
 
 /* dark: chosen in the app */
 :root[data-theme='dark'] {
+	--viz-en: #338ced;
+	--viz-es: #e76624;
+	--viz-ru: #00a888;
+	--viz-de: #d28e05;
+	--viz-pl: #e24d8b;
+	--viz-pos: #338ced;
+	--viz-neg: #eb6263;
+	--viz-mid: #383838;
+	--viz-grid: #303030;
+	--viz-axis: #474747;
 	--bg: #121110;
 	--panel: #1a1918;
 	--sunken: #232120;
@@ -99,6 +120,16 @@
 
 /* hacker: a terminal, black with phosphor green and monospace everywhere */
 :root[data-theme='hacker'] {
+	--viz-en: #338ced;
+	--viz-es: #e76624;
+	--viz-ru: #00a888;
+	--viz-de: #d28e05;
+	--viz-pl: #e24d8b;
+	--viz-pos: #338ced;
+	--viz-neg: #eb6263;
+	--viz-mid: #383838;
+	--viz-grid: #303030;
+	--viz-axis: #474747;
 	--font-sans: 'IBM Plex Mono', ui-monospace, monospace;
 	--bg: #000000;
 	--panel: #050a05;

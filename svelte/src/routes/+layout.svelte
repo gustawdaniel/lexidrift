@@ -67,7 +67,7 @@
 					{#each nav as item (item.href)}
 						<a
 							href={item.href}
-							class="rounded-md px-2 py-1 text-[13px] {page.url.pathname === item.href ? 'bg-sunken text-ink' : 'text-muted hover:text-ink'}"
+							class="rounded-md px-2 py-1 text-[13px] {(item.href === '/' ? page.url.pathname === '/' : page.url.pathname.startsWith(item.href)) ? 'bg-sunken text-ink' : 'text-muted hover:text-ink'}"
 							title={item.key}>{item.label}</a
 						>
 					{/each}
