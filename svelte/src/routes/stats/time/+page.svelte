@@ -257,7 +257,7 @@
 
 	<div class="grid gap-4 lg:grid-cols-2">
 		<Panel title="speed vs accuracy" hint="accuracy of answers given in each time bucket (all answers, with 95% CI). Steep drop = slow answers are usually guesses.">
-			<LineChart series={speedAcc} kind="linepoints" xScale="log" xDomain={[1, 40]} xTicks={[1, 2, 3, 5, 10, 20, 40]} yDomain={[0, 1]} xFormat={s1} yFormat={(v) => pc(v)} xLabel="response time (log)" height={240} />
+			<LineChart series={speedAcc} kind="linepoints" xScale="log" xDomain={[1, 40]} xTicks={[1, 2, 5, 10, 20, 40]} yDomain={[0, 1]} xFormat={s1} yFormat={(v) => pc(v)} xLabel="response time (log)" height={240} />
 		</Panel>
 		<Panel title="time vs predicted recall" hint="median time of correct reviews by FSRS-predicted R before the question. Weak memories should take longer.">
 			<LineChart series={latByR} kind="linepoints" xDomain={[0.3, 1]} xFormat={(v) => pc(v)} yFormat={s1} xLabel="predicted recall R" height={240} />

@@ -61,7 +61,7 @@
 {:else if session.loggedIn}
 	<div class="min-h-dvh">
 		<header class="border-b border-line bg-panel">
-			<div class="mx-auto flex h-12 max-w-2xl items-center gap-4 px-4">
+			<div class="mx-auto flex h-12 {page.url.pathname.startsWith('/stats') ? 'max-w-5xl' : 'max-w-2xl'} items-center gap-4 px-4">
 				<a href="/" class="font-mono text-[15px] font-medium tracking-tight">lexi<span class="text-accent">drift</span></a>
 				<nav class="flex gap-1">
 					{#each nav as item (item.href)}
@@ -81,7 +81,7 @@
 				</div>
 			</div>
 		</header>
-		<main class="mx-auto max-w-2xl px-4 py-6">
+		<main class="mx-auto {page.url.pathname.startsWith('/stats') ? 'max-w-5xl' : 'max-w-2xl'} px-4 py-6">
 			{#if meError}
 				<p class="mb-4 rounded-md border border-bad/40 bg-bad-soft px-3 py-2 text-sm text-bad">Could not load your profile: {meError}</p>
 			{/if}

@@ -51,8 +51,12 @@ export function review(doc: CardDoc | null, rating: Grade, now: Date): Card {
     return scheduler.next(toFsrsCard(doc, now), now, rating).card;
 }
 
+// Szansa przypomnienia teraz. Uwaga: scheduler.retrievability() z ts-fsrs zaokrągla czas w dół do pełnych dób,
+// więc w pierwszych 24 h zawsze daje 100% — liczymy krzywą zapominania z ułamkowych dni.
 export function retrievability(doc: CardDoc, now: Date): number {
-    return scheduler.retrievability(toFsrsCard(doc, now), now);
+    if (doc.state === State.New || !doc.last_review) return 0;
+    const elapsedDays = Math.max(0, (now.getTime() - doc.last_review.getTime()) / 86_400_000);
+    return scheduler.model.forgettingCurve({stability: doc.stability, difficulty: doc.difficulty}, elapsedDays);
 }
 
 // Słowa funkcyjne (que, de, a, the, в…) nie mają jednego tłumaczenia — ćwiczymy je w zwrotach, nie jako fiszki.

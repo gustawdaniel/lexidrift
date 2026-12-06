@@ -69,6 +69,7 @@
 		if (!all.length) return [0, 1];
 		let lo = Math.min(...all.map((p) => p.x));
 		let hi = Math.max(...all.map((p) => p.x));
+		if (xScale === 'time') return [lo - 43_200_000, hi + 43_200_000]; // pół dnia marginesu
 		if (lo === hi) [lo, hi] = xScale === 'log' ? [lo / 2, hi * 2] : [lo - 1, hi + 1];
 		return [lo, hi];
 	});
@@ -108,7 +109,16 @@
 		if (xTicks) return xTicks.filter((v) => v >= xd[0] && v <= xd[1]);
 		if (xScale === 'log') return [0.1, 0.2, 0.5, 1, 2, 5, 10, 20, 50, 100, 200, 500, 1000].filter((v) => v >= xd[0] && v <= xd[1]);
 		const n = Math.max(2, Math.floor(W / 90));
-		if (xScale === 'time') return Array.from({ length: n + 1 }, (_, i) => xd[0] + ((xd[1] - xd[0]) * i) / n);
+		if (xScale === 'time') {
+			// znaczniki o północy, co pełną liczbę dni
+			const DAY = 86_400_000;
+			const step = Math.max(1, Math.ceil((xd[1] - xd[0]) / DAY / n)) * DAY;
+			const first = new Date(xd[0]);
+			first.setHours(24, 0, 0, 0);
+			const out: number[] = [];
+			for (let t = first.getTime(); t <= xd[1]; t += step) out.push(t);
+			return out;
+		}
 		return niceTicks(xd, n);
 	});
 	const yt = $derived(yTicks ?? niceTicks(yd, Math.max(2, Math.floor(H / 40))));
