@@ -12,7 +12,7 @@ Szczegóły usług, portów i deployu: `README.md`.
 | Cloudflare (Pages, DNS) | `~/.config/cloudflare.env` |
 | Sekrety usług na produkcji | `/root/<usługa>.lexidrift.com/.env` na hoście `lexidrift` (188.245.164.95), poza gitem |
 | Lokalny dev API | `api/.env` (gitignored) |
-| Klucze VAPID (push) | `VAPID_PUBLIC_KEY` / `VAPID_PRIVATE_KEY` w `/root/api.lexidrift.com/.env` |
+| Klucze VAPID (push) | `VAPID_PUBLIC_KEY` / `VAPID_PRIVATE_KEY` w `/root/api.lexidrift.com/.env`; kopia: `~/.config/lexidrift/vapid.env` na Macu. Przy odtwarzaniu serwera wstaw te same klucze — nowe unieważnią subskrypcje push |
 
 Wczytanie bez wypisywania: `set -a; . ~/.config/bugsink/lexidrift.env; set +a`.
 Jeśli pliku nie ma — poproś użytkownika o jego utworzenie, nie zgaduj tokenu.

@@ -228,7 +228,7 @@ const timeSchema = z.string().refine((t) => parseTime(t) !== null, 'HH:MM');
 const tzSchema = z.number().int().min(-900).max(900);
 
 const subscribeBody = z.object({
-    subscription: z.object({endpoint: z.string().url().max(1000), keys: z.object({p256dh: z.string().max(200), auth: z.string().max(100)})}),
+    subscription: z.object({endpoint: z.url({protocol: /^https$/}).max(1000), keys: z.object({p256dh: z.string().max(200), auth: z.string().max(100)})}),
     time: timeSchema.default(DEFAULT_REMINDER_TIME),
     tz: tzSchema,
 });
@@ -278,7 +278,8 @@ async function postPushTest(req: FastifyRequest) {
 const settingsBody = z.object({
     nativeLanguage: langSchema.optional(),
     learningLanguages: z.array(langSchema).min(1).max(5).optional(),
-    explainVia: z.record(langSchema, langSchema).optional(),
+    // zod 4: record z kluczem-enumem wymaga wszystkich kluczy — tu podaje się tylko uczone języki
+    explainVia: z.partialRecord(langSchema, langSchema).optional(),
     newPerDay: z.number().int().min(0).max(100).optional(),
 });
 

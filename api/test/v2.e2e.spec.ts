@@ -60,6 +60,18 @@ describe('auth', () => {
     });
 });
 
+describe('settings', () => {
+    it('saves explanation language for only the languages being learned', async () => {
+        const app = await testApp();
+        const {auth} = await seedUser(db);
+        const res = await app.inject({method: 'PUT', url: '/v2/settings', headers: auth, payload: {learningLanguages: ['es', 'ru'], explainVia: {es: 'en', ru: 'en'}, newPerDay: 5}});
+        expect(res.statusCode).toBe(200);
+        expect(res.json()).toMatchObject({learningLanguages: ['es', 'ru'], explainVia: {es: 'en', ru: 'en'}, newPerDay: 5});
+        const bad = await app.inject({method: 'PUT', url: '/v2/settings', headers: auth, payload: {newPerDay: 1000}});
+        expect(bad.statusCode).toBe(400);
+    });
+});
+
 describe('session queue', () => {
     it('serves new words in frequency order, limited by newPerDay', async () => {
         const app = await testApp();
