@@ -11,7 +11,8 @@ export function init() {
 		dsn: DSN,
 		environment: 'production',
 		tracesSampleRate: 0,
-		sendDefaultPii: false,
+		// bez danych osobowych: użytkownika ustawiamy sami (tylko id), bez nagłówków, cookies i parametrów URL
+		dataCollection: { userInfo: false, cookies: false, httpHeaders: false, urlQueryParams: false },
 		initialScope: { tags: { service: 'app' } },
 		// szum z rozszerzeń przeglądarki i przerwanych pobrań nie jest błędem aplikacji
 		ignoreErrors: ['ResizeObserver loop', 'AbortError', 'The play() request was interrupted', 'NotAllowedError'],

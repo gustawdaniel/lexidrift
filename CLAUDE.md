@@ -1,0 +1,53 @@
+# LexiDrift — notatki dla agentów i deweloperów
+
+Monorepo: `app/` (SvelteKit SPA, app.lexidrift.com), `api/` (Fastify, `/v2/*` dla aplikacji), `lexify/` (definicje, gpt-4o),
+`vocalize/` (TTS), `imagify/` (obrazy, FLUX), `video/` (Rust), `landing/` (Astro, lexidrift.com), `docs/`, `data/`.
+Szczegóły usług, portów i deployu: `README.md`.
+
+## Sekrety — gdzie są (nigdy nie wypisuj wartości, nie commituj)
+
+| Co | Gdzie |
+|---|---|
+| Bugsink (odczyt błędów) | `~/.config/bugsink/lexidrift.env` — `BUGSINK_URL`, `BUGSINK_TOKEN` (na Macu autora, poza repo) |
+| Cloudflare (Pages, DNS) | `~/.config/cloudflare.env` |
+| Sekrety usług na produkcji | `/root/<usługa>.lexidrift.com/.env` na hoście `lexidrift` (188.245.164.95), poza gitem |
+| Lokalny dev API | `api/.env` (gitignored) |
+
+Wczytanie bez wypisywania: `set -a; . ~/.config/bugsink/lexidrift.env; set +a`.
+Jeśli pliku nie ma — poproś użytkownika o jego utworzenie, nie zgaduj tokenu.
+
+## Błędy: Bugsink
+
+Instancja tylko dla LexiDrift: https://lexidrift.bugsink.com (projekt 1, każda aplikacja ma własną instancję Bugsink).
+Usługi raportują z tagiem `service` (`app`, `api`, `lexify`, `vocalize`, `imagify`, `video`); tylko wyjątki i 5xx.
+
+```sh
+set -a; . ~/.config/bugsink/lexidrift.env; set +a
+# lista problemów (najnowsze), potem zdarzenia jednego problemu
+curl -s -H "Authorization: Bearer $BUGSINK_TOKEN" "$BUGSINK_URL/api/canonical/0/issues/?project=1"
+curl -s -H "Authorization: Bearer $BUGSINK_TOKEN" "$BUGSINK_URL/api/canonical/0/events/?issue=<issue-uuid>"
+```
+
+Przed pracą nad błędami sprawdź Bugsink — to najlepsze źródło prawdy o tym, co psuje się na produkcji.
+
+## Deploy
+
+Push na `main` → GitHub Actions per usługa (filtr ścieżek) → obraz do `registry.preciselab.space` → `docker compose up` na hoście.
+Landing: Cloudflare Pages buduje z GitHuba (`landing/`). Po pushu sprawdzaj `gh run list` — skrypt deployu robi
+`compose down` przed `up`, więc kontener, który nie wstanie, oznacza przerwę w działaniu usługi.
+
+## Pułapki
+
+- **Wersje pnpm muszą się zgadzać z Dockerfile**: backendy instalują `pnpm@9.15.4`, `app` — `pnpm@11.13.0`
+  (lokalnie `npx -y pnpm@<wersja> …`). Lockfile z innej wersji (np. inny format hasha `patchedDependencies`)
+  wywala `pnpm install --frozen-lockfile` w CI.
+- `video` (Rust) potrzebuje `ca-certificates` w obrazie (sentry → reqwest + rustls).
+- Baza: Atlas `cluster0.a938x`, baza **`lexi_drift`**. Baza `lang` na tym klastrze to stary projekt xue — nie lexidrift.
+- FSRS (ts-fsrs) liczy dni w dół do pełnych dób — R liczymy sami z ułamkowych dni (`api/src/v2/srs.ts`).
+- Wszystkie wyniki AI są cache'owane w `ai_exercises`; nie generuj ćwiczeń bez sprawdzenia cache.
+
+## Konwencje
+
+- Komentarze w kodzie po polsku, UI po angielsku.
+- Bez linii atrybucji w commitach i PR-ach.
+- Typecheck przed commitem: `npx svelte-check` (app), `npx tsc --noEmit -p .` (backendy).

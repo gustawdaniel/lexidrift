@@ -1,4 +1,4 @@
-import {FastifyInstance, FastifyPluginOptions, RouteShorthandOptions} from "fastify";
+import {FastifyInstance, FastifyPluginOptions} from "fastify";
 
 import {version} from "./controllers/app/version";
 import {registerV2} from "./v2/routes";
@@ -28,8 +28,9 @@ import {
     newFeedbackAfterWrongTextAnswer
 } from "./controllers/answers/feedbackAfterWrongTextAnswer";
 
-const PROTECTED: RouteShorthandOptions = { config: { isProtected: true } };
-const PUBLIC: RouteShorthandOptions = { config: { isProtected: false } };
+// bez adnotacji RouteShorthandOptions: od Fastify 5.12 wymusza domyślne generyki i psuje typy handlerów
+const PROTECTED = { config: { isProtected: true } };
+const PUBLIC = { config: { isProtected: false } };
 
 export function router(
     server: FastifyInstance,

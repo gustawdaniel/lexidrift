@@ -10,16 +10,25 @@ if (dsn) {
         dsn,
         environment: process.env.SENTRY_ENVIRONMENT ?? process.env.NODE_ENV ?? 'production',
         tracesSampleRate: 0,
-        sendDefaultPii: false,
+        // bez danych osobowych i treści zapytań: w nagłówkach jest JWT, w body odpowiedzi użytkownika
+        dataCollection: {userInfo: false, cookies: false, httpHeaders: false, httpBodies: [], urlQueryParams: false, genAI: {inputs: false, outputs: false}, databaseQueryData: false},
+        // błędy Fastify zgłaszamy sami (hook niżej) — automatyczna integracja dublowałaby zdarzenia
+        integrations: (defaults) => defaults.filter((i) => i.name !== 'Fastify'),
         initialScope: {tags: {service: 'vocalize'}},
     });
 }
 
-// błędy 4xx (zła walidacja, brak autoryzacji, limit) to nie bugi — zgłaszamy tylko 5xx
+// Własny hook zamiast integracji SDK (jej API zmienia się między wersjami). 4xx (walidacja, autoryzacja, limity) to nie bugi.
 export function reportFastifyErrors(app: FastifyInstance): void {
     if (!dsn) return;
-    Sentry.setupFastifyErrorHandler(app, {
-        shouldHandleError: (_error, _request, reply) => reply.statusCode >= 500,
+    app.addHook('onError', async (request, _reply, error) => {
+        const status = (error as {statusCode?: number}).statusCode ?? 500;
+        if (status < 500) return;
+        Sentry.withScope((scope) => {
+            scope.setTag('route', request.routeOptions?.url ?? request.url.split('?')[0]);
+            scope.setTag('method', request.method);
+            Sentry.captureException(error);
+        });
     });
 }
 

@@ -12,16 +12,16 @@
 		"test": "vitest run"
 	},
 	"devDependencies": {
-		"@sveltejs/adapter-static": "^4.0.0",
-		"@sveltejs/kit": "^3.0.0",
-		"@sveltejs/vite-plugin-svelte": "^7.2.0",
-		"@tailwindcss/vite": "^4.3.3",
-		"svelte": "^5.57.1",
-		"svelte-check": "^4.6.0",
-		"tailwindcss": "^4.3.3",
+		"@sveltejs/adapter-static": "^4.0.1",
+		"@sveltejs/kit": "^3.5.0",
+		"@sveltejs/vite-plugin-svelte": "^7.3.3",
+		"@tailwindcss/vite": "^4.3.5",
+		"svelte": "^5.60.2",
+		"svelte-check": "^4.7.9",
+		"tailwindcss": "^4.3.5",
 		"typescript": "^6.0.3",
-		"vite": "^8.3.0",
-		"vitest": "^5.0.5"
+		"vite": "^8.4.1",
+		"vitest": "^5.1.2"
 	},
 	"packageManager": "pnpm@11.13.0",
 	"engines": {
@@ -32,6 +32,6 @@
 		"#lib/*": "./src/lib/*"
 	},
 	"dependencies": {
-		"@sentry/browser": "^10.78.0"
+		"@sentry/browser": "^11.23.0"
 	}
 }

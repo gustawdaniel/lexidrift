@@ -72,6 +72,7 @@ Wszystkie usługi zgłaszają wyjątki do [Bugsink](https://lexidrift.bugsink.co
 backendy (`api`, `lexify`, `vocalize`, `imagify`, `video`) czytają `SENTRY_DSN` z `/root/<usługa>.lexidrift.com/.env`
 (bez tej zmiennej zgłaszanie jest wyłączone), frontend `app` ma DSN w `src/hooks.client.ts` (tylko build produkcyjny).
 Zgłaszane są tylko wyjątki i odpowiedzi 5xx — błędy 4xx (walidacja, autoryzacja, limity) nie.
+Token do odczytu błędów (API Bugsink) i pozostałe ścieżki do sekretów: `CLAUDE.md` → „Sekrety”.
 
 ## Znane problemy
 
