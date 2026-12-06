@@ -1,40 +1,15 @@
-# Stage 1: Build
 FROM node:26-alpine AS builder
-
-ENV VITE_API_URL=https://api.lexidrift.com
-ENV VITE_LEXIFY_URL=https://lexify.lexidrift.com
-ENV GOOGLE_CLIENT_ID=659003851076-p3f3osumj0la8ug98t11kf7ihek003bg.apps.googleusercontent.com
-
-# Enable pnpm via npm
-RUN npm install -g pnpm@9.15.4
-
-# Set working directory
 WORKDIR /app
-
-# Copy package manager files and install dependencies
+RUN npm install -g pnpm@11.13.0
 COPY package.json pnpm-lock.yaml ./
 RUN pnpm install --frozen-lockfile
-
-# Copy source code
 COPY . .
+ARG VITE_API_URL=https://api.lexidrift.com
+ARG VITE_GOOGLE_CLIENT_ID=659003851076-p3f3osumj0la8ug98t11kf7ihek003bg.apps.googleusercontent.com
+ENV VITE_API_URL=$VITE_API_URL VITE_GOOGLE_CLIENT_ID=$VITE_GOOGLE_CLIENT_ID
+RUN pnpm run build
 
-# Transpile TypeScript to JavaScript
-RUN pnpm build
-
-# Stage 2: Runtime
-FROM node:26-alpine
-
-# Enable pnpm in runtime stage for managing dependencies (optional)
-RUN npm install -g pnpm@9.15.4
-
-# Set working directory
-WORKDIR /app
-
-# Copy built files and dependencies
-COPY --from=builder /app/.output ./.output
-COPY --from=builder /app/node_modules ./node_modules
-COPY --from=builder /app/package.json ./package.json
-
-
-# Start the application
-CMD ["pnpm", "serve:prod"]
+FROM caddy:2-alpine
+COPY Caddyfile /etc/caddy/Caddyfile
+COPY --from=builder /app/build /srv
+EXPOSE 80

@@ -23,7 +23,7 @@ export const serverVariables = z.object({
     S3_DIR: z.string(),
     APP_URL: z.string(),
 
-    // v2 (svelte.lexidrift.com): ćwiczenia i ocena odpowiedzi przez AI
+    // v2 (app.lexidrift.com): ćwiczenia i ocena odpowiedzi przez AI
     OPENAI_API_KEY: z.string().default(''),
     AI_MODEL: z.string().default('gpt-4o-mini'),
     TRANSCRIBE_MODEL: z.string().default('gpt-4o-mini-transcribe'),

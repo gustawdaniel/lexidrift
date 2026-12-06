@@ -2,8 +2,5 @@ services:
   app:
     image: registry.preciselab.space/lexi-drift-app
     ports:
-      - "7000:7000"
-#    command: ["pnpm", "serve:prod"]
-    env_file:
-      - .env
+      - "127.0.0.1:7100:80"   # Caddy na hoście: app.lexidrift.com -> 7100 (svelte.lexidrift.com = 301 na app)
     restart: unless-stopped

@@ -1,4 +1,4 @@
-// API v2 dla svelte.lexidrift.com: jedna sesja, w której nowe słowa i powtórki z kilku języków są przemieszane,
+// API v2 dla app.lexidrift.com: jedna sesja, w której nowe słowa i powtórki z kilku języków są przemieszane,
 // planowanie FSRS (ts-fsrs) i ćwiczenia z AI. Własne kolekcje: srs_cards, srs_reviews, ai_exercises.
 import {FastifyInstance, FastifyReply, FastifyRequest, RouteShorthandOptions} from 'fastify';
 import {ObjectId, type Db} from 'mongodb';

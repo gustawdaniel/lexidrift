@@ -9,7 +9,7 @@ Lexidrift provides a comprehensive set of linguistic tools including a vocabular
 
 This project is structured as a monorepo consisting of several independent microservices:
 
-- **`app/`** - Main frontend PWA (Progressive Web App) for users.
+- **`app/`** - Frontend (SvelteKit SPA) on API `/v2/*`. The old Nuxt/Vue app was removed on 2026-12-06 (it is in git history).
 - **`landing/`** - The promotional landing page marketing the application.
 - **`api/`** - The core backend API powering the primary application features.
 - **`imagify/`** - Microservice for generating or serving image representations for flashcards.
@@ -60,7 +60,7 @@ na hoście `lexidrift` (188.245.164.95). Sekrety **nie** jadą przez CI — leż
 | usługa | domena | port hosta | workflow |
 |---|---|---|---|
 | `api` | api.lexidrift.com | 4747 | `deploy-api.yml` |
-| `app` | app.lexidrift.com | 7000 | `deploy-app.yml` |
+| `app` | app.lexidrift.com (svelte.lexidrift.com → 301) | 7100 | `deploy-app.yml` |
 | `imagify` | imagify.lexidrift.com (:80) | 5000 | `test-imagify.yml` → `deploy-imagify.yml` |
 | `lexify` | lexify.lexidrift.com | **3100** (3000 zajmuje `fitdrift`) | `deploy-lexify.yml` |
 | `vocalize` | vocalize.lexidrift.com (:80) | 4000 | `deploy-vocalize.yml` |

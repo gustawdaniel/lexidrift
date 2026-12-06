@@ -65,7 +65,7 @@ export function router(
 
     server.get('/measurement', PROTECTED, doMeasurement);
 
-    // v2: svelte.lexidrift.com
+    // v2: app.lexidrift.com
     registerV2(server);
 
 
