@@ -1,34 +1,319 @@
 ---
 import Layout from '../layouts/Layout.astro';
-import {languages} from "../lib/languages";
 
-import Navigation from '../components/Navigation.vue';
-import HeroSection from '../components/HeroSection.vue';
-import BentoGrid from '../components/BentoGrid.vue';
-import FeatureSection from '../components/FeatureSection.vue';
-import Testimonials from '../components/Testimonials.vue';
-import FreeProject from '../components/FreeProject.vue';
-import Faq from '../components/Faq.vue';
-import Timeline from '../components/Timeline.vue';
-import Cta from '../components/Cta.vue';
-import Footer from '../components/Footer.vue';
+const APP = 'https://app.lexidrift.com';
+const GITHUB = 'https://github.com/gustawdaniel/lexidrift';
+
+const features = [
+	{
+		tag: 'interleaved',
+		title: 'All your languages in one queue',
+		body: 'Spanish, Russian, German and English reviews and new words come mixed together — spread so the same language rarely comes twice in a row and look-alike words are kept apart. One session a day instead of four apps.'
+	},
+	{
+		tag: 'no self-grading',
+		title: 'You answer — it does the grading',
+		body: 'No “Again / Hard / Good / Easy” buttons. Type or say the word. The score is correctness × hints × how fast you were compared with your own usual speed, and that becomes the FSRS rating.'
+	},
+	{
+		tag: 'in context',
+		title: 'Small words learned in phrases',
+		body: 'Words like que, de, в or das have no single translation, so they come as short chunks and fill-the-gap sentences, not flashcards. An AI judge accepts synonyms, other word forms and whole dictated sentences.'
+	},
+	{
+		tag: 'stubborn',
+		title: 'It does not let go too early',
+		body: 'Miss a word and it comes back two cards later, then a bit further, until it sticks. Weak words of the day can be drilled again before you finish, without disturbing the long-term schedule.'
+	},
+	{
+		tag: 'adaptive',
+		title: 'Explanations that grow with you',
+		body: 'At first a word is explained through a language you already know. Once it is well remembered, you get the definition in the target language itself — you start thinking in it.'
+	},
+	{
+		tag: 'multisensory',
+		title: 'Hear it, see it',
+		body: 'After a correct answer the word, the example sentence and its translation are read aloud, and an image appears. Speech recognition uses what is built into Chrome and Safari — free.'
+	}
+];
+
+const steps = [
+	{ n: '01', title: 'Meet the word', body: 'Translation, an example sentence, audio and an image. Short function words arrive as phrases.' },
+	{ n: '02', title: 'Recall it', body: 'Recognise → produce → fill the gap: the question gets harder as the memory gets stronger.' },
+	{ n: '03', title: 'Get scored', body: 'Correct, with hints or not, fast or slow for you — measured, not self-reported.' },
+	{ n: '04', title: 'Spaced twice', body: 'Inside the session by card positions; across days by FSRS, which picks the day you are about to forget.' }
+];
+
+const faqs = [
+	{ q: 'Is it free?', a: 'Yes. Lexidrift is a personal project, free to use, with no paid plans. AI-generated exercises are cached and reused, which keeps it cheap to run.' },
+	{ q: 'Which languages can I learn?', a: 'Spanish, English, Russian, German and Polish — several at once. For each one you choose which language explanations come through (for example Spanish via English).' },
+	{ q: 'Do I have to grade myself?', a: 'No. You type or say the answer; correctness, hints and response time are turned into the rating automatically.' },
+	{ q: 'Do I need a microphone?', a: 'No, typing works everywhere. Voice answers are optional and use the speech recognition built into Chrome and Safari.' },
+	{ q: 'Which algorithm schedules the reviews?', a: 'FSRS (the open-source scheduler also used by Anki) decides on which day a word returns. Within a session a separate position-based spacing decides how many cards later a word comes back.' },
+	{ q: 'What happens to my answers?', a: 'Every answer is stored with your account so the schedule and your statistics can be computed. You can export all of them as CSV or JSON from the stats page.' },
+	{ q: 'Is it open source?', a: 'Yes, the whole project is on GitHub.' }
+];
+
+// ilustracja: krzywe "jaki odsetek odpowiedzi w ciągu t sekund" dla 4 języków (kształt jak w /stats → Response time)
+const W = 400, H = 220, L = 40, B = 26, T = 10;
+const sx = (s: number) => L + ((Math.log(s) - Math.log(0.8)) / (Math.log(40) - Math.log(0.8))) * (W - L - 12);
+const sy = (p: number) => T + (1 - p) * (H - T - B);
+const curve = (median: number, spread: number) => {
+	const pts: string[] = [];
+	for (let i = 0; i <= 60; i++) {
+		const s = 0.8 * Math.pow(40 / 0.8, i / 60);
+		const z = (Math.log(s) - Math.log(median)) / spread;
+		const p = 1 / (1 + Math.exp(-1.7 * z));
+		pts.push(`${i ? 'L' : 'M'}${sx(s).toFixed(1)},${sy(p).toFixed(1)}`);
+	}
+	return pts.join('');
+};
+const ecdf = [
+	{ lang: 'en', color: 'var(--viz-en)', d: curve(3.2, 0.55) },
+	{ lang: 'es', color: 'var(--viz-es)', d: curve(4.1, 0.6) },
+	{ lang: 'de', color: 'var(--viz-de)', d: curve(5.0, 0.6) },
+	{ lang: 'ru', color: 'var(--viz-ru)', d: curve(6.6, 0.5) }
+];
+// ilustracja: wykres kalibracji (przewidziane R vs faktyczna trafność)
+const CW = 240, CH = 220, CL = 32, CB = 26;
+const cx = (v: number) => CL + ((v - 0.4) / 0.6) * (CW - CL - 10);
+const cy = (v: number) => 8 + (1 - (v - 0.4) / 0.6) * (CH - 8 - CB);
+const calib = [
+	[0.55, 0.62, 0.5, 0.73],
+	[0.75, 0.8, 0.71, 0.87],
+	[0.83, 0.86, 0.8, 0.91],
+	[0.88, 0.87, 0.83, 0.91],
+	[0.93, 0.95, 0.92, 0.97],
+	[0.97, 0.98, 0.96, 0.99]
+];
 ---
 
-<Layout>
-	<Navigation client:load/>
-	<HeroSection client:load/>
-	<BentoGrid client:load/>
-	<FeatureSection client:load/>
-	<Testimonials client:load/>
-	<FreeProject client:load/>
-	<Faq client:load/>
-	<Timeline client:load/>
-	<Cta client:load/>
-	<Footer client:load/>
+<Layout title="Lexidrift — several languages, one daily session" description="Learn Spanish, Russian, German, English and Polish together in one daily session. Type or say the answer, FSRS spaced repetition, words in context, detailed stats. Free and open source.">
+	<div class="min-h-screen bg-ld-bg font-sans text-ld-ink antialiased">
+		<!-- nawigacja -->
+		<header class="sticky top-0 z-20 border-b border-ld-line bg-ld-panel/85 backdrop-blur">
+			<div class="mx-auto flex h-14 max-w-6xl items-center gap-6 px-5">
+				<a href="/" class="font-mono text-[17px] font-medium tracking-tight">lexi<span class="text-ld-accent">drift</span></a>
+				<nav class="hidden gap-5 text-sm text-ld-muted md:flex">
+					<a href="#how" class="hover:text-ld-ink">How it works</a>
+					<a href="#stats" class="hover:text-ld-ink">Stats</a>
+					<a href="#listen" class="hover:text-ld-ink">Listen</a>
+					<a href="#faq" class="hover:text-ld-ink">FAQ</a>
+					<a href={GITHUB} class="hover:text-ld-ink" data-umami-event="SM:Github" data-umami-event-place="navbar">GitHub</a>
+				</nav>
+				<a href={APP} class="ml-auto rounded-md bg-ld-accent px-3.5 py-1.5 text-sm font-medium text-ld-on-accent hover:opacity-90" data-umami-event="App" data-umami-event-place="navbar">Open the app</a>
+			</div>
+		</header>
 
-	<!--<ul class="bg-red-400">-->
-	<!--	{languages.map(lang => (-->
-	<!--		<li><a href={`/${lang}`}>{lang}</a></li>-->
-	<!--	))}-->
-	<!--</ul>-->
+		<!-- hero -->
+		<section class="mx-auto grid max-w-6xl items-center gap-12 px-5 pt-16 pb-20 md:pt-24 lg:grid-cols-[1.1fr_1fr]">
+			<div>
+				<p class="font-mono text-xs tracking-wider text-ld-faint uppercase">free · open source · 🇪🇸 🇬🇧 🇷🇺 🇩🇪 🇵🇱</p>
+				<h1 class="mt-5 text-5xl leading-[1.05] font-semibold tracking-tight text-balance sm:text-6xl">Several languages.<br />One daily session.</h1>
+				<p class="mt-6 max-w-xl text-lg text-pretty text-ld-muted">
+					Lexidrift mixes new words and reviews from every language you learn into one queue. You type or say the answer — no self-grading — and the scheduler learns from how right and how fast you were.
+				</p>
+				<div class="mt-9 flex flex-wrap items-center gap-4">
+					<a href={APP} class="rounded-md bg-ld-accent px-5 py-3 font-medium text-ld-on-accent shadow-sm hover:opacity-90" data-umami-event="App" data-umami-event-place="hero">Start learning — sign in with Google</a>
+					<a href="#how" class="text-sm font-medium text-ld-muted hover:text-ld-ink" data-umami-event="Learn More" data-umami-event-place="hero">How it works ↓</a>
+				</div>
+			</div>
+
+			<!-- makieta karty z aplikacji -->
+			<div class="relative">
+				<div class="absolute -inset-6 -z-0 rounded-[28px] bg-ld-accent-soft blur-2xl"></div>
+				<div class="relative rounded-2xl border border-ld-line bg-ld-panel p-6 shadow-xl">
+					<div class="flex items-center justify-between font-mono text-[11px] text-ld-faint">
+						<span>today 42 answers · 5 new</span>
+						<span>🇬🇧 🇪🇸 🇷🇺 🇩🇪</span>
+					</div>
+					<div class="mt-2 h-1.5 overflow-hidden rounded-full bg-ld-line"><div class="h-full w-[64%] rounded-full bg-ld-accent"></div></div>
+					<div class="mt-6 flex items-center gap-2">
+						<span class="rounded-full border border-ld-line px-2 py-0.5 font-mono text-[11px]">🇪🇸 es</span>
+						<span class="font-mono text-[11px] text-ld-faint">fill the gap</span>
+					</div>
+					<p class="mt-4 text-2xl leading-snug">Espero que me <span class="rounded bg-ld-sunken px-2 font-mono text-ld-faint">_______</span>.</p>
+					<p class="mt-1 text-sm text-ld-faint">I hope you understand me.</p>
+					<div class="mt-5 flex items-center gap-2 rounded-lg border border-ld-accent bg-ld-panel px-3 py-2.5">
+						<span class="font-mono text-lg">entiendas</span>
+						<span class="ml-auto font-mono text-[11px] text-ld-faint">🎤 Alt+M</span>
+					</div>
+					<div class="mt-4 rounded-lg bg-ld-ok-soft px-3 py-2.5 text-sm text-ld-ok">
+						<span class="font-medium">✓ correct</span>
+						<span class="font-mono text-xs opacity-80"> · 3.4 s (your usual 4.1 s) · no hints · score 0.92 → Good</span>
+					</div>
+					<div class="mt-5 flex items-center gap-2 font-mono text-[11px] text-ld-faint">
+						<span>next:</span>
+						<span class="rounded border border-ld-line px-1.5 py-0.5">🇷🇺 это</span>
+						<span class="rounded border border-ld-line px-1.5 py-0.5">🇩🇪 die</span>
+						<span class="rounded border border-ld-line px-1.5 py-0.5">🇬🇧 for</span>
+						<span class="rounded border border-ld-bad/40 bg-ld-bad-soft px-1.5 py-0.5 text-ld-bad">🇪🇸 lo ↺</span>
+					</div>
+				</div>
+			</div>
+		</section>
+
+		<!-- cechy -->
+		<section class="border-y border-ld-line bg-ld-panel">
+			<div class="mx-auto max-w-6xl px-5 py-20">
+				<h2 class="max-w-2xl text-3xl font-semibold tracking-tight sm:text-4xl">Built around how memory actually works</h2>
+				<p class="mt-4 max-w-2xl text-ld-muted">Retrieval instead of re-reading, spacing instead of cramming, context instead of word lists — and measurements instead of guesses.</p>
+				<div class="mt-12 grid gap-px overflow-hidden rounded-xl border border-ld-line bg-ld-line sm:grid-cols-2 lg:grid-cols-3">
+					{features.map((f) => (
+						<div class="bg-ld-panel p-6">
+							<p class="font-mono text-[11px] tracking-wider text-ld-accent uppercase">{f.tag}</p>
+							<h3 class="mt-3 text-lg font-semibold">{f.title}</h3>
+							<p class="mt-2 text-sm leading-relaxed text-ld-muted">{f.body}</p>
+						</div>
+					))}
+				</div>
+			</div>
+		</section>
+
+		<!-- jak działa sesja -->
+		<section id="how" class="mx-auto max-w-6xl scroll-mt-16 px-5 py-20">
+			<h2 class="text-3xl font-semibold tracking-tight sm:text-4xl">A session, step by step</h2>
+			<ol class="mt-10 grid gap-6 md:grid-cols-4">
+				{steps.map((s) => (
+					<li class="border-t-2 border-ld-accent pt-4">
+						<span class="font-mono text-sm text-ld-accent">{s.n}</span>
+						<h3 class="mt-2 font-semibold">{s.title}</h3>
+						<p class="mt-2 text-sm leading-relaxed text-ld-muted">{s.body}</p>
+					</li>
+				))}
+			</ol>
+			<p class="mt-10 max-w-3xl font-mono text-xs leading-relaxed text-ld-faint">
+				score = correctness × (1 − 0.7·hints) × speed factor · speed factor compares your time (per character) with your own median for that question type · score → FSRS rating · progress is saved after every answer, so a refresh never loses a session
+			</p>
+		</section>
+
+		<!-- statystyki -->
+		<section id="stats" class="scroll-mt-16 border-y border-ld-line bg-ld-panel">
+			<div class="mx-auto grid max-w-6xl gap-12 px-5 py-20 lg:grid-cols-[1fr_1.25fr]">
+				<div>
+					<p class="font-mono text-[11px] tracking-wider text-ld-accent uppercase">for mind hackers</p>
+					<h2 class="mt-3 text-3xl font-semibold tracking-tight sm:text-4xl">Look under the hood of your own memory</h2>
+					<ul class="mt-6 space-y-4 text-ld-muted">
+						<li><span class="font-medium text-ld-ink">Response time.</span> Distributions per language and question type, quantiles, daily trends, speed vs accuracy.</li>
+						<li><span class="font-medium text-ld-ink">Expectation vs reality.</span> Before every review FSRS predicts your chance of recall. See where you beat that prediction and where you fall short — per language, with confidence intervals.</li>
+						<li><span class="font-medium text-ld-ink">Every word.</span> Stability, difficulty, recall probability now, lapses, next review.</li>
+						<li><span class="font-medium text-ld-ink">Raw data.</span> Every answer exportable as CSV or JSON — take it to pandas or R.</li>
+					</ul>
+				</div>
+				<div class="grid items-start gap-4 sm:grid-cols-[1.6fr_1fr]">
+					<figure class="rounded-xl border border-ld-line bg-ld-bg p-4">
+						<figcaption class="font-mono text-[11px] text-ld-faint uppercase">answered within t seconds</figcaption>
+						<svg viewBox={`0 0 ${W} ${H}`} class="mt-2 w-full" role="img" aria-label="Illustration: cumulative response-time curves for four languages">
+							{[0, 0.5, 1].map((p) => (
+								<g>
+									<line x1={L} x2={W - 12} y1={sy(p)} y2={sy(p)} stroke="var(--viz-grid)" />
+									<text x={L - 6} y={sy(p)} dy="0.32em" text-anchor="end" font-size="13" class="fill-ld-faint font-mono">{p * 100}%</text>
+								</g>
+							))}
+							{[1, 2, 5, 10, 20, 40].map((s) => (
+								<text x={sx(s)} y={H - 6} text-anchor="middle" font-size="13" class="fill-ld-faint font-mono">{s}s</text>
+							))}
+							{ecdf.map((c) => <path d={c.d} fill="none" stroke={c.color} stroke-width="2.5" stroke-linecap="round" />)}
+						</svg>
+						<div class="mt-2 flex gap-3 font-mono text-[11px] text-ld-muted">
+							{ecdf.map((c) => (
+								<span class="inline-flex items-center gap-1.5"><span class="inline-block h-[2px] w-3.5" style={`background:${c.color}`}></span>{c.lang}</span>
+							))}
+						</div>
+					</figure>
+					<figure class="rounded-xl border border-ld-line bg-ld-bg p-4">
+						<figcaption class="font-mono text-[11px] text-ld-faint uppercase">predicted vs actual recall</figcaption>
+						<svg viewBox={`0 0 ${CW} ${CH}`} class="mt-2 w-full" role="img" aria-label="Illustration: calibration of predicted recall against actual recall">
+							{[0.4, 0.7, 1].map((v) => (
+								<g>
+									<line x1={CL} x2={CW - 10} y1={cy(v)} y2={cy(v)} stroke="var(--viz-grid)" />
+									<text x={CL - 5} y={cy(v)} dy="0.32em" text-anchor="end" font-size="13" class="fill-ld-faint font-mono">{Math.round(v * 100)}</text>
+								</g>
+							))}
+							<line x1={cx(0.4)} y1={cy(0.4)} x2={cx(1)} y2={cy(1)} stroke="var(--viz-axis)" stroke-dasharray="4 4" />
+							{calib.map(([p, a, lo, hi]) => (
+								<g>
+									<line x1={cx(p)} x2={cx(p)} y1={cy(lo)} y2={cy(hi)} stroke="var(--viz-es)" stroke-width="1.5" opacity="0.7" />
+									<circle cx={cx(p)} cy={cy(a)} r="4" fill="var(--viz-es)" stroke="var(--ld-bg)" stroke-width="2" />
+								</g>
+							))}
+							<text x={CW - 10} y={CH - 6} text-anchor="end" font-size="13" class="fill-ld-faint font-mono">predicted →</text>
+						</svg>
+						<p class="mt-2 font-mono text-[11px] text-ld-faint">above the diagonal = better than predicted</p>
+					</figure>
+					<p class="font-mono text-[10px] text-ld-faint sm:col-span-2">illustration — the real charts are drawn from your own answers</p>
+				</div>
+			</div>
+		</section>
+
+		<!-- listen -->
+		<section id="listen" class="mx-auto max-w-6xl scroll-mt-16 px-5 py-20">
+			<div class="grid items-center gap-10 rounded-2xl border border-ld-line bg-ld-panel p-8 md:grid-cols-[1.2fr_1fr] md:p-12">
+				<div>
+					<p class="font-mono text-[11px] tracking-wider text-ld-accent uppercase">listen · experimental</p>
+					<h2 class="mt-3 text-3xl font-semibold tracking-tight">Your words on a techno beat</h2>
+					<p class="mt-4 text-ld-muted">
+						For the gym or a run: today's weak words woven into a 4/4 track. The word lands on the one, the break is your moment to recall it, the drop gives the answer, then the example sentence. Generated in your browser from your own queue, downloadable as WAV.
+					</p>
+				</div>
+				<div class="font-mono text-sm">
+					{[
+						['0:00', 'intro', ''],
+						['0:15', '🇪🇸 aunque', 'word'],
+						['0:19', '?', 'recall'],
+						['0:23', 'although', 'answer'],
+						['0:26', 'Aunque llueva, salgo.', 'sentence']
+					].map(([t, text, kind]) => (
+						<div class="flex items-center gap-3 border-b border-ld-line py-2 last:border-0">
+							<span class="w-10 text-ld-faint">{t}</span>
+							<span class={kind === 'recall' ? 'animate-pulse text-ld-faint' : kind === 'answer' ? 'text-ld-accent' : kind === 'sentence' ? 'text-ld-muted' : ''}>{text}</span>
+							<span class="ml-auto text-[11px] text-ld-faint">{kind}</span>
+						</div>
+					))}
+				</div>
+			</div>
+		</section>
+
+		<!-- FAQ -->
+		<section id="faq" class="scroll-mt-16 border-t border-ld-line bg-ld-panel">
+			<div class="mx-auto max-w-3xl px-5 py-20">
+				<h2 class="text-3xl font-semibold tracking-tight">Questions</h2>
+				<div class="mt-8 divide-y divide-ld-line border-y border-ld-line">
+					{faqs.map((f) => (
+						<details class="group py-4">
+							<summary class="flex cursor-pointer list-none items-center justify-between font-medium">
+								{f.q}
+								<span class="font-mono text-ld-faint transition group-open:rotate-45">+</span>
+							</summary>
+							<p class="mt-3 text-ld-muted">{f.a}</p>
+						</details>
+					))}
+				</div>
+			</div>
+		</section>
+
+		<!-- CTA -->
+		<section class="mx-auto max-w-6xl px-5 py-20 text-center">
+			<h2 class="text-3xl font-semibold tracking-tight sm:text-4xl">Twenty minutes a day. Four languages.</h2>
+			<p class="mx-auto mt-4 max-w-xl text-ld-muted">A personal project, free for everyone. Sign in with Google and pick the languages you want to learn.</p>
+			<a href={APP} class="mt-8 inline-block rounded-md bg-ld-accent px-6 py-3 font-medium text-ld-on-accent shadow-sm hover:opacity-90" data-umami-event="App" data-umami-event-place="cta">Open the app</a>
+		</section>
+
+		<!-- stopka -->
+		<footer class="border-t border-ld-line">
+			<div class="mx-auto flex max-w-6xl flex-wrap items-center gap-x-6 gap-y-3 px-5 py-8 text-sm text-ld-muted">
+				<span class="font-mono">lexi<span class="text-ld-accent">drift</span></span>
+				<a href={GITHUB} class="hover:text-ld-ink" data-umami-event="SM:Github" data-umami-event-place="footer">GitHub</a>
+				<a href="https://lexidrift.canny.io" class="hover:text-ld-ink" data-umami-event="Canny" data-umami-event-place="footer">Roadmap</a>
+				<a href="https://gustawdaniel.com" class="hover:text-ld-ink" data-umami-event="Blog" data-umami-event-place="footer">Blog</a>
+				<a href="/legal" class="hover:text-ld-ink">Legal &amp; policies</a>
+				<a href="/partners" class="hover:text-ld-ink">Partners</a>
+				<span class="ml-auto flex gap-4">
+					<a href="https://x.com/_GustawDaniel" class="hover:text-ld-ink" data-umami-event="SM:X" data-umami-event-place="footer">X</a>
+					<a href="https://www.youtube.com/@gustawdaniel" class="hover:text-ld-ink" data-umami-event="SM:YouTube" data-umami-event-place="footer">YouTube</a>
+					<a href="https://www.instagram.com/gustaw.daniel/" class="hover:text-ld-ink" data-umami-event="SM:Instagram" data-umami-event-place="footer">Instagram</a>
+				</span>
+			</div>
+		</footer>
+	</div>
 </Layout>

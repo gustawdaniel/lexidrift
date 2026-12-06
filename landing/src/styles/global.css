@@ -1,3 +1,75 @@
 @import "tailwindcss";
 
 html { scroll-behavior: smooth; }
+
+/* te same fonty i kolory co w aplikacji (app/src/app.css) */
+@theme {
+	--font-sans: 'IBM Plex Sans', system-ui, sans-serif;
+	--font-mono: 'IBM Plex Mono', ui-monospace, monospace;
+	--color-ld-bg: var(--ld-bg);
+	--color-ld-panel: var(--ld-panel);
+	--color-ld-sunken: var(--ld-sunken);
+	--color-ld-line: var(--ld-line);
+	--color-ld-ink: var(--ld-ink);
+	--color-ld-muted: var(--ld-muted);
+	--color-ld-faint: var(--ld-faint);
+	--color-ld-accent: var(--ld-accent);
+	--color-ld-accent-ink: var(--ld-accent-ink);
+	--color-ld-accent-soft: var(--ld-accent-soft);
+	--color-ld-on-accent: var(--ld-on-accent);
+	--color-ld-ok: var(--ld-ok);
+	--color-ld-ok-soft: var(--ld-ok-soft);
+	--color-ld-bad: var(--ld-bad);
+	--color-ld-bad-soft: var(--ld-bad-soft);
+}
+
+:root {
+	--ld-bg: #fafaf9;
+	--ld-panel: #ffffff;
+	--ld-sunken: #f5f5f4;
+	--ld-line: #e7e5e4;
+	--ld-ink: #1c1917;
+	--ld-muted: #57534e;
+	--ld-faint: #78716c;
+	--ld-accent: #2f4fd8;
+	--ld-accent-ink: #1e3a8a;
+	--ld-accent-soft: #ebeefb;
+	--ld-on-accent: #ffffff;
+	--ld-ok: #166534;
+	--ld-ok-soft: #dcfce7;
+	--ld-bad: #991b1b;
+	--ld-bad-soft: #fee2e2;
+	/* wykresy: paleta per język, jak w /stats aplikacji */
+	--viz-en: #257de0;
+	--viz-es: #f47230;
+	--viz-ru: #00b894;
+	--viz-de: #f2a600;
+	--viz-grid: #e7e7e7;
+	--viz-axis: #c2c2c2;
+}
+
+@media (prefers-color-scheme: dark) {
+	:root {
+		--ld-bg: #121110;
+		--ld-panel: #1a1918;
+		--ld-sunken: #232120;
+		--ld-line: #2e2c2a;
+		--ld-ink: #f5f5f4;
+		--ld-muted: #c4c0bc;
+		--ld-faint: #8f8a85;
+		--ld-accent: #7b93f5;
+		--ld-accent-ink: #c7d2fe;
+		--ld-accent-soft: #1e2440;
+		--ld-on-accent: #0b1020;
+		--ld-ok: #4ade80;
+		--ld-ok-soft: #12291b;
+		--ld-bad: #f87171;
+		--ld-bad-soft: #2c1414;
+		--viz-en: #338ced;
+		--viz-es: #e76624;
+		--viz-ru: #00a888;
+		--viz-de: #d28e05;
+		--viz-grid: #303030;
+		--viz-axis: #474747;
+	}
+}
