@@ -59,7 +59,8 @@ export function getFastifyInstance(): FastifyInstance {
     });
 
     reportFastifyErrors(app);
-    app.register(cors, {});
+    // @fastify/cors ≥10 domyślnie dopuszcza tylko GET, HEAD, POST — PUT/PATCH/DELETE muszą być podane jawnie
+    app.register(cors, {methods: ['GET', 'HEAD', 'POST', 'PUT', 'PATCH', 'DELETE']});
     app.register(fastifySensible);
 
     app.addContentTypeParser(

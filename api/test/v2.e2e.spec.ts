@@ -61,6 +61,24 @@ describe('auth', () => {
 });
 
 describe('settings', () => {
+    it('allows PUT in CORS preflight for /v2/settings and /v2/reminder', async () => {
+        const app = await testApp();
+        for (const url of ['/v2/settings', '/v2/reminder']) {
+            const res = await app.inject({
+                method: 'OPTIONS',
+                url,
+                headers: {
+                    origin: 'https://app.lexidrift.com',
+                    'access-control-request-method': 'PUT',
+                    'access-control-request-headers': 'authorization,content-type,x-tz-offset',
+                },
+            });
+            expect(res.statusCode).toBe(204);
+            expect(String(res.headers['access-control-allow-methods'] ?? '')).toContain('PUT');
+            expect(res.headers['access-control-allow-origin']).toBeTruthy();
+        }
+    });
+
     it('saves explanation language for only the languages being learned', async () => {
         const app = await testApp();
         const {auth} = await seedUser(db);
