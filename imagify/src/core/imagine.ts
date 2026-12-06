@@ -37,29 +37,23 @@ export async function imaginePicture(unStyledPrompt: string, style: string, opti
 
     const key = Key.compose(model, prompt);
 
-    let clientOptions: ConstructorParameters<typeof Together>[0] = {};
+    const client = new Together({apiKey: config.together.apiKey});
 
-    const client = new Together(clientOptions);
-    client.apiKey = config.together.apiKey;
-
-    let response: Together.Images.ImageFile;
+    let base64String: string | undefined;
     try {
-        response = await client.images.create({
+        // together-ai 1.x: images.generate; przy response_format 'base64' dane mają b64_json
+        const response = await client.images.generate({
             prompt,
             model,
             width: 1024,
             height: 768,
-            seed: undefined,
-            // response_format: "url",
-            response_format: "base64",
+            response_format: 'base64' as const,
         });
+        base64String = response.data[0]?.b64_json;
     } catch (e: unknown) {
         return {success: false, error: getErrorMessage(e)}
     }
 
-    console.log(response.data[0]);
-
-    const base64String = response.data[0].b64_json;
     if (!base64String) {
         return {success: false, error: "No base64 image returned"};
     }
