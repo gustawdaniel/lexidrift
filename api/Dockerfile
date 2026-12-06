@@ -17,7 +17,6 @@ RUN pnpm install --frozen-lockfile
 COPY . .
 
 # Transpile TypeScript to JavaScript
-RUN npx prisma generate
 RUN pnpm build
 
 # Stage 2: Runtime

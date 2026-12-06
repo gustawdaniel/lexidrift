@@ -16,7 +16,28 @@ env:
   DIR: api.lexidrift.com
 
 jobs:
+  # testy (jednostkowe + e2e na MongoDB w pamięci) — bez nich nie wdrażamy
+  test:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 26
+      - name: Install
+        working-directory: ./api
+        run: |
+          npm install -g pnpm@9.15.4
+          pnpm install --frozen-lockfile
+      - name: Typecheck
+        working-directory: ./api
+        run: npx tsc --noEmit -p .
+      - name: Test
+        working-directory: ./api
+        run: pnpm test
+
   build-and-deploy:
+    needs: test
     runs-on: ubuntu-latest
 
     steps:

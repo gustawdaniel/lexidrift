@@ -51,3 +51,6 @@ Landing: Cloudflare Pages buduje z GitHuba (`landing/`). Po pushu sprawdzaj `gh 
 - Komentarze w kodzie po polsku, UI po angielsku.
 - Bez linii atrybucji w commitach i PR-ach.
 - Typecheck przed commitem: `npx svelte-check` (app), `npx tsc --noEmit -p .` (backendy).
+- Testy API: `cd api && pnpm test` — jednostkowe + e2e na prawdziwym MongoDB w pamięci (`mongodb-memory-server`,
+  pierwsze uruchomienie pobiera binarkę mongod). Uruchamiane też w CI przed każdym deployem API (`needs: test`).
+- API v1 dawnej aplikacji Vue usunięte 2026-12-06; zostały `/`, `/google-verify`, trasy usługi video i `/v2/*`. Bez Prismy — tylko sterownik `mongodb`.

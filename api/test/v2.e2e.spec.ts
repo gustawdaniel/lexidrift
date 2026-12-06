@@ -1,0 +1,213 @@
+import {afterAll, beforeEach, describe, expect, it, vi} from 'vitest';
+import jwt from 'jsonwebtoken';
+import {ObjectId, type Db} from 'mongodb';
+import {closeDb} from '../src/db';
+import {LANG, WORDS, noonOffset, resetDb, seedUser, seedWordsAndDefinitions, testApp} from './helpers';
+
+// Weryfikacja tokenu Google bez sieci: "good:<email>" = poprawny token tego użytkownika
+vi.mock('google-auth-library', () => ({
+    OAuth2Client: class {
+        async verifyIdToken({idToken}: {idToken: string}) {
+            if (!idToken.startsWith('good:')) throw new Error('bad token');
+            const email = idToken.slice(5);
+            return {getPayload: () => ({email, name: 'Google User', picture: `https://img.example/${idToken.length}.png`})};
+        }
+    },
+}));
+
+let db: Db;
+let defs: Map<string, ObjectId>;
+
+beforeEach(async () => {
+    db = await resetDb();
+    defs = await seedWordsAndDefinitions(db);
+});
+
+afterAll(async () => {
+    await (await testApp()).close();
+    await closeDb();
+});
+
+describe('auth', () => {
+    it('rejects /v2 without a token and accepts our JWT', async () => {
+        const app = await testApp();
+        expect((await app.inject({method: 'GET', url: '/v2/me'})).statusCode).toBe(401);
+        const {auth} = await seedUser(db);
+        const me = await app.inject({method: 'GET', url: '/v2/me', headers: auth});
+        expect(me.statusCode).toBe(200);
+        expect(me.json().learningLanguages).toEqual([LANG]);
+    });
+
+    it('google-verify: bad input → 4xx, first login creates the user, next login reuses it', async () => {
+        const app = await testApp();
+        expect((await app.inject({method: 'POST', url: '/google-verify', payload: {}})).statusCode).toBe(400);
+        expect((await app.inject({method: 'POST', url: '/google-verify', payload: {credential: 'forged'}})).statusCode).toBe(401);
+
+        const first = await app.inject({method: 'POST', url: '/google-verify', payload: {credential: 'good:new@example.com'}});
+        expect(first.statusCode).toBe(200);
+        const body = first.json();
+        expect(body.user).toMatchObject({email: 'new@example.com', fullName: 'Google User', roles: [], language: 'en', defaultLanguageToLearn: 'es'});
+        const claims = jwt.verify(body.token, 'test') as jwt.JwtPayload;
+        expect(claims).toMatchObject({sub: body.user.id, email: 'new@example.com', iss: 'api.lexidrift.com'});
+
+        // token działa w /v2
+        const me = await app.inject({method: 'GET', url: '/v2/me', headers: {authorization: `Bearer ${body.token}`}});
+        expect(me.statusCode).toBe(200);
+
+        const second = await app.inject({method: 'POST', url: '/google-verify', payload: {credential: 'good:new@example.com'}});
+        expect(second.json().user.id).toBe(body.user.id);
+        expect(await db.collection('users').countDocuments({email: 'new@example.com'})).toBe(1);
+    });
+});
+
+describe('session queue', () => {
+    it('serves new words in frequency order, limited by newPerDay', async () => {
+        const app = await testApp();
+        const {auth} = await seedUser(db, {newPerDay: 3});
+        const res = await app.inject({method: 'GET', url: '/v2/session?limit=20', headers: auth});
+        expect(res.statusCode).toBe(200);
+        const items = res.json().items;
+        expect(items.map((i: {definition: {word: string}}) => i.definition.word)).toEqual(['que', 'casa', 'perro']);
+        expect(items.every((i: {kind: string; mode: string}) => i.kind === 'new' && i.mode === 'learn')).toBe(true);
+    });
+
+    it('counts words introduced today and pending ones against the daily limit', async () => {
+        const app = await testApp();
+        const {auth} = await seedUser(db, {newPerDay: 3});
+        const pending = await app.inject({method: 'GET', url: '/v2/session?limit=20&pending=es:2', headers: auth});
+        expect(pending.json().items).toHaveLength(1);
+
+        for (const word of ['que', 'casa', 'perro']) {
+            await app.inject({method: 'POST', url: '/v2/review', headers: auth, payload: {definitionId: defs.get(word)!.toHexString(), mode: 'learn', correct: true, timeTakenMs: 3000}});
+        }
+        const after = await app.inject({method: 'GET', url: '/v2/session?limit=20', headers: auth});
+        expect(after.json().items.filter((i: {kind: string}) => i.kind === 'new')).toHaveLength(0);
+    });
+
+    it('shows a card due later today (user timezone) but not one due tomorrow', async () => {
+        const app = await testApp();
+        const {id, auth} = await seedUser(db, {newPerDay: 0});
+        const now = Date.now();
+        const card = (word: string, dueInHours: number) => ({
+            userId: id, definitionId: defs.get(word)!.toHexString(), lang: LANG, word, rank: 1,
+            due: new Date(now + dueInHours * 3_600_000), stability: 2, difficulty: 5, scheduled_days: 1, learning_steps: 0,
+            reps: 2, lapses: 0, state: 2, last_review: new Date(now - 20 * 3_600_000), createdAt: new Date(now - 86_400_000), updatedAt: new Date(),
+        });
+        await db.collection('srs_cards').insertMany([card('casa', 3), card('perro', 14)]);
+
+        // lokalnie południe: +3 h = dziś, +14 h = jutro
+        const res = await app.inject({method: 'GET', url: '/v2/session?limit=20', headers: {...auth, 'x-tz-offset': String(noonOffset())}});
+        const words = res.json().items.map((i: {definition: {word: string}}) => i.definition.word);
+        expect(words).toEqual(['casa']);
+        expect(res.json().stats.dueTotal).toBe(1);
+    });
+});
+
+describe('review → FSRS', () => {
+    it('a committed correct answer creates a card scheduled for a later day and logs the attempt', async () => {
+        const app = await testApp();
+        const {id, auth} = await seedUser(db);
+        const definitionId = defs.get('casa')!.toHexString();
+        const res = await app.inject({method: 'POST', url: '/v2/review', headers: auth, payload: {definitionId, mode: 'learn', correct: true, timeTakenMs: 2500, rating: 3, sessionId: 's1', attempt: 3, gapCards: 2}});
+        expect(res.statusCode).toBe(200);
+        const out = res.json();
+        expect(out.committed).toBe(true);
+        expect(out.rating).toBe(3);
+        // FSRS bez kroków krótkoterminowych: najkrótszy odstęp to dzień
+        expect(new Date(out.card.due).getTime() - Date.now()).toBeGreaterThan(20 * 3_600_000);
+
+        const card = await db.collection('srs_cards').findOne({userId: id, definitionId});
+        expect(card).toMatchObject({word: 'casa', lang: LANG, reps: 1});
+        const log = await db.collection('srs_reviews').findOne({userId: id});
+        expect(log).toMatchObject({word: 'casa', mode: 'learn', committed: true, correct: true, sessionId: 's1', attempt: 3, gapCards: 2, retrievabilityBefore: null});
+    });
+
+    it('an uncommitted in-session repeat is logged but does not touch the schedule', async () => {
+        const app = await testApp();
+        const {id, auth} = await seedUser(db);
+        const definitionId = defs.get('agua')!.toHexString();
+        await app.inject({method: 'POST', url: '/v2/review', headers: auth, payload: {definitionId, mode: 'recognize', correct: false, timeTakenMs: 9000, commit: false}});
+        expect(await db.collection('srs_cards').countDocuments({userId: id})).toBe(0);
+        const log = await db.collection('srs_reviews').findOne({userId: id});
+        expect(log).toMatchObject({committed: false, correct: false, score: 0});
+    });
+
+    it('a wrong answer on a known card is rated Again and logs a fractional-day prediction', async () => {
+        const app = await testApp();
+        const {id, auth} = await seedUser(db);
+        const definitionId = defs.get('libro')!.toHexString();
+        const now = Date.now();
+        await db.collection('srs_cards').insertOne({
+            userId: id, definitionId, lang: LANG, word: 'libro', rank: 5, due: new Date(now), stability: 1, difficulty: 5,
+            scheduled_days: 1, learning_steps: 0, reps: 3, lapses: 0, state: 2, last_review: new Date(now - 12 * 3_600_000),
+            createdAt: new Date(now - 3 * 86_400_000), updatedAt: new Date(),
+        });
+        const res = await app.inject({method: 'POST', url: '/v2/review', headers: auth, payload: {definitionId, mode: 'produce', correct: false, timeTakenMs: 8000}});
+        expect(res.json().rating).toBe(1);
+        const log = await db.collection('srs_reviews').findOne({userId: id});
+        // 12 h po powtórce przy S = 1 dzień: R wyraźnie poniżej 100% (regresja: ts-fsrs zaokrąglał do pełnych dób → 1.0)
+        expect(log!.retrievabilityBefore).toBeGreaterThan(0.9);
+        expect(log!.retrievabilityBefore).toBeLessThan(1);
+        expect(log!.elapsedDaysBefore).toBeCloseTo(0.5, 1);
+    });
+});
+
+describe('answer check (without AI)', () => {
+    it('accepts exact, case/accent-insensitive and whole-sentence answers; rejects empty', async () => {
+        const app = await testApp();
+        const {auth} = await seedUser(db);
+        const base = {definitionId: defs.get('que')!.toHexString(), expected: 'que', prompt: 'Espero ___ me entiendas.'};
+        const check = async (answer: string) => (await app.inject({method: 'POST', url: '/v2/check', headers: auth, payload: {...base, answer}})).json();
+        expect(await check('que')).toMatchObject({correct: true, by: 'exact'});
+        expect(await check('Qué')).toMatchObject({correct: true, by: 'exact'});
+        expect(await check('Espero que me entiendas')).toMatchObject({correct: true, by: 'exact'});
+        expect(await check('   ')).toMatchObject({correct: false, by: 'empty'});
+    });
+});
+
+describe('stats log', () => {
+    it('returns every answer as a compact row with the word table', async () => {
+        const app = await testApp();
+        const {auth} = await seedUser(db);
+        for (const [word, correct] of [['que', true], ['casa', false]] as const) {
+            await app.inject({method: 'POST', url: '/v2/review', headers: auth, payload: {definitionId: defs.get(word)!.toHexString(), mode: 'learn', correct, timeTakenMs: 4000}});
+        }
+        const res = await app.inject({method: 'GET', url: '/v2/stats/log', headers: auth});
+        expect(res.statusCode).toBe(200);
+        const log = res.json();
+        expect(log.rows).toHaveLength(2);
+        expect(log.columns).toContain('R');
+        const ok = log.columns.indexOf('ok');
+        const w = log.columns.indexOf('w');
+        expect(log.rows.map((r: number[]) => [log.words[r[w]][0], r[ok]])).toEqual([['que', 1], ['casa', 0]]);
+        expect(log.cards).toHaveLength(2);
+    });
+});
+
+describe('video worker routes', () => {
+    it('requires the worker key and answers 404 when the queue is empty', async () => {
+        const app = await testApp();
+        expect((await app.inject({method: 'GET', url: '/video/to-generate'})).statusCode).toBe(401);
+        const res = await app.inject({method: 'GET', url: '/video/to-generate', headers: {authorization: 'Bearer video-test-key'}});
+        expect(res.statusCode).toBe(404);
+    });
+
+    it('hands out a pending job once and marks it processing', async () => {
+        const app = await testApp();
+        const {insertedId} = await db.collection('generated_videos').insertOne({
+            segments: [{audioUrl: 'a', imageUrl: 'i', text: 't'}], segmentsSha1: 'abc', url: '', status: 'pending', userId: new ObjectId(),
+        });
+        const res = await app.inject({method: 'GET', url: '/video/to-generate', headers: {authorization: 'Bearer video-test-key'}});
+        expect(res.json()).toEqual({id: insertedId.toHexString(), segments: [{audioUrl: 'a', imageUrl: 'i', text: 't'}]});
+        expect((await db.collection('generated_videos').findOne({_id: insertedId}))!.status).toBe('processing');
+    });
+});
+
+it('removed v1 routes are gone', async () => {
+    const app = await testApp();
+    const {auth} = await seedUser(db);
+    for (const url of ['/words', '/knowledge/es', '/course/es', '/sessions', '/videos']) {
+        expect((await app.inject({method: 'GET', url, headers: auth})).statusCode).toBe(404);
+    }
+    expect(WORDS.length).toBe(5);
+});

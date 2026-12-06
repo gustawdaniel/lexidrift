@@ -1,0 +1,86 @@
+import {describe, expect, it} from 'vitest';
+import {Rating, State} from 'ts-fsrs';
+import {type CardDoc, isFunctionWord, modeFor, ratingFromScore, retrievability, review, scoreAnswer} from './srs';
+import {cutGap, isFormOf, normalize, quickMatch, validGap} from './ai';
+
+const HOUR = 3_600_000;
+
+function card(overrides: Partial<CardDoc>): CardDoc {
+    const now = new Date();
+    return {
+        userId: {} as CardDoc['userId'], definitionId: 'd', lang: 'es', word: 'casa', rank: 1, due: now, stability: 1, difficulty: 5,
+        scheduled_days: 1, learning_steps: 0, reps: 2, lapses: 0, state: State.Review, last_review: now, createdAt: now, updatedAt: now,
+        ...overrides,
+    };
+}
+
+describe('scoring', () => {
+    const base = {correct: true, hintLevel: 0, timeTakenMs: 3000, answerLength: 4, medianLatency: 5000};
+
+    it('wrong = 0 → Again; fast, no hints → Easy', () => {
+        expect(scoreAnswer({...base, correct: false})).toBe(0);
+        expect(ratingFromScore(0)).toBe(Rating.Again);
+        expect(ratingFromScore(scoreAnswer({...base, timeTakenMs: 1000}))).toBe(Rating.Easy);
+    });
+
+    it('hints and slowness lower the score monotonically', () => {
+        const plain = scoreAnswer(base);
+        expect(scoreAnswer({...base, hintLevel: 0.5})).toBeLessThan(plain);
+        expect(scoreAnswer({...base, timeTakenMs: 20_000})).toBeLessThan(plain);
+        expect(scoreAnswer({...base, timeTakenMs: 600_000})).toBeGreaterThanOrEqual(0.45 * 1); // podłoga czasu
+    });
+
+    it('longer answers are allowed more time', () => {
+        expect(scoreAnswer({...base, timeTakenMs: 9000, answerLength: 30})).toBeGreaterThan(scoreAnswer({...base, timeTakenMs: 9000, answerLength: 3}));
+    });
+});
+
+describe('retrievability', () => {
+    it('uses fractional days (ts-fsrs floors to whole days → 100% for the first 24 h)', () => {
+        const now = new Date();
+        const r12h = retrievability(card({stability: 0.5, last_review: new Date(now.getTime() - 12 * HOUR)}), now);
+        expect(r12h).toBeLessThan(0.95);
+        expect(r12h).toBeGreaterThan(0.5);
+        const r1h = retrievability(card({stability: 0.5, last_review: new Date(now.getTime() - HOUR)}), now);
+        expect(r1h).toBeGreaterThan(r12h);
+    });
+
+    it('is 0 for new cards', () => {
+        expect(retrievability(card({state: State.New}), new Date())).toBe(0);
+    });
+});
+
+describe('scheduling', () => {
+    it('first answer schedules at least a day ahead (no short-term steps)', () => {
+        const now = new Date();
+        const next = review(null, Rating.Good, now);
+        expect(next.due.getTime() - now.getTime()).toBeGreaterThanOrEqual(20 * HOUR);
+    });
+
+    it('question type gets harder as stability grows; function words use chunks', () => {
+        expect(modeFor({state: State.Learning, stability: 1}, false)).toBe('recognize');
+        expect(modeFor({state: State.Review, stability: 5}, false)).toBe('produce');
+        expect(modeFor({state: State.Review, stability: 30}, false)).toBe('cloze');
+        expect(modeFor({state: State.Review, stability: 30}, true)).toBe('chunk');
+        expect(isFunctionWord([{part_of_speech: 'conjunction'}])).toBe(true);
+        expect(isFunctionWord([{part_of_speech: 'noun'}])).toBe(false);
+    });
+});
+
+describe('answer matching and gaps', () => {
+    it('normalizes case, accents and punctuation; accepts any listed variant', () => {
+        expect(normalize('¿Qué TAL?')).toBe('que tal');
+        expect(quickMatch('house', 'house, home')).toBe(true);
+        expect(quickMatch('home', 'house/home')).toBe(true);
+        expect(quickMatch('', 'house')).toBe(false);
+    });
+
+    it('cuts a gap only around a whole word and validates it', () => {
+        const cut = cutGap('Espero que me entiendas.', ['que']);
+        expect(cut).toEqual({gapped: 'Espero ___ me entiendas.', answer: 'que'});
+        expect(cutGap('Esquema raro.', ['que'])).toBeNull();
+        expect(validGap('Espero que me entiendas.', 'Espero ___ me entiendas.', 'que', 'que')).toBe(true);
+        expect(validGap('Espero que me entiendas.', '___ ___ me entiendas.', 'que', 'que')).toBe(false);
+        expect(isFormOf('casas', 'casa')).toBe(true);
+    });
+});

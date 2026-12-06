@@ -21,7 +21,6 @@ export const serverVariables = z.object({
     S3_ENDPOINT_URL: z.string().default('fra1.digitaloceanspaces.com'),
     S3_BUCKET_NAME: z.string(),
     S3_DIR: z.string(),
-    APP_URL: z.string(),
 
     // v2 (app.lexidrift.com): ćwiczenia i ocena odpowiedzi przez AI
     OPENAI_API_KEY: z.string().default(''),
