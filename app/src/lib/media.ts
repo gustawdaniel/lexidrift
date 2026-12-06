@@ -68,7 +68,8 @@ export function imagine(prompt: string): Promise<string> {
 	if (!p) {
 		p = fetch(`${IMAGIFY_URL}/imagine`, {
 			method: 'POST',
-			headers: { 'Content-Type': 'application/json' },
+			// imagify wymaga zalogowanego użytkownika (JWT z api.lexidrift.com) — generowanie kosztuje
+			headers: { 'Content-Type': 'application/json', ...(session.token ? { Authorization: `Bearer ${session.token}` } : {}) },
 			body: JSON.stringify({ prompt, style: 'cyberpunk magenta' })
 		})
 			.then((r) => r.json())

@@ -28,7 +28,8 @@ export function getImageStyle(style: string): ImageStyle {
         case "cyberpunk magenta":
             return style;
         default:
-            throw new Error(`Invalid style: "${style}"`);
+            // 400, nie 500: zły styl to błąd klienta (i nie zgłoszenie do Bugsink)
+            throw Object.assign(new Error(`Invalid style: "${style}"`), {statusCode: 400});
     }
 }
 

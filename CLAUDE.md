@@ -46,6 +46,8 @@ godziny, tylko gdy coś zostało na dziś. iOS: push działa tylko w zainstalowa
 
 ## Pułapki
 
+- `lexify`, `vocalize` i `imagify` wymagają JWT użytkownika albo `X-Service-Token` (moduł `src/adapters/io/guard.ts`, ten sam w trzech usługach) i mają limity per użytkownik/IP (`*_LIMIT_USER`, `*_LIMIT_IP`). Bez `JWT_SECRET` w `.env` usługa nie wystartuje.
+
 - **Wersje pnpm muszą się zgadzać z Dockerfile**: backendy instalują `pnpm@9.15.4`, `app` — `pnpm@11.13.0`
   (lokalnie `npx -y pnpm@<wersja> …`). Lockfile z innej wersji (np. inny format hasha `patchedDependencies`)
   wywala `pnpm install --frozen-lockfile` w CI.

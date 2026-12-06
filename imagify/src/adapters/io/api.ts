@@ -1,4 +1,5 @@
 import {reportFastifyErrors} from "../../sentry";
+import {installGuard, limitsFromEnv} from './guard';
 import {ImageResponse, ImageSelector, InputAdapter} from "../../ports/io.port";
 import cors from '@fastify/cors'
 import {FastifyRequest, FastifyReply} from 'fastify';
@@ -70,9 +71,19 @@ export class ApiAdapter implements InputAdapter {
     }
 
     async startServer(port: number) {
-        const fastify = Fastify({logger: true});
+        // trustProxy: za Caddy prawdziwe IP klienta jest w X-Forwarded-For (limity per IP)
+        const fastify = Fastify({logger: true, trustProxy: true});
         reportFastifyErrors(fastify);
         await fastify.register(cors, {});
+
+        // Generowanie obrazków kosztuje (Together, FLUX): tylko zalogowani (JWT z api.lexidrift.com) albo serwer z tokenem usługowym
+        installGuard(fastify, ['/imagine'], {
+            jwtSecret: process.env.JWT_SECRET ?? '',
+            serviceToken: process.env.SERVICE_TOKEN || undefined,
+            issuer: 'api.lexidrift.com',
+            perUser: limitsFromEnv('IMAGIFY_LIMIT_USER', [{max: 60, windowMs: 60_000}, {max: 1500, windowMs: 86_400_000}]),
+            perIp: limitsFromEnv('IMAGIFY_LIMIT_IP', [{max: 120, windowMs: 60_000}, {max: 3000, windowMs: 86_400_000}]),
+        });
         fastify.register(fastifySensible);
 
         fastify.addHook(
