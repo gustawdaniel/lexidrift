@@ -53,8 +53,16 @@ function getErrorMessage(error: unknown): string {
 
 
 export function getFastifyInstance(): FastifyInstance {
+    // Logi JSON (Pino) na produkcji i w dev — Vector na serwerze zbiera stdout Dockera i pcha do VictoriaLogs.
+    // Redagujemy nagłówki autoryzacji i ciasteczka, żeby JWT nigdy nie trafił do logów.
     const app = fastify({
-        logger: config.NODE_ENV === 'development',
+        logger: config.NODE_ENV === 'test' || config.NODE_ENV === 'e2e'
+            ? false
+            : {
+                level: process.env.LOG_LEVEL ?? 'info',
+                redact: ['req.headers.authorization', 'req.headers.cookie'],
+            },
+        trustProxy: true,
         bodyLimit: 100 * 1048576,
     });
 

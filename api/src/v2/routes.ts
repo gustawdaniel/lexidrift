@@ -12,7 +12,8 @@ import {
 } from './srs';
 import {detailedStats, statsLog} from './stats';
 import {type PushSubscriptionDoc, type Reminder, parseTime, pushConfigured, sendToUser} from './reminders';
-import {type Chunk, validGap, generateChunks, generateCloze, judgeAnswer, judgeMeaning, normalize, quickMatch, transcribe} from './ai';
+import {type Chunk, cutGap, validGap, generateChunks, generateCloze, judgeAnswer, judgeMeaning, normalize, quickMatch, transcribe} from './ai';
+import {reportApiError} from '../sentry';
 
 const PROTECTED: RouteShorthandOptions = {config: {isProtected: true}};
 const LANGS = ['en', 'de', 'es', 'pl', 'ru'] as const;
@@ -538,20 +539,15 @@ async function postReview(req: FastifyRequest) {
     };
 }
 
-function escapeRegExp(text: string): string {
-    return text.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
-}
-
 function clozeFromExamples(definition: DefinitionDoc, nativeLang: Lang) {
     for (const example of definition.examples) {
         const sentence = example[definition.lang];
         if (!sentence) continue;
-        const re = new RegExp(`(^|[^\\p{L}])(${escapeRegExp(definition.word)})(?=$|[^\\p{L}])`, 'iu');
-        const match = sentence.match(re);
-        if (!match) continue;
+        const gap = cutGap(sentence, [definition.word]);
+        if (!gap) continue;
         return {
-            sentence: sentence.replace(re, `$1___`),
-            answer: match[2],
+            sentence: gap.gapped,
+            answer: gap.answer,
             translation: example[nativeLang] ?? '',
             hint: definition.translation[nativeLang] ?? '',
         };
@@ -581,12 +577,11 @@ async function postCloze(req: FastifyRequest) {
         exercise = await generateCloze(definition.word, definition.lang, nativeLanguage, definition.translation[nativeLanguage] ?? definition.definition.en);
     } catch (error) {
         // AI niedostępne: zdanie z przykładów definicji, z luką w miejscu słowa
-        req.log.warn(error);
+        req.log.warn({err: error, word: definition.word, lang: definition.lang}, 'cloze generation failed, trying fallback');
         const fallback = clozeFromExamples(definition, nativeLanguage);
         if (cached.length) return cached[Math.floor(Math.random() * cached.length)].exercise;
-        console.warn(`[v2] cloze fallback for "${definition.word}" (${definition.lang}): ${(error as Error).message}`);
         if (fallback) return {...fallback, source: 'examples', aiError: (error as Error).message};
-        throw error;
+        throw Object.assign(error instanceof Error ? error : new Error(String(error)), {extras: {word: definition.word, lang: definition.lang}});
     }
     await cache.insertOne({definitionId: definition._id, nativeLang: nativeLanguage, kind: 'cloze', exercise, model: config.AI_MODEL, createdAt: new Date()});
     return exercise;
@@ -606,23 +601,24 @@ async function postChunks(req: FastifyRequest) {
     const cache = database.collection('ai_exercises');
     const cached = await cache.findOne({definitionId: definition._id, nativeLang: nativeLanguage, kind: 'chunks'});
     if (cached) {
-        const ok = (cached.exercise.chunks as Chunk[]).filter((c) => validGap(c.text, c.gapped, c.answer, definition.word));
-        if (ok.length >= 2) return {chunks: ok, source: 'ai'};
+        const ok = (cached.exercise.chunks as Chunk[]).filter((c) => validGap(c.text, c.gapped, c.answer, c.answer));
+        if (ok.length >= 1) return {chunks: ok, source: 'ai'};
         await cache.deleteOne({_id: cached._id});
     }
     try {
         const chunks = await generateChunks(definition.word, definition.lang, nativeLanguage);
-        if (!chunks.length) throw new Error('AI returned no usable chunks');
+        if (!chunks.length) throw new Error(`AI returned no usable chunks for "${definition.word}" (${definition.lang})`);
         await cache.insertOne({definitionId: definition._id, nativeLang: nativeLanguage, kind: 'chunks', exercise: {chunks}, model: config.AI_MODEL, createdAt: new Date()});
         return {chunks, source: 'ai'};
     } catch (error) {
-        req.log.warn(error);
+        req.log.warn({err: error, word: definition.word, lang: definition.lang}, 'chunks generation failed, trying fallback');
         const chunks = definition.examples.flatMap((example) => {
             const cloze = clozeFromExamples({...definition, examples: [example]}, nativeLanguage);
             return cloze ? [{text: example[definition.lang], gapped: cloze.sentence, answer: cloze.answer, translation: cloze.translation}] : [];
         });
-        if (!chunks.length) throw error;
-        console.warn(`[v2] chunks fallback for "${definition.word}" (${definition.lang}): ${(error as Error).message}`);
+        if (!chunks.length) {
+            throw Object.assign(error instanceof Error ? error : new Error(String(error)), {extras: {word: definition.word, lang: definition.lang}});
+        }
         return {chunks, source: 'examples', aiError: (error as Error).message};
     }
 }
@@ -795,9 +791,15 @@ function wrap(handler: (req: FastifyRequest) => Promise<unknown>) {
             return await handler(req);
         } catch (error) {
             if (error instanceof z.ZodError) return reply.code(400).send({error: error.issues.map((i) => `${i.path.join('.')}: ${i.message}`).join('; ')});
-            const e = error as Error & { statusCode?: number };
-            req.log.error(e);
-            return reply.code(e.statusCode ?? 500).send({error: e.message});
+            const e = error as Error & { statusCode?: number; extras?: Record<string, unknown> };
+            const status = e.statusCode ?? 500;
+            if (status >= 500) {
+                req.log.error({err: e, status, ...(e.extras ?? {})}, e.message);
+                reportApiError(req, e, e.extras);
+            } else {
+                req.log.warn({err: e, status}, e.message);
+            }
+            return reply.code(status).send({error: e.message});
         }
     };
 }

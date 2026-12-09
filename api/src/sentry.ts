@@ -1,7 +1,7 @@
 // Zgłaszanie błędów do Bugsink (zgodny z Sentry). Włączone tylko, gdy jest SENTRY_DSN (w .env na serwerze, poza gitem).
 // Importowany jako pierwszy w index.ts. Bez śledzenia wydajności; tylko wyjątki i błędy 5xx.
 import * as Sentry from '@sentry/node';
-import type {FastifyInstance} from 'fastify';
+import type {FastifyInstance, FastifyRequest} from 'fastify';
 
 const dsn = process.env.SENTRY_DSN;
 
@@ -18,17 +18,26 @@ if (dsn) {
     });
 }
 
+// Raportowanie błędów 5xx do Bugsink (używane przez hook onError oraz wrap() w trasach /v2/*).
+// 4xx (walidacja, autoryzacja, limity) to nie bugi.
+export function reportApiError(request: FastifyRequest, error: unknown, extras?: Record<string, unknown>): void {
+    if (!dsn) return;
+    const status = (error as {statusCode?: number})?.statusCode ?? 500;
+    if (status < 500) return;
+    Sentry.withScope((scope) => {
+        scope.setTag('route', request.routeOptions?.url ?? request.url.split('?')[0]);
+        scope.setTag('method', request.method);
+        scope.setTag('status', String(status));
+        if (extras) scope.setExtras(extras);
+        Sentry.captureException(error);
+    });
+}
+
 // Własny hook zamiast integracji SDK (jej API zmienia się między wersjami). 4xx (walidacja, autoryzacja, limity) to nie bugi.
 export function reportFastifyErrors(app: FastifyInstance): void {
     if (!dsn) return;
     app.addHook('onError', async (request, _reply, error) => {
-        const status = (error as {statusCode?: number}).statusCode ?? 500;
-        if (status < 500) return;
-        Sentry.withScope((scope) => {
-            scope.setTag('route', request.routeOptions?.url ?? request.url.split('?')[0]);
-            scope.setTag('method', request.method);
-            Sentry.captureException(error);
-        });
+        reportApiError(request, error);
     });
 }
 

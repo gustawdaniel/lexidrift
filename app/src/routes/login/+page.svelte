@@ -30,16 +30,43 @@
 	}
 
 	$effect(() => {
-		if (!button) return;
+		if (!button || session.loggedIn) return;
 		const target = button;
-		const timer = setInterval(() => {
-			const google = (window as unknown as { google?: GoogleIdentity }).google;
-			if (!google?.accounts?.id) return;
-			clearInterval(timer);
-			google.accounts.id.initialize({ client_id: CLIENT_ID, callback: onCredential, auto_select: true, use_fedcm_for_prompt: true });
+		let cancelled = false;
+
+		function render(google: GoogleIdentity) {
+			if (cancelled) return;
+			// używamy tylko przycisku renderButton (bez One Tap prompt), więc wyłączamy itp_support/auto_select/FedCM prompt
+			google.accounts.id.initialize({ client_id: CLIENT_ID, callback: onCredential, itp_support: false });
 			google.accounts.id.renderButton(target, { type: 'standard', shape: 'pill', theme: 'outline', size: 'large', text: 'signin_with' });
-		}, 100);
-		return () => clearInterval(timer);
+		}
+
+		const existing = (window as unknown as { google?: GoogleIdentity }).google;
+		if (existing?.accounts?.id) {
+			render(existing);
+			return () => {
+				cancelled = true;
+			};
+		}
+
+		// ładujemy SDK Google wyłącznie na stronie logowania, żeby nie zaśmiecać konsoli i sieci w całej aplikacji
+		let script = document.querySelector<HTMLScriptElement>('script[src="https://accounts.google.com/gsi/client"]');
+		const onLoad = () => {
+			const g = (window as unknown as { google?: GoogleIdentity }).google;
+			if (g?.accounts?.id) render(g);
+		};
+		if (!script) {
+			script = document.createElement('script');
+			script.src = 'https://accounts.google.com/gsi/client';
+			script.async = true;
+			script.defer = true;
+			document.head.appendChild(script);
+		}
+		script.addEventListener('load', onLoad, { once: true });
+		return () => {
+			cancelled = true;
+			script?.removeEventListener('load', onLoad);
+		};
 	});
 
 	interface GoogleIdentity {

@@ -111,15 +111,26 @@ export function isFormOf(answer: string, word: string): boolean {
     return w.length > 2 && a.slice(0, k) === w.slice(0, k);
 }
 
-// Wycina pierwsze wystąpienie jednej z form jako osobny wyraz; zwraca zdanie z "___" i wyciętą formę (z oryginalną wielkością liter)
+// Wycina pierwsze wystąpienie jednej z form jako osobny wyraz; zwraca zdanie z "___" i wyciętą formę (z oryginalną wielkością liter).
+// Najpierw szuka dokładnego dopasowania (que ≠ qué), a jeśli brak — dopasowania bez znaków diakrytycznych (ё↔е, quien↔quién, tu↔tú).
 export function cutGap(sentence: string, forms: string[]): { gapped: string; answer: string } | null {
-    for (const form of forms) {
-        if (!form) continue;
+    const cleanForms = forms.map((f) => f?.trim()).filter(Boolean);
+    for (const form of cleanForms) {
         const re = new RegExp(`(^|[^\\p{L}\\p{N}])(${escapeRe(form)})(?=$|[^\\p{L}\\p{N}])`, 'iu');
         const m = sentence.match(re);
         if (m && m.index !== undefined) {
             const start = m.index + m[1].length;
             return {gapped: sentence.slice(0, start) + '___' + sentence.slice(start + m[2].length), answer: m[2]};
+        }
+    }
+    // druga próba: dopasowanie po normalizacji znaków diakrytycznych (rosyjskie ё/е, hiszpańskie quien/quién, cuanto/cuánto)
+    for (const form of cleanForms) {
+        const target = normalize(form);
+        if (!target || target.includes(' ')) continue;
+        for (const m of sentence.matchAll(/[\p{L}\p{N}]+/gu)) {
+            if (m.index !== undefined && normalize(m[0]) === target) {
+                return {gapped: sentence.slice(0, m.index) + '___' + sentence.slice(m.index + m[0].length), answer: m[0]};
+            }
         }
     }
     return null;
@@ -172,28 +183,49 @@ export interface Chunk {
 
 // Słowa funkcyjne uczymy w typowych zwrotach — każdy pokazuje inne użycie słowa.
 export async function generateChunks(word: string, lang: string, nativeLang: string): Promise<Chunk[]> {
-    // AI czasem myli się w lukach — walidacja odrzuca złe zwroty, wtedy próbujemy jeszcze raz
+    // AI czasem myli się w lukach — walidacja odrzuca złe zwroty; zbieramy poprawne z obu prób
+    const collected: Chunk[] = [];
+    const seen = new Set<string>();
     for (let attempt = 0; attempt < 2; attempt++) {
         const chunks = await generateChunksOnce(word, lang, nativeLang);
-        if (chunks.length >= 2) return chunks;
+        for (const c of chunks) {
+            const key = normalize(c.text);
+            if (!key || seen.has(key)) continue;
+            seen.add(key);
+            collected.push(c);
+        }
+        if (collected.length >= 2) return collected.slice(0, 4);
     }
-    return [];
+    return collected;
+}
+
+interface RawChunk {
+    text?: string;
+    answer?: string;
+    translation?: string;
 }
 
 async function generateChunksOnce(word: string, lang: string, nativeLang: string): Promise<Chunk[]> {
-    const res = await chatJson<{ chunks: Chunk[] }>(
+    const res = await chatJson<{ chunks: RawChunk[] }>(
         'You create vocabulary exercises built on high-frequency chunks (collocations, fixed phrases). Reply with JSON only.',
         `The ${langName(lang)} word "${word}" is a function word, so it must be learned in context.
-Give 4 very common, short ${langName(lang)} chunks or mini-sentences (2–7 words) that contain exactly "${word}" (same spelling and accents — not a different word that looks similar), each showing a different typical use. Prefer phrases a native speaker uses daily.
-For each: {"text": "<chunk>", "translation": "<${translationTask(lang, nativeLang, 'the chunk')}>"}.
+Give 4 very common, short ${langName(lang)} chunks or mini-sentences (2–7 words) that use "${word}" (each showing a different typical use).
+Prefer the exact spelling "${word}" when natural; if the word normally inflects or expands in real speech (e.g. Russian pronouns/prepositions like мой/моя, этот/эта, в/во, ё/е; Spanish haber→he/ha, ud→usted, accented forms like quién/cuánto/cuál; German der/dem/zu/zum), use the natural form and put that exact form in "answer".
+Do not confuse distinct words (e.g. Spanish "que" vs "qué" when "${word}" is "que").
+For each: {"text": "<chunk>", "answer": "<exact word form of '${word}' as it appears in the chunk>", "translation": "<${translationTask(lang, nativeLang, 'the chunk')}>"}.
 Return JSON: {"chunks": [...]}.`,
     );
-    // lukę wycina kod, nie AI (AI myliło miejsce luki): pierwsze wystąpienie słowa jako osobnego wyrazu
+    // lukę wycina kod, nie AI: najpierw samo słowo, potem odmieniona forma podana przez AI
     const valid = (res.chunks ?? []).flatMap((c) => {
-        const gap = cutGap(c.text, [word]);
-        return gap ? [{text: c.text, gapped: gap.gapped, answer: gap.answer, translation: c.translation}] : [];
-    }).filter((c) => validGap(c.text, c.gapped, c.answer, word));
-    // tylko dokładnie to słowo (que ≠ qué); gdy słowo się odmienia (el/la/los), zostawiamy wszystkie
+        if (!c.text || !c.translation) return [];
+        const aiAnswer = c.answer?.trim();
+        const gap = cutGap(c.text, [word, aiAnswer ?? ''].filter(Boolean));
+        if (!gap) return [];
+        const aiProvidedForm = Boolean(aiAnswer) && aiAnswer!.split(/\s+/).length <= 2 && normalize(gap.answer) === normalize(aiAnswer!);
+        const ok = validGap(c.text, gap.gapped, gap.answer, aiProvidedForm ? gap.answer : word);
+        return ok ? [{text: c.text, gapped: gap.gapped, answer: gap.answer, translation: c.translation}] : [];
+    });
+    // jeśli co najmniej 2 zwroty mają dokładnie to słowo (que ≠ qué), preferujemy je; inaczej zostawiamy też odmiany/akcenty
     const exact = valid.filter((c) => c.answer.toLowerCase() === word.toLowerCase());
     return exact.length >= 2 ? exact : valid;
 }

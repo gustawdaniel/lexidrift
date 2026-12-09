@@ -83,4 +83,16 @@ describe('answer matching and gaps', () => {
         expect(validGap('Espero que me entiendas.', '___ ___ me entiendas.', 'que', 'que')).toBe(false);
         expect(isFormOf('casas', 'casa')).toBe(true);
     });
+
+    it('falls back to diacritic-insensitive matching (ё/е, Spanish accents) while still preferring exact matches', () => {
+        expect(cutGap('У меня все хорошо.', ['всё'])).toEqual({gapped: 'У меня ___ хорошо.', answer: 'все'});
+        expect(cutGap('Я думаю о неё каждый день.', ['нее'])).toEqual({gapped: 'Я думаю о ___ каждый день.', answer: 'неё'});
+        expect(cutGap('¿Quién viene hoy?', ['quien'])).toEqual({gapped: '¿___ viene hoy?', answer: 'Quién'});
+        expect(cutGap('¿Cuánto cuesta?', ['cuanto'])).toEqual({gapped: '¿___ cuesta?', answer: 'Cuánto'});
+        // gdy w zdaniu są oba warianty, dokładne dopasowanie wygrywa (que ≠ qué)
+        expect(cutGap('¿Qué quieres que haga?', ['que'])).toEqual({gapped: '¿Qué quieres ___ haga?', answer: 'que'});
+        // odmieniona forma podana obok lematu (np. haber → He, мой → моя)
+        expect(cutGap('He comido mucho.', ['haber', 'He'])).toEqual({gapped: '___ comido mucho.', answer: 'He'});
+        expect(cutGap('Это моя книга.', ['мой', 'моя'])).toEqual({gapped: 'Это ___ книга.', answer: 'моя'});
+    });
 });
