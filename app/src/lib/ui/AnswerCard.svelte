@@ -23,6 +23,8 @@
 		mode,
 		streak,
 		needed,
+		attempt = 0,
+		chunkSeed = 0,
 		onanswer,
 		onvoid
 	}: {
@@ -32,6 +34,8 @@
 		mode: AnswerMode;
 		streak: number;
 		needed: number;
+		attempt?: number;
+		chunkSeed?: number;
 		onanswer: (p: AnswerPayload) => Promise<unknown>;
 		// zadanie okazało się błędne: nie liczymy odpowiedzi
 		onvoid: () => void;
@@ -120,6 +124,12 @@
 	const ruActive = $derived(answerLang === 'ru' && !verdict && !loadError && ready);
 	const ruMode = $derived(ruActive ? prefs.ruKeyboard : 'off');
 	const useTouchRuKeyboard = $derived(ruActive && touch && (ruMode === 'phonetic' || ruMode === 'jcuken'));
+	// lekki pasek znaków specjalnych dla hiszpańskiego i niemieckiego
+	const ACCENT_CHARS: Partial<Record<Lang, readonly string[]>> = {
+		es: ['á', 'é', 'í', 'ó', 'ú', 'ü', 'ñ', '¿', '¡'],
+		de: ['ä', 'ö', 'ü', 'ß']
+	};
+	const accentChars = $derived(!verdict && !loadError && ready ? (ACCENT_CHARS[answerLang] ?? null) : null);
 	const expected = $derived(
 		mode === 'recognize'
 			? mono
@@ -166,7 +176,8 @@
 			api<Chunks>('/v2/exercise/chunks', { method: 'POST', body: { definitionId: id } })
 				.then((c) => {
 					chunkSource = c;
-					chunk = c.chunks[Math.floor(Math.random() * c.chunks.length)] ?? null;
+					// rotacja po próbach zamiast losowania — w jednej sesji pokazujemy różne zwroty bez powtórek pod rząd
+					chunk = c.chunks.length ? c.chunks[(chunkSeed + attempt) % c.chunks.length] : null;
 					if (!chunk) loadError = 'No phrases for this word';
 					timing = null;
 					timer.reset(initialPause());
@@ -347,10 +358,28 @@
 		input.focus({ preventScroll: true });
 	}
 
+	// ponowne odtworzenie audio skrótem Alt+R (przed odpowiedzią: tylko w recognize, po odpowiedzi: poprawna forma + zdanie)
+	function replayAudio() {
+		if (verdict) {
+			const word = answerLang === definition.lang ? verdict.correctForm : definition.word;
+			void autoSpeak([
+				{ lang: definition.lang, text: word },
+				{ lang: definition.lang, text: fullSentence }
+			]);
+		} else if (mode === 'recognize') {
+			void autoSpeak([{ lang: definition.lang, text: definition.word }]);
+		}
+	}
+
 	function onkeydown(e: KeyboardEvent) {
 		if (e.altKey && e.code === 'KeyH') {
 			e.preventDefault();
 			useHint();
+			return;
+		}
+		if (e.altKey && e.code === 'KeyR') {
+			e.preventDefault();
+			replayAudio();
 			return;
 		}
 		if (e.key !== 'Enter') return;
@@ -368,7 +397,19 @@
 	}
 </script>
 
-<svelte:window onkeydown={(e) => verdict && e.key === 'Enter' && !(e.target instanceof HTMLInputElement) && (verdict.exerciseBroken ? onvoid() : submit(verdict.correct))} />
+<svelte:window
+	onkeydown={(e) => {
+		if (e.altKey && e.code === 'KeyR') {
+			e.preventDefault();
+			replayAudio();
+			return;
+		}
+		if (verdict && e.key === 'Enter' && !(e.target instanceof HTMLInputElement)) {
+			if (verdict.exerciseBroken) onvoid();
+			else void submit(verdict.correct);
+		}
+	}}
+/>
 
 <article class="space-y-4">
 	<div class="flex items-center justify-between gap-2">
@@ -456,6 +497,24 @@
 		</div>
 		{#if ruActive}
 			<RussianKeyboard {touch} disabled={checking} onchar={insertVirtual} onbackspace={backspaceVirtual} onsubmit={() => void check()} />
+		{:else if accentChars}
+			<div class="flex flex-wrap gap-1">
+				{#each accentChars as ch (ch)}
+					<button
+						type="button"
+						tabindex="-1"
+						disabled={checking}
+						class="flex h-8 min-w-[2rem] cursor-pointer items-center justify-center rounded border border-line bg-sunken px-2 text-sm font-medium text-ink select-none hover:border-accent/60 hover:bg-panel active:scale-95 active:bg-accent active:text-on-accent disabled:opacity-50"
+						style="touch-action: manipulation"
+						onpointerdown={(e) => {
+							e.preventDefault();
+							insertVirtual(ch);
+						}}
+					>
+						{ch}
+					</button>
+				{/each}
+			</div>
 		{/if}
 	{/if}
 

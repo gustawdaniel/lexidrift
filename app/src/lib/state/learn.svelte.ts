@@ -1,5 +1,6 @@
 import { load, save } from './storage';
 import { session } from './session.svelte';
+import type { Lang } from '../langs';
 import { api, type AnswerMode, type AnswerPayload, type Mode, type ReviewResult, type SessionItem, type SessionResponse, type Stats } from './api';
 
 // ---------------------------------------------------------------------------
@@ -50,6 +51,8 @@ export interface Entry {
 	gap: number;
 	shownAtIndex: number | null; // numer karty w sesji, gdy była ostatnio pokazana
 	shownAt: number | null;
+	// losowy punkt startowy rotacji zwrotów (chunk), żeby w tej samej sesji nie powtarzać tego samego zdania pod rząd
+	chunkSeed?: number;
 }
 
 // Słowa łatwe do pomylenia nie powinny iść jedno po drugim (perro/pero, быть/бить)
@@ -138,9 +141,23 @@ class LearnState {
 	private seq = 0;
 	private sessionId: string = crypto.randomUUID();
 
+	// opcjonalne skupienie sesji na jednym języku (kliknięcie flagi w nagłówku)
+	focusLang = $state<Lang | null>(null);
+
+	private visibleQueue(): Entry[] {
+		return this.focusLang ? this.queue.filter((e) => e.item.lang === this.focusLang) : this.queue;
+	}
+
+	setFocusLang(lang: Lang | null) {
+		this.focusLang = this.focusLang === lang ? null : lang;
+		if (!this.practiceMode && this.visibleQueue().length < 4) {
+			void this.fetchMore();
+		}
+	}
+
 	// pierwsza z kilku najbliższych kart, która nie myli się z poprzednią i (jeśli się da) jest w innym języku
 	get current(): Entry | null {
-		const head = this.queue.slice(0, 4);
+		const head = this.visibleQueue().slice(0, 4);
 		if (!head.length) return null;
 		const last = this.lastShown;
 		if (!last) return head[0];
@@ -152,20 +169,29 @@ class LearnState {
 		return neededFor(entry.isNew, entry.isPractice, entry.errors);
 	}
 
-	// Dogrywka: słowa, które dziś poszły słabo; ćwiczymy do skutku, FSRS bez zmian
+	// Dogrywka: dzisiejsze słabe słowa ('today') albo aktywne pijawki ('leeches'); FSRS bez zmian
 	practiceMode = $state(false);
+	practiceScope = $state<'today' | 'leeches' | null>(null);
+	practiceEmpty = $state<string | null>(null);
 
-	async practice() {
+	async practice(scope: 'today' | 'leeches' = 'today') {
 		if (this.loading) return;
 		this.loading = true;
 		this.error = null;
-		this.practiceMode = true;
+		this.practiceEmpty = null;
 		try {
 			const exclude = this.queue.map((e) => e.item.definition.id).join(',');
-			const res = await api<SessionResponse>(`/v2/practice?limit=20&exclude=${encodeURIComponent(exclude)}`);
+			const langParam = this.focusLang ? `&lang=${this.focusLang}` : '';
+			const res = await api<SessionResponse>(`/v2/practice?limit=20&scope=${scope}&exclude=${encodeURIComponent(exclude)}${langParam}`);
 			const fresh = res.items.map((i) => this.wrap(i));
-			this.queue = [...this.queue, ...fresh];
-			this.done = this.queue.length === 0;
+			if (!fresh.length) {
+				this.practiceEmpty = scope === 'leeches' ? 'No active leeches right now.' : "No weak words from today's session.";
+				return;
+			}
+			this.practiceMode = true;
+			this.practiceScope = scope;
+			this.queue = [...fresh, ...this.queue];
+			this.done = false;
 			this.persist();
 			void this.prefetch(fresh);
 		} catch (e) {
@@ -225,14 +251,15 @@ class LearnState {
 			const pendingByLang = new Map<string, number>();
 			for (const e of this.queue) if (e.isNew && !e.committed) pendingByLang.set(e.item.lang, (pendingByLang.get(e.item.lang) ?? 0) + 1);
 			const pending = [...pendingByLang].map(([l, n]) => `${l}:${n}`).join(',');
-			const res = await api<SessionResponse>(`/v2/session?limit=20&exclude=${encodeURIComponent(exclude)}&pending=${encodeURIComponent(pending)}`);
+			const langParam = this.focusLang ? `&lang=${this.focusLang}` : '';
+			const res = await api<SessionResponse>(`/v2/session?limit=20&exclude=${encodeURIComponent(exclude)}&pending=${encodeURIComponent(pending)}${langParam}`);
 			this.dueTotal = res.stats.dueTotal;
 			this.today = res.today;
 			this.newLeft = Object.values(res.stats.newLeft).reduce((x, y) => x + y, 0);
 			const have = new Set(this.queue.map((e) => e.item.definition.id));
 			const fresh = res.items.filter((i) => !have.has(i.definition.id)).map((i) => this.wrap(i));
 			this.queue = [...this.queue, ...fresh];
-			this.done = this.queue.length === 0;
+			this.done = this.visibleQueue().length === 0;
 			this.persist();
 			void this.prefetch([...this.queue]);
 		} catch (e) {
@@ -263,7 +290,8 @@ class LearnState {
 			errors: 0,
 			gap: FIRST_GAP,
 			shownAtIndex: null,
-			shownAt: null
+			shownAt: null,
+			chunkSeed: Math.floor(Math.random() * 12)
 		};
 	}
 
@@ -274,7 +302,21 @@ class LearnState {
 	}
 
 	private reinsert(rest: Entry[], entry: Entry, position: number) {
-		const at = Math.min(position, rest.length);
+		// przy filtrze języka licz odstęp względem widocznych kart tego języka
+		let at = Math.min(position, rest.length);
+		if (this.focusLang) {
+			let seen = 0;
+			at = rest.length;
+			for (let i = 0; i < rest.length; i++) {
+				if (rest[i].item.lang === this.focusLang) {
+					if (seen >= position) {
+						at = i;
+						break;
+					}
+					seen++;
+				}
+			}
+		}
 		entry.shownAtIndex = this.shownCount;
 		entry.shownAt = Date.now();
 		this.queue = [...rest.slice(0, at), entry, ...rest.slice(at)];
@@ -282,10 +324,12 @@ class LearnState {
 
 	private afterChange() {
 		this.persist();
-		if (this.queue.length < 6 && !this.practiceMode) void this.fetchMore();
-		if (this.queue.length === 0 && this.practiceMode) {
+		const visible = this.visibleQueue();
+		if (visible.length < 6 && !this.practiceMode) void this.fetchMore();
+		if (!this.queue.some((e) => e.isPractice) && this.practiceMode) {
 			this.practiceMode = false;
-			this.done = true;
+			this.practiceScope = null;
+			this.done = visible.length === 0;
 		}
 	}
 
@@ -418,6 +462,8 @@ class LearnState {
 		this.sessionId = crypto.randomUUID();
 		save(DECK_KEY, null);
 		this.practiceMode = false;
+		this.practiceScope = null;
+		this.practiceEmpty = null;
 	}
 }
 

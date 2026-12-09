@@ -32,6 +32,7 @@ interface UserDoc {
     learningLanguages?: Lang[];
     explainVia?: Partial<Record<Lang, Lang>>;
     newPerDay?: number;
+    newPerDayByLang?: Partial<Record<Lang, number>>;
     reminder?: Reminder;
 }
 
@@ -78,13 +79,15 @@ function settingsOf(user: UserDoc) {
     const learning = user.learningLanguages?.length
         ? user.learningLanguages
         : [user.defaultLanguageToLearn ?? 'es'];
+    const fallbackNew = user.newPerDay ?? 10;
     return {
         nativeLanguage: user.language ?? 'en',
         // można uczyć się też języka objaśnień (np. angielskiego po angielsku)
         learningLanguages: learning,
         // przez jaki język objaśniamy każdy język nauki; ten sam język = jednojęzycznie
         explainVia: Object.fromEntries(learning.map((l) => [l, user.explainVia?.[l] ?? user.language ?? 'en'])) as Record<Lang, Lang>,
-        newPerDay: user.newPerDay ?? 10,
+        newPerDay: fallbackNew,
+        newPerDayByLang: Object.fromEntries(learning.map((l) => [l, user.newPerDayByLang?.[l] ?? fallbackNew])) as Record<Lang, number>,
     };
 }
 
@@ -282,6 +285,7 @@ const settingsBody = z.object({
     // zod 4: record z kluczem-enumem wymaga wszystkich kluczy — tu podaje się tylko uczone języki
     explainVia: z.partialRecord(langSchema, langSchema).optional(),
     newPerDay: z.number().int().min(0).max(100).optional(),
+    newPerDayByLang: z.partialRecord(langSchema, z.number().int().min(0).max(100)).optional(),
 });
 
 async function putSettings(req: FastifyRequest) {
@@ -295,6 +299,7 @@ async function putSettings(req: FastifyRequest) {
         set.defaultLanguageToLearn = body.learningLanguages[0]; // stara aplikacja dalej działa
     }
     if (body.newPerDay !== undefined) set.newPerDay = body.newPerDay;
+    if (body.newPerDayByLang) set.newPerDayByLang = body.newPerDayByLang;
     if (body.explainVia) set.explainVia = body.explainVia;
     await database.collection('users').updateOne({_id: uid}, {$set: set});
     return getMe(req);
@@ -306,6 +311,8 @@ const sessionQuery = z.object({
     exclude: z.string().max(4000).default(''),
     // nowe słowa w kolejce, jeszcze niezapisane (np. "es:2,ru:1") — liczą się do dziennego limitu
     pending: z.string().max(200).default(''),
+    // opcjonalne skupienie na jednym języku bez zmiany ustawień konta
+    lang: langSchema.optional(),
 });
 
 type SessionItem = {
@@ -325,13 +332,14 @@ function parsePending(text: string): Record<string, number> {
 }
 
 async function getSession(req: FastifyRequest) {
-    const {limit, exclude, pending} = sessionQuery.parse(req.query);
+    const {limit, exclude, pending, lang: focusLang} = sessionQuery.parse(req.query);
     const excluded = exclude.split(',').filter(Boolean);
     const pendingNew = parsePending(pending);
     const database = await db();
     const uid = userId(req);
     const user = await loadUser(database, uid);
-    const {learningLanguages, nativeLanguage, newPerDay, explainVia} = settingsOf(user);
+    const {learningLanguages, nativeLanguage, newPerDay, newPerDayByLang, explainVia} = settingsOf(user);
+    const activeLangs = focusLang && learningLanguages.includes(focusLang) ? [focusLang] : learningLanguages;
     const mature = await maturePerLang(database, uid);
     const now = new Date();
     const tz = tzOf(req);
@@ -339,13 +347,13 @@ async function getSession(req: FastifyRequest) {
     const cards = database.collection<CardDoc>('srs_cards');
 
     // zaległe (wszystko z dzisiejszą datą); najpierw te najbliższe zapomnienia (najniższe R wg FSRS)
-    const dueQuery = {userId: uid, lang: {$in: learningLanguages}, due: {$lt: dueBy}, definitionId: {$nin: excluded}};
+    const dueQuery = {userId: uid, lang: {$in: activeLangs}, due: {$lt: dueBy}, definitionId: {$nin: excluded}};
     const dueCandidates = await cards.find(dueQuery).sort({due: 1}).limit(limit * 3).toArray();
     const dueCards = dueCandidates
         .map((c) => ({c, r: retrievability(c, now)}))
         .sort((a, b) => a.r - b.r)
         .slice(0, limit);
-    const dueTotal = await cards.countDocuments({userId: uid, lang: {$in: learningLanguages}, due: {$lt: dueBy}});
+    const dueTotal = await cards.countDocuments({userId: uid, lang: {$in: activeLangs}, due: {$lt: dueBy}});
 
     // nowych mniej, gdy zaległości rosną
     const throttle = dueTotal > 100 ? 0 : dueTotal > 50 ? 0.5 : 1;
@@ -354,10 +362,11 @@ async function getSession(req: FastifyRequest) {
     const newLeft: Record<string, number> = {};
     const freshDefs: DefinitionDoc[] = [];
     const freeSlots = Math.max(0, limit - dueCards.length);
-    const perLangSlots = Math.max(1, Math.ceil(Math.max(freeSlots, Math.ceil(limit * 0.3)) / learningLanguages.length));
-    for (const lang of learningLanguages) {
+    const perLangSlots = Math.max(1, Math.ceil(Math.max(freeSlots, Math.ceil(limit * 0.3)) / activeLangs.length));
+    for (const lang of activeLangs) {
         const introducedToday = await cards.countDocuments({userId: uid, lang, createdAt: {$gte: today}});
-        const allowance = Math.floor(Math.max(0, newPerDay - introducedToday - (pendingNew[lang] ?? 0)) * throttle);
+        const langLimit = newPerDayByLang[lang] ?? newPerDay;
+        const allowance = Math.floor(Math.max(0, langLimit - introducedToday - (pendingNew[lang] ?? 0)) * throttle);
         newLeft[lang] = allowance;
         const defs = await nextNewDefinitions(database, uid, lang, Math.min(allowance, perLangSlots) + excluded.length, budget);
         freshDefs.push(...defs.filter((d) => !excluded.includes(d._id.toHexString())).slice(0, Math.min(allowance, perLangSlots)));
@@ -392,46 +401,101 @@ async function getSession(req: FastifyRequest) {
     };
 }
 
-// Dogrywka: dzisiejsze słowa, które poszły słabo (błąd, podpowiedź albo niski wynik). Bez wpływu na FSRS.
+// Dogrywka: dzisiejsze słabe słowa (scope=today) albo aktywne "pijawki" (scope=leeches). Bez wpływu na FSRS.
+// Pijawki wychodzą z listy automatycznie: albo gdy FSRS podbije stabilność do ≥ 14 dni,
+// albo gdy ostatnie 3 zapisane powtórki (committed) były bezbłędne — historyczne lapses nie skazują karty na zawsze.
+const LEECH_GRADUATION_STABILITY = 14;
+const LEECH_CLEAN_STREAK = 3;
+
 const practiceQuery = z.object({
     limit: z.coerce.number().int().min(1).max(60).default(20),
     exclude: z.string().max(4000).default(''),
+    scope: z.enum(['today', 'leeches']).default('today'),
+    lang: langSchema.optional(),
 });
 
 async function getPractice(req: FastifyRequest) {
-    const {limit, exclude} = practiceQuery.parse(req.query);
+    const {limit, exclude, scope, lang: focusLang} = practiceQuery.parse(req.query);
     const excluded = new Set(exclude.split(',').filter(Boolean));
     const database = await db();
     const uid = userId(req);
     const user = await loadUser(database, uid);
     const {learningLanguages, nativeLanguage, explainVia} = settingsOf(user);
+    const activeLangs = focusLang && learningLanguages.includes(focusLang) ? [focusLang] : learningLanguages;
     const mature = await maturePerLang(database, uid);
-    const cardsById = new Map((await database.collection<CardDoc>('srs_cards').find({userId: uid}).toArray()).map((c) => [c.definitionId, c]));
-    const today = startOfDay(new Date(), tzOf(req));
-    const rows = await database.collection('srs_reviews').aggregate<{ _id: ObjectId; answers: number; wrong: number; avgScore: number; hinted: number }>([
-        {$match: {userId: uid, reviewedAt: {$gte: today}, correct: {$in: [true, false]}, lang: {$in: learningLanguages}}},
-        {$group: {
-            _id: '$definitionId', answers: {$sum: 1},
-            wrong: {$sum: {$cond: ['$correct', 0, 1]}},
-            hinted: {$sum: {$cond: [{$gt: ['$hintLevel', 0]}, 1, 0]}},
-            avgScore: {$avg: '$score'},
-        }},
-        {$match: {$or: [{wrong: {$gt: 0}}, {hinted: {$gt: 0}}, {avgScore: {$lt: 0.75}}]}},
-        {$sort: {wrong: -1, avgScore: 1}},
-    ]).toArray();
-    const picked = rows.filter((r) => !excluded.has(r._id.toHexString())).slice(0, limit);
-    const defs = new Map((await database.collection<DefinitionDoc>('definitions').find({_id: {$in: picked.map((r) => r._id)}}).toArray())
+    const allCards = await database.collection<CardDoc>('srs_cards').find({userId: uid, lang: {$in: activeLangs}}).toArray();
+    const cardsById = new Map(allCards.map((c) => [c.definitionId, c]));
+
+    let pickedIds: ObjectId[] = [];
+    let weakTotal = 0;
+
+    if (scope === 'leeches') {
+        const candidates = allCards.filter(
+            (c) => c.state !== State.New && c.reps >= 2 && c.stability < LEECH_GRADUATION_STABILITY && (c.lapses >= 2 || c.difficulty >= 8),
+        );
+        const recent = candidates.length
+            ? await database.collection<{ definitionId: ObjectId; correct: boolean }>('srs_reviews')
+                .find(
+                    {
+                        userId: uid,
+                        definitionId: {$in: candidates.map((c) => new ObjectId(c.definitionId))},
+                        committed: true,
+                        correct: {$in: [true, false]},
+                    },
+                    {projection: {definitionId: 1, correct: 1}},
+                )
+                .sort({reviewedAt: -1})
+                .toArray()
+            : [];
+        const streakByDef = new Map<string, boolean[]>();
+        for (const r of recent) {
+            const k = r.definitionId.toHexString();
+            const arr = streakByDef.get(k);
+            if (!arr) streakByDef.set(k, [r.correct]);
+            else if (arr.length < LEECH_CLEAN_STREAK) arr.push(r.correct);
+        }
+        const liveLeeches = candidates
+            .filter((c) => {
+                const last = streakByDef.get(c.definitionId);
+                return !(last && last.length >= LEECH_CLEAN_STREAK && last.every(Boolean));
+            })
+            .sort((a, b) => a.stability - b.stability || b.difficulty - a.difficulty);
+        weakTotal = liveLeeches.length;
+        pickedIds = liveLeeches
+            .filter((c) => !excluded.has(c.definitionId))
+            .slice(0, limit)
+            .map((c) => new ObjectId(c.definitionId));
+    } else {
+        const today = startOfDay(new Date(), tzOf(req));
+        const rows = await database.collection('srs_reviews').aggregate<{ _id: ObjectId; answers: number; wrong: number; avgScore: number; hinted: number }>([
+            {$match: {userId: uid, reviewedAt: {$gte: today}, correct: {$in: [true, false]}, lang: {$in: activeLangs}}},
+            {$group: {
+                _id: '$definitionId', answers: {$sum: 1},
+                wrong: {$sum: {$cond: ['$correct', 0, 1]}},
+                hinted: {$sum: {$cond: [{$gt: ['$hintLevel', 0]}, 1, 0]}},
+                avgScore: {$avg: '$score'},
+            }},
+            {$match: {$or: [{wrong: {$gt: 0}}, {hinted: {$gt: 0}}, {avgScore: {$lt: 0.75}}]}},
+            {$sort: {wrong: -1, avgScore: 1}},
+        ]).toArray();
+        weakTotal = rows.length;
+        pickedIds = rows.filter((r) => !excluded.has(r._id.toHexString())).slice(0, limit).map((r) => r._id);
+    }
+
+    const defs = new Map((await database.collection<DefinitionDoc>('definitions').find({_id: {$in: pickedIds}}).toArray())
         .map((d) => [d._id.toHexString(), d]));
-    const items = picked.flatMap((r) => {
-        const def = defs.get(r._id.toHexString());
+    const items = pickedIds.flatMap((id) => {
+        const def = defs.get(id.toHexString());
         if (!def) return [];
+        const card = cardsById.get(id.toHexString()) ?? null;
         return [{
             kind: 'practice' as const, lang: def.lang, mode: isFunctionWord(def.examples) ? 'chunk' : 'recognize',
-            explain: explainFor(def.lang, explainVia[def.lang], cardsById.get(def._id.toHexString()) ?? null, mature[def.lang] ?? 0),
+            card: card ? {state: card.state, stability: card.stability, reps: card.reps, lapses: card.lapses, retrievability: retrievability(card, new Date())} : undefined,
+            explain: explainFor(def.lang, explainVia[def.lang], card, mature[def.lang] ?? 0),
             definition: publicDefinition(def),
         }];
     });
-    return {nativeLanguage, learningLanguages, explainVia, items: interleave<SessionItem>(items, []), weakTotal: rows.length};
+    return {nativeLanguage, learningLanguages, explainVia, items: interleave<SessionItem>(items, []), weakTotal, scope};
 }
 
 // Liczniki dnia z bazy (przetrwają odświeżenie i zmianę urządzenia)

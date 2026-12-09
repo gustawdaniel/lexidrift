@@ -261,6 +261,43 @@ describe('stats log', () => {
         const esSaved = await db.collection('srs_reviews').findOne({userId: id, lang: 'es', pauseCount: 0});
         expect(esSaved!.medianLatency).toBe(3000);
     });
+
+    it('supports per-language newPerDayByLang, session lang filter, and self-graduating leeches practice', async () => {
+        const app = await testApp();
+        const {id, auth} = await seedUser(db, {newPerDay: 10});
+
+        // per-language limit: es=1 zamiast globalnego 10
+        const setRes = await app.inject({method: 'PUT', url: '/v2/settings', headers: auth, payload: {newPerDayByLang: {es: 1}}});
+        expect(setRes.statusCode).toBe(200);
+        expect(setRes.json().newPerDayByLang).toMatchObject({es: 1});
+        const sess = await app.inject({method: 'GET', url: '/v2/session?limit=20&lang=es', headers: auth});
+        expect(sess.json().items).toHaveLength(1);
+
+        // 3 karty z wysokim lapses=4:
+        // 1) "que": S=0.5, brak 3 czystych powtórek → aktywna pijawka
+        // 2) "casa": S=20 (≥14 dni!) → wyleczona przez stabilność FSRS mimo lapses=4
+        // 3) "perro": S=3, ale ostatnie 3 committed były poprawne → wyleczona przez serię 3 czystych powtórek
+        const now = Date.now();
+        const mkCard = (word: string, stability: number) => ({
+            userId: id, definitionId: defs.get(word)!.toHexString(), lang: LANG, word, rank: 1,
+            due: new Date(now + 86_400_000), stability, difficulty: 9.2, scheduled_days: 1, learning_steps: 0,
+            reps: 5, lapses: 4, state: 2, last_review: new Date(now - 86_400_000), createdAt: new Date(now - 5 * 86_400_000), updatedAt: new Date(),
+        });
+        await db.collection('srs_cards').insertMany([mkCard('que', 0.5), mkCard('casa', 20), mkCard('perro', 3)]);
+        await db.collection('srs_reviews').insertMany([
+            // 3 czyste committed dla "perro"
+            ...[1, 2, 3].map((h) => ({
+                userId: id, definitionId: defs.get('perro')!, lang: LANG, word: 'perro', mode: 'produce',
+                event: 'answer', correct: true, committed: true, reviewedAt: new Date(now - h * 3_600_000),
+            })),
+            // dla "que" ostatnia committed była błędna
+            {userId: id, definitionId: defs.get('que')!, lang: LANG, word: 'que', mode: 'chunk', event: 'answer', correct: false, committed: true, reviewedAt: new Date(now - 3_600_000)},
+        ]);
+
+        const leeches = await app.inject({method: 'GET', url: '/v2/practice?scope=leeches&lang=es', headers: auth});
+        expect(leeches.statusCode).toBe(200);
+        expect(leeches.json().items.map((i: {definition: {word: string}}) => i.definition.word)).toEqual(['que']);
+    });
 });
 
 describe('video worker routes', () => {

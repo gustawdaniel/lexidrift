@@ -53,8 +53,21 @@
 		onlearned(alreadyKnown);
 	}
 
+	function replayAudio() {
+		const sentence = definition.functionWord ? chunks?.chunks[0]?.text : example?.[definition.lang];
+		void autoSpeak([
+			{ lang: definition.lang, text: definition.word },
+			{ lang: definition.lang, text: sentence }
+		]);
+	}
+
 	function onkey(e: KeyboardEvent) {
 		if (e.target instanceof HTMLInputElement) return;
+		if (e.altKey && e.code === 'KeyR') {
+			e.preventDefault();
+			replayAudio();
+			return;
+		}
 		if (e.key === '1' || e.key === ' ' || e.key === 'Enter') {
 			e.preventDefault();
 			done(false);

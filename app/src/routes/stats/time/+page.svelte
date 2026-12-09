@@ -192,7 +192,33 @@
 		return relBins.map((b, i) => ({ label: b.label, value: rows.length ? counts[i] / rows.length : 0, note: `${counts[i]} answers` }));
 	});
 
+	// ---- pauzy, skupienie i czas czytania feedbacku (nowy stoper) ----
+	const pauseSummary = $derived.by(() => {
+		const rows = stats.answers.filter((a) => a.wallMs !== null && (mode === 'all' || a.mode === mode));
+		const cont = rows.filter((a) => (a.pauseCount ?? 0) === 0);
+		const paused = rows.filter((a) => (a.pauseCount ?? 0) > 0);
+		const activeMin = rows.reduce((s, a) => s + Math.min(a.ms ?? 0, CAP), 0) / 60_000;
+		const pausedMin = rows.reduce((s, a) => s + (a.pausedMs ?? 0), 0) / 60_000;
+		const feedbackRows = rows.filter((a) => a.answeredAt !== null && a.t >= a.answeredAt);
+		const feedbackMin = feedbackRows.reduce((s, a) => s + Math.min(60_000, a.t - a.answeredAt!), 0) / 60_000;
+		const feedbackMed = median(feedbackRows.map((a) => Math.min(60_000, a.t - a.answeredAt!)));
+		return {
+			n: rows.length,
+			contN: cont.length,
+			contAcc: cont.length ? cont.filter((a) => a.ok).length / cont.length : null,
+			contMed: median(cont.filter((a) => a.ms !== null).map((a) => a.ms!)),
+			pausedN: paused.length,
+			pausedAcc: paused.length ? paused.filter((a) => a.ok).length / paused.length : null,
+			pausedMed: median(paused.filter((a) => a.ms !== null).map((a) => a.ms!)),
+			activeMin,
+			pausedMin,
+			feedbackMin,
+			feedbackMed
+		};
+	});
+
 	const s1 = (v: number) => `${v < 10 ? v.toFixed(1) : Math.round(v)}s`;
+	const m1 = (v: number) => `${v < 10 ? v.toFixed(1) : Math.round(v)} min`;
 	const dateFmt = (t: number) => new Date(t).toLocaleDateString(undefined, { month: 'short', day: 'numeric' });
 </script>
 
@@ -212,7 +238,7 @@
 </div>
 
 <div class="space-y-4">
-	<Panel title="per language" hint="geo mean = typical time robust to outliers · vs your median = time ÷ your running median for that question type (1.0× = usual) · trend = last 7 days vs the 3 weeks before">
+	<Panel title="per language" hint="geo mean = typical time robust to outliers · vs your median = time ÷ your running median for that language & question type (1.0× = usual) · trend = last 7 days vs the 3 weeks before">
 		<div class="overflow-x-auto">
 			<table class="w-full font-mono text-xs">
 				<thead class="text-faint">
@@ -233,6 +259,35 @@
 				</tbody>
 			</table>
 		</div>
+	</Panel>
+
+	<Panel title="focus, pauses & feedback time" hint="collected by the pause-aware timer (tab switch, blur, sleep, 30s idle). Feedback time = Next − Check (capped at 60s).">
+		{#if pauseSummary.n === 0}
+			<p class="py-2 font-mono text-xs text-faint">No pause telemetry yet — new answers will appear here automatically.</p>
+		{:else}
+			<div class="grid gap-3 font-mono text-xs sm:grid-cols-4">
+				<div class="rounded-md border border-line-soft bg-sunken p-2.5">
+					<div class="text-[11px] text-faint">continuous cards</div>
+					<div class="mt-1 text-base text-ink">{pc(pauseSummary.contAcc)} <span class="text-xs text-faint">({pauseSummary.contN})</span></div>
+					<div class="text-[11px] text-faint">median {secs(pauseSummary.contMed)}</div>
+				</div>
+				<div class="rounded-md border border-line-soft bg-sunken p-2.5">
+					<div class="text-[11px] text-faint">paused cards</div>
+					<div class="mt-1 text-base text-ink">{pc(pauseSummary.pausedAcc)} <span class="text-xs text-faint">({pauseSummary.pausedN} · {pc(pauseSummary.pausedN / pauseSummary.n)})</span></div>
+					<div class="text-[11px] text-faint">active med {secs(pauseSummary.pausedMed)}</div>
+				</div>
+				<div class="rounded-md border border-line-soft bg-sunken p-2.5">
+					<div class="text-[11px] text-faint">active vs paused</div>
+					<div class="mt-1 text-base text-ink">{m1(pauseSummary.activeMin)} <span class="text-xs text-faint">/ {m1(pauseSummary.pausedMin)} away</span></div>
+					<div class="text-[11px] text-faint">n={pauseSummary.n} timed cards</div>
+				</div>
+				<div class="rounded-md border border-line-soft bg-sunken p-2.5">
+					<div class="text-[11px] text-faint">reading feedback</div>
+					<div class="mt-1 text-base text-ink">{m1(pauseSummary.feedbackMin)}</div>
+					<div class="text-[11px] text-faint">median {secs(pauseSummary.feedbackMed)} / card</div>
+				</div>
+			</div>
+		{/if}
 	</Panel>
 
 	<Panel title="distribution" hint="share of answers per time bucket (seconds, log-spaced) — a long right tail = words you have to dig for">

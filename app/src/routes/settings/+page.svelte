@@ -11,6 +11,7 @@
 	let native = $state<Lang>('pl');
 	let learning = $state<Lang[]>([]);
 	let newPerDay = $state(10);
+	let newPerDayByLang = $state<Partial<Record<Lang, number>>>({});
 	let explainVia = $state<Partial<Record<Lang, Lang>>>({});
 	let saving = $state(false);
 	let message = $state<{ ok: boolean; text: string } | null>(null);
@@ -21,6 +22,7 @@
 		native = me.nativeLanguage;
 		learning = [...me.learningLanguages];
 		newPerDay = me.newPerDay;
+		newPerDayByLang = { ...me.newPerDayByLang };
 		explainVia = { ...me.explainVia };
 	});
 
@@ -32,7 +34,17 @@
 		saving = true;
 		message = null;
 		try {
-			session.me = await api<Me>('/v2/settings', { method: 'PUT', body: { nativeLanguage: native, learningLanguages: learning, newPerDay, explainVia: Object.fromEntries(learning.map((l) => [l, explainVia[l] ?? native])) } });
+			const perLang = Object.fromEntries(learning.map((l) => [l, Math.max(0, Math.min(100, Math.round(newPerDayByLang[l] ?? newPerDay)))]));
+			session.me = await api<Me>('/v2/settings', {
+				method: 'PUT',
+				body: {
+					nativeLanguage: native,
+					learningLanguages: learning,
+					newPerDay,
+					newPerDayByLang: perLang,
+					explainVia: Object.fromEntries(learning.map((l) => [l, explainVia[l] ?? native]))
+				}
+			});
 			learn.reset();
 			message = { ok: true, text: 'Saved.' };
 		} catch (e) {
@@ -88,8 +100,26 @@
 	{/if}
 
 	<div>
-		<p class="label-caps mb-2">New words per language per day</p>
-		<input type="number" min="0" max="100" class="field max-w-[8rem]" bind:value={newPerDay} />
+		<p class="label-caps mb-2">New words per day (per language)</p>
+		{#if learning.length}
+			<div class="space-y-2">
+				{#each learning as l (l)}
+					<label class="flex items-center gap-3 text-sm">
+						<span class="w-28">{LANG_FLAG[l]} {LANG_NAME[l]}</span>
+						<input
+							type="number"
+							min="0"
+							max="100"
+							class="field w-24"
+							value={newPerDayByLang[l] ?? newPerDay}
+							onchange={(e) => (newPerDayByLang = { ...newPerDayByLang, [l]: Math.max(0, Math.min(100, Number(e.currentTarget.value) || 0)) })}
+						/>
+					</label>
+				{/each}
+			</div>
+		{:else}
+			<input type="number" min="0" max="100" class="field max-w-[8rem]" bind:value={newPerDay} />
+		{/if}
 		<p class="mt-2 text-xs text-faint">Fewer new words are introduced automatically when reviews pile up.</p>
 	</div>
 

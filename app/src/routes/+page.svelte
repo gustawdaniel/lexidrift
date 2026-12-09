@@ -40,18 +40,42 @@
 
 <svelte:head><title>Learn · lexidrift</title></svelte:head>
 
-<div class="mb-4 flex items-center gap-3 font-mono text-[12px] text-faint">
+<div class="mb-4 flex flex-wrap items-center gap-x-3 gap-y-1.5 font-mono text-[12px] text-faint">
 	<span title="Answers today (all saved)">today {learn.today.answers} answers</span>
 	{#if accuracy !== null}<span>· {accuracy}% ok</span>{/if}
 	<span title="New words started today">· {learn.today.newWords} new</span>
 	<span title="Words reviewed or learned today (saved to the schedule)">· {learn.today.finished} scheduled</span>
 	<span title="Cards in the session queue">· queue {learn.queue.length}</span>
-	{#if learn.practiceMode}<span class="text-accent-ink" title="Drill mode: does not change the schedule">· drill</span>{/if}
+	{#if learn.practiceMode}
+		<span class="text-accent-ink" title="Drill mode: does not change the schedule">· {learn.practiceScope === 'leeches' ? 'leeches' : 'drill'}</span>
+	{/if}
 	{#if learn.dueTotal}<span title="Reviews due">· {learn.dueTotal} due</span>{/if}
-	<span class="ml-auto flex gap-2">
-		{#each session.me?.learningLanguages ?? [] as l (l)}<LangBadge lang={l} label={false} />{/each}
+	<span class="ml-auto flex items-center gap-1.5">
+		<button
+			type="button"
+			class="cursor-pointer rounded border border-line bg-panel px-1.5 py-0.5 text-[11px] text-muted hover:border-accent/60 hover:text-ink disabled:opacity-50"
+			onclick={() => learn.practice('leeches')}
+			disabled={learn.loading}
+			title="Drill currently fragile hard words (automatically graduate once stability ≥ 14d or 3 clean reviews)"
+		>
+			leeches
+		</button>
+		{#each session.me?.learningLanguages ?? [] as l (l)}
+			<button
+				type="button"
+				class="cursor-pointer rounded-full px-1 py-0.5 transition-opacity {learn.focusLang === l ? 'ring-1 ring-accent bg-accent-soft' : learn.focusLang ? 'opacity-40 hover:opacity-80' : 'hover:bg-sunken'}"
+				aria-pressed={learn.focusLang === l}
+				title={learn.focusLang === l ? `Showing ${l.toUpperCase()} only — click to show all languages` : `Focus on ${l.toUpperCase()} only`}
+				onclick={() => learn.setFocusLang(l)}
+			>
+				<LangBadge lang={l} label={false} />
+			</button>
+		{/each}
 	</span>
 </div>
+{#if learn.practiceEmpty}
+	<p class="mb-3 rounded-md border border-line bg-sunken px-3 py-1.5 text-xs text-muted">{learn.practiceEmpty}</p>
+{/if}
 
 <!-- postęp dnia: słowa (zaległe + nowe) i czas względem celu -->
 {#if learn.today.answers || learn.progress.total}
@@ -97,6 +121,8 @@
 					mode={entry.mode as AnswerMode}
 					streak={entry.streak}
 					needed={learn.needed(entry)}
+					attempt={entry.attempts}
+					chunkSeed={entry.chunkSeed ?? 0}
 					onanswer={(p) => answered(entry, p)}
 					onvoid={() => learn.voidAnswer(entry)}
 				/>
@@ -113,8 +139,12 @@
 		<p class="text-lg font-semibold">All done for now.</p>
 		<p class="mt-2 text-muted">No reviews due and today's new words are in. The schedule is saved — spacing is what makes it stick.</p>
 		<p class="mt-2 text-muted">Not confident yet? Drill the words that went badly today until you get them right (does not change the schedule).</p>
-		<div class="mt-4 flex justify-center gap-2">
-			<button class="btn-primary" onclick={() => learn.practice()}>Drill today's weak words</button>
+		<div class="mt-4 flex flex-wrap justify-center gap-2">
+			<button class="btn-primary" onclick={() => learn.practice('today')}>Drill today's weak words</button>
+			<button class="btn" onclick={() => learn.practice('leeches')} title="Hard words with stability < 14d (graduate automatically after 3 clean reviews)">Drill leeches</button>
+			{#if learn.focusLang}
+				<button class="btn" onclick={() => learn.setFocusLang(null)}>Show all languages</button>
+			{/if}
 			<button class="btn" onclick={() => { learn.reset(); learn.fetchMore(); }}>Check for reviews</button>
 		</div>
 	</div>
