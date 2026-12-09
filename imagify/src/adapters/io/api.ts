@@ -1,4 +1,4 @@
-import {reportFastifyErrors} from "../../sentry";
+import {reportApiError, reportFastifyErrors} from "../../sentry";
 import {installGuard, limitsFromEnv} from './guard';
 import {ImageResponse, ImageSelector, InputAdapter} from "../../ports/io.port";
 import cors from '@fastify/cors'
@@ -72,7 +72,14 @@ export class ApiAdapter implements InputAdapter {
 
     async startServer(port: number) {
         // trustProxy: za Caddy prawdziwe IP klienta jest w X-Forwarded-For (limity per IP)
-        const fastify = Fastify({logger: true, trustProxy: true});
+        // redakcja Authorization/Cookie, żeby JWT nie trafiał do logów VictoriaLogs
+        const fastify = Fastify({
+            logger: {
+                level: process.env.LOG_LEVEL ?? 'info',
+                redact: ['req.headers.authorization', 'req.headers.cookie'],
+            },
+            trustProxy: true,
+        });
         reportFastifyErrors(fastify);
         await fastify.register(cors, {});
 
@@ -118,8 +125,17 @@ export class ApiAdapter implements InputAdapter {
 
         fastify.post('/imagine', async (req: FastifyRequest<{ Body: ImageSelector }>, reply: FastifyReply) => {
             const request = req.body;
+            if (!request?.prompt?.trim()) {
+                return reply.status(400).send({success: false, error: 'Prompt is required'});
+            }
             const response = await this.imaginePicture(request);
-            reply.status(response.success ? 200 : 400).send(response);
+            if (!response.success) {
+                const err = Object.assign(new Error(response.error), {statusCode: 502});
+                req.log.error({err, style: request.style}, 'image generation failed');
+                reportApiError(req, err, {style: request.style});
+                return reply.status(502).send(response);
+            }
+            return reply.status(200).send(response);
         })
 
         fastify.get('/', async (_req: FastifyRequest, reply: FastifyReply) => {

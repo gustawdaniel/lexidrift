@@ -14,9 +14,10 @@ const configSchema = z.object({
     S3_BUCKET_NAME: z.string().default(''),
     S3_DIR: z.string().default(''),
     TOGETHER_API_KEY: z.string().default(''),
-    // FLUX.1-schnell przestał być serverless w Together (2026); nowe obrazki generuje ten model,
-    // a stare (FLUX.1-schnell) nadal są czytane z cache w S3.
-    IMAGIFY_MODEL: z.string().default('black-forest-labs/FLUX.2-dev'),
+    // FLUX.1-schnell (wycofany 2026) i FLUX.2-dev (wycofywany 2027-01-04) zostają w cache S3;
+    // nowe obrazki generuje Juggernaut-pro-flux (serverless, 3× tańszy, bez blokady ZDR/passthrough) z fallbackiem na Qwen-Image.
+    IMAGIFY_MODEL: z.string().default('RunDiffusion/Juggernaut-pro-flux'),
+    IMAGIFY_FALLBACK_MODEL: z.string().default('Qwen/Qwen-Image'),
     JWT_SECRET: z.string(),
 });
 
@@ -41,6 +42,7 @@ export const config = {
     together: {
         apiKey: env.TOGETHER_API_KEY,
         model: env.IMAGIFY_MODEL,
+        fallbackModel: env.IMAGIFY_FALLBACK_MODEL,
     },
     jwtSecret: env.JWT_SECRET,
 }

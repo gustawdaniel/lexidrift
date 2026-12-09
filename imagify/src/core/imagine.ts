@@ -5,7 +5,13 @@ import {config} from "./config";
 import {Key} from "./helpers/storage/key";
 import {LoggerAdapter} from "../ports/logger.port";
 
-const LEGACY_MODEL = "black-forest-labs/FLUX.1-schnell";
+// Stare modele czytane z cache S3, żeby wcześniej wygenerowane obrazki nie generowały się ponownie.
+const LEGACY_MODELS = [
+    "black-forest-labs/FLUX.2-dev",
+    "black-forest-labs/FLUX.1-schnell",
+] as const;
+
+export type ImageGenerator = (prompt: string, model: string) => Promise<string | undefined>;
 
 function getErrorMessage(e: unknown): string {
     if (e instanceof Error) {
@@ -17,16 +23,32 @@ function getErrorMessage(e: unknown): string {
     }
 }
 
+async function generateWithTogether(prompt: string, model: string): Promise<string | undefined> {
+    const client = new Together({apiKey: config.together.apiKey});
+    // together-ai 1.x: images.generate; przy response_format 'base64' dane mają b64_json
+    const response = await client.images.generate({
+        prompt,
+        model,
+        width: 1024,
+        height: 768,
+        response_format: 'base64' as const,
+    });
+    return response.data[0]?.b64_json;
+}
+
 export async function imaginePicture(unStyledPrompt: string, style: string, options: {
     storage: StorageAdapter
     logger: LoggerAdapter
+    generate?: ImageGenerator
 }): Promise<ImageResponse> {
     const startTime = Date.now();
     const prompt = `${unStyledPrompt}${style ? `${style} style` : ""}`;
-    const model = config.together.model;
+    const primaryModel = config.together.model;
+    const fallbackModel = config.together.fallbackModel;
 
-    // Najpierw obecny model, potem obrazki wygenerowane wcześniej starym modelem.
-    for (const cacheModel of [model, LEGACY_MODEL]) {
+    // Kolejność szukania w cache S3: bieżący model → fallback → starsze wycofane modele
+    const cacheModels = [...new Set([primaryModel, fallbackModel, ...LEGACY_MODELS].filter(Boolean))];
+    for (const cacheModel of cacheModels) {
         const cacheKey = Key.compose(cacheModel, prompt);
         const exists = await options.storage.get(cacheKey);
         if (exists) {
@@ -35,36 +57,33 @@ export async function imaginePicture(unStyledPrompt: string, style: string, opti
         }
     }
 
-    const key = Key.compose(model, prompt);
-
-    const client = new Together({apiKey: config.together.apiKey});
+    const generate = options.generate ?? generateWithTogether;
+    const candidateModels = [...new Set([primaryModel, fallbackModel].filter(Boolean))];
 
     let base64String: string | undefined;
-    try {
-        // together-ai 1.x: images.generate; przy response_format 'base64' dane mają b64_json
-        const response = await client.images.generate({
-            prompt,
-            model,
-            width: 1024,
-            height: 768,
-            response_format: 'base64' as const,
-        });
-        base64String = response.data[0]?.b64_json;
-    } catch (e: unknown) {
-        return {success: false, error: getErrorMessage(e)}
+    let usedModel = primaryModel;
+    let lastError = "No base64 image returned";
+
+    for (const model of candidateModels) {
+        try {
+            const b64 = await generate(prompt, model);
+            if (b64) {
+                base64String = b64;
+                usedModel = model;
+                break;
+            }
+            lastError = `${model}: No base64 image returned`;
+        } catch (e: unknown) {
+            lastError = `${model}: ${getErrorMessage(e)}`;
+        }
     }
 
     if (!base64String) {
-        return {success: false, error: "No base64 image returned"};
+        return {success: false, error: lastError};
     }
-    const buffer = Buffer.from(base64String, 'base64');  // Decode Base64 to Buffer
 
-
-    // const url = response.data[0].url;
-    // if (!url) {
-    //     return {success: false, error: "No image URL returned"};
-    // }
-
+    const key = Key.compose(usedModel, prompt);
+    const buffer = Buffer.from(base64String, 'base64');
     const savedImage = await options.storage.set(key, buffer);
 
     options.logger.logAction(key, 'imagify', 'dev', Date.now() - startTime);
@@ -72,5 +91,5 @@ export async function imaginePicture(unStyledPrompt: string, style: string, opti
     return {
         success: true,
         image: savedImage.location,
-    }
+    };
 }

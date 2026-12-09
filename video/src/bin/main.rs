@@ -78,9 +78,7 @@ async fn get_single_generation_task() -> Result<Option<VideoGenerationTask>, Box
 
     match response.status() {
         StatusCode::OK => {
-            let data = response.json::<VideoGenerationTask>().await.ok().unwrap();
-
-            // println!("Response body: {:?}", &data);
+            let data = response.json::<VideoGenerationTask>().await?;
 
             Ok(Some(data))
         }
@@ -218,18 +216,17 @@ async fn upload_generated_video(task: &VideoGenerationTask) -> Result<(), Box<dy
 
 
 async fn make_single_video_generation() -> Result<GenerationResult, Box<dyn Error>> {
-    let task = get_single_generation_task().await.ok().unwrap();
+    let task = get_single_generation_task().await?;
 
     match task {
         Some(task) => {
-            // println!("Task: {:?}", task);
-            let local_files = store_segments_locally(&task).await.ok().unwrap();
+            let local_files = store_segments_locally(&task).await?;
 
             clear_parts_from_cache();
 
-            generate_ffmpeg_script(&*local_files).await.ok();
+            generate_ffmpeg_script(&*local_files).await?;
 
-            upload_generated_video(&task).await.ok();
+            upload_generated_video(&task).await?;
 
             Ok(GenerationResult::Generated)
         }
@@ -308,22 +305,22 @@ async fn generate_ffmpeg_script(local_files: &[(String, String, String, String)]
 }
 
 async fn background_loop(last_run: Arc<Mutex<Instant>>) {
-    // let delay_seconds = 10; // Replace with env::var() parsing if needed
-
     loop {
-        let result = make_single_video_generation().await.ok().unwrap();
+        // Konwersja błędu na String przed ewentualnym .await, żeby przyszłość pozostała Send.
+        let outcome = make_single_video_generation().await.map_err(|e| e.to_string());
 
-        match result {
-            GenerationResult::Empty => {
-                // Update last run time
+        match outcome {
+            Ok(GenerationResult::Empty) => {
                 let mut last_run_lock = last_run.lock().await;
                 *last_run_lock = Instant::now();
-
-                // sleep(Duration::from_secs(delay_seconds)).await;
             }
-            _ => {
+            Ok(GenerationResult::Generated) => {
                 println!("OK");
-                // break; // Remove this in production
+            }
+            Err(err) => {
+                // Chwilowy błąd sieci/restart API nie może ubijać wątku roboczego paniką.
+                eprintln!("Video generation loop error: {}", err);
+                sleep(Duration::from_secs(5)).await;
             }
         }
     }
