@@ -8,6 +8,7 @@
 	import Mic from './Mic.svelte';
 	import RussianKeyboard from './RussianKeyboard.svelte';
 	import { applyInsertedText, convertAsciiBeforeCursor, deleteBeforeCursor, insertAtCursor } from '../russianKeyboard';
+	import { ActiveTimer, type TimingSnapshot } from '../timer';
 	import { autoSpeak, stopSpeaking } from '../media';
 	import { prefs } from '../state/prefs.svelte';
 
@@ -49,8 +50,55 @@
 	let sendError = $state<string | null>(null);
 	let input: HTMLInputElement | undefined = $state();
 	let touch = $state(false);
-	let startedAt = Date.now();
-	let answeredAt = 0;
+	let timerPaused = $state(false);
+	let timing: TimingSnapshot | null = null;
+
+	const initialPause = () => {
+		if (typeof document === 'undefined') return null;
+		if (document.hidden) return 'hidden' as const;
+		if (!document.hasFocus()) return 'blur' as const;
+		return null;
+	};
+
+	const timer = new ActiveTimer({
+		initiallyPaused: initialPause(),
+		onStateChange: (paused) => (timerPaused = paused)
+	});
+
+	// stoper aktywnego czasu: pauza przy zmianie zakładki/okna, uśpieniu i po 30 s bezczynności
+	$effect(() => {
+		let lastMouseMove = 0;
+		const onVis = () => (document.hidden ? timer.pause('hidden') : document.hasFocus() && timer.resume());
+		const onBlur = () => timer.pause('blur');
+		const onFocus = () => {
+			if (!document.hidden) timer.resume();
+		};
+		const onActivity = () => timer.activity();
+		const onMouseMove = () => {
+			const now = Date.now();
+			if (now - lastMouseMove < 1000) return;
+			lastMouseMove = now;
+			timer.activity();
+		};
+		const id = setInterval(() => timer.tick(), 1000);
+		document.addEventListener('visibilitychange', onVis);
+		window.addEventListener('blur', onBlur);
+		window.addEventListener('focus', onFocus);
+		window.addEventListener('keydown', onActivity, { passive: true });
+		window.addEventListener('pointerdown', onActivity, { passive: true });
+		window.addEventListener('touchstart', onActivity, { passive: true });
+		window.addEventListener('mousemove', onMouseMove, { passive: true });
+		return () => {
+			clearInterval(id);
+			document.removeEventListener('visibilitychange', onVis);
+			window.removeEventListener('blur', onBlur);
+			window.removeEventListener('focus', onFocus);
+			window.removeEventListener('keydown', onActivity);
+			window.removeEventListener('pointerdown', onActivity);
+			window.removeEventListener('touchstart', onActivity);
+			window.removeEventListener('mousemove', onMouseMove);
+		};
+	});
 
 	// wykrycie ekranu dotykowego dla mobilnej klawiatury rosyjskiej (inputmode="none")
 	$effect(() => {
@@ -110,7 +158,8 @@
 			api<Cloze>('/v2/exercise/cloze', { method: 'POST', body: { definitionId: id } })
 				.then((c) => {
 					cloze = c;
-					startedAt = Date.now();
+					timing = null;
+					timer.reset(initialPause());
 				})
 				.catch((e) => (loadError = errorMessage(e)));
 		} else if (mode === 'chunk') {
@@ -119,7 +168,8 @@
 					chunkSource = c;
 					chunk = c.chunks[Math.floor(Math.random() * c.chunks.length)] ?? null;
 					if (!chunk) loadError = 'No phrases for this word';
-					startedAt = Date.now();
+					timing = null;
+					timer.reset(initialPause());
 				})
 				.catch((e) => (loadError = errorMessage(e)));
 		}
@@ -165,7 +215,7 @@
 		if (checking || verdict || !ready) return;
 		checking = true;
 		checkError = null;
-		answeredAt ||= Date.now();
+		timing ??= timer.freeze();
 		try {
 			verdict = await api<Verdict>('/v2/check', {
 				method: 'POST',
@@ -213,7 +263,19 @@
 		sendError = null;
 		try {
 			stopSpeaking();
-			await onanswer({ correct, hintLevel, answer, expected, timeTakenMs: (answeredAt || Date.now()) - startedAt });
+			const snap = timing ?? timer.freeze();
+			await onanswer({
+				correct,
+				hintLevel,
+				answer,
+				expected,
+				timeTakenMs: snap.timeTakenMs,
+				shownAt: snap.shownAt,
+				answeredAt: snap.answeredAt,
+				wallTimeMs: snap.wallTimeMs,
+				pausedMs: snap.pausedMs,
+				pauseCount: snap.pauseCount
+			});
 		} catch (e) {
 			sendError = errorMessage(e);
 			sending = false;
@@ -310,7 +372,10 @@
 
 <article class="space-y-4">
 	<div class="flex items-center justify-between gap-2">
-		<span class="label-caps">{label}{#if mode === 'produce'} <LangBadge lang={definition.lang} label={false} />{/if}</span>
+		<span class="label-caps">
+			{label}{#if mode === 'produce'} <LangBadge lang={definition.lang} label={false} />{/if}
+			{#if timerPaused && !verdict}<span class="ml-1.5 rounded bg-warn-soft px-1.5 py-0.5 font-mono text-[10px] text-warn" title="Timer paused while away — starts again when you interact">paused</span>{/if}
+		</span>
 		<span class="flex items-center gap-2">
 			<span class="flex gap-1" title="Correct in a row: {streak}/{needed}">
 				{#each Array(needed) as _, i (i)}<span class="h-1.5 w-4 rounded-full {i < streak ? 'bg-ok' : 'bg-line'}"></span>{/each}
@@ -384,7 +449,7 @@
 				lang={answerLang}
 			/>
 			{#if !verdict}
-				<Mic lang={answerLang} onresult={spoken} disabled={checking || !ready} />
+				<Mic lang={answerLang} onresult={spoken} onlistening={(active) => timer.setRecording(active)} disabled={checking || !ready} />
 				<button class="btn h-10" onclick={useHint} disabled={hints >= 2} title="Hint (Alt+H) — lowers the score">hint{hints ? ` ${hints}/2` : ''}</button>
 				<button class="btn-primary h-10" onclick={check} disabled={checking || !ready}>{checking ? '…' : 'Check'}<Kbd k="⏎" /></button>
 			{/if}

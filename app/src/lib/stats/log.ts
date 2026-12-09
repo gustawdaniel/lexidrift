@@ -32,6 +32,11 @@ export interface Answer {
 	attempt: number | null;
 	gap: number | null;
 	len: number | null;
+	shownAt: number | null;
+	answeredAt: number | null;
+	wallMs: number | null;
+	pausedMs: number | null;
+	pauseCount: number | null;
 }
 
 export interface CardRow {
@@ -59,7 +64,7 @@ export interface Log {
 
 export function decodeLog(res: LogResponse): Log {
 	const col = (name: string) => res.columns.indexOf(name);
-	const ix = Object.fromEntries(['t', 'w', 'm', 'ok', 'ms', 'med', 'h', 'R', 'c', 'sc', 'el', 'S', 'D', 'att', 'gap', 'len'].map((k) => [k, col(k)]));
+	const ix = Object.fromEntries(['t', 'w', 'm', 'ok', 'ms', 'med', 'h', 'R', 'c', 'sc', 'el', 'S', 'D', 'att', 'gap', 'len', 'shown', 'ans', 'wall', 'pms', 'pcnt'].map((k) => [k, col(k)]));
 	const answers = res.rows.map((r): Answer => {
 		const wi = r[ix.w] as number;
 		const [word, lang, rank] = res.words[wi];
@@ -82,7 +87,12 @@ export function decodeLog(res: LogResponse): Log {
 			D: r[ix.D],
 			attempt: r[ix.att],
 			gap: r[ix.gap],
-			len: ix.len >= 0 ? r[ix.len] : null
+			len: ix.len >= 0 ? r[ix.len] : null,
+			shownAt: ix.shown >= 0 ? r[ix.shown] : null,
+			answeredAt: ix.ans >= 0 ? r[ix.ans] : null,
+			wallMs: ix.wall >= 0 ? r[ix.wall] : null,
+			pausedMs: ix.pms >= 0 ? r[ix.pms] : null,
+			pauseCount: ix.pcnt >= 0 ? r[ix.pcnt] : null
 		};
 	});
 	const cc = (name: string) => res.cardColumns.indexOf(name);

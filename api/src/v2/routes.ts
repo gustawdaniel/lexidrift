@@ -450,21 +450,32 @@ async function todayCounters(database: Db, uid: ObjectId, today: Date) {
     return {answers, correct, newWords, finished, minutes};
 }
 
-// Mediana Twojego czasu odpowiedzi (na znak) per rodzaj pytania — punkt odniesienia dla "szybko/wolno".
+// Mediana Twojego czasu odpowiedzi (na znak) per język+tryb (np. ru:chunk) z fallbackiem na sam tryb.
+// Dzięki temu rosyjski (cyrylica) ma własny punkt odniesienia i nie jest karany względem języków łacińskich.
 async function medianLatencies(database: Db, uid: ObjectId): Promise<Record<string, number>> {
-    const rows = await database.collection<{ mode: string; latencyNorm?: number }>('srs_reviews')
-        .find({userId: uid, correct: true, hintLevel: 0, latencyNorm: {$gt: 0}}, {projection: {mode: 1, latencyNorm: 1}})
-        .sort({reviewedAt: -1}).limit(400).toArray();
-    const byMode = new Map<string, number[]>();
-    for (const r of rows) byMode.set(r.mode, [...(byMode.get(r.mode) ?? []), r.latencyNorm!]);
+    const rows = await database.collection<{ lang?: string; mode: string; latencyNorm?: number }>('srs_reviews')
+        .find({userId: uid, correct: true, hintLevel: 0, latencyNorm: {$gt: 0}}, {projection: {lang: 1, mode: 1, latencyNorm: 1}})
+        .sort({reviewedAt: -1}).limit(600).toArray();
+    const byKey = new Map<string, number[]>();
+    const add = (key: string, val: number) => {
+        const list = byKey.get(key);
+        if (list) list.push(val);
+        else byKey.set(key, [val]);
+    };
+    for (const r of rows) {
+        add(r.mode, r.latencyNorm!);
+        if (r.lang) add(`${r.lang}:${r.mode}`, r.latencyNorm!);
+    }
     const out: Record<string, number> = {};
-    for (const [mode, values] of byMode) {
+    for (const [key, values] of byKey) {
         if (values.length < 8) continue;
         const sorted = [...values].sort((a, b) => a - b);
-        out[mode] = sorted[Math.floor(sorted.length / 2)];
+        out[key] = sorted[Math.floor(sorted.length / 2)];
     }
     return out;
 }
+
+const isoDate = z.string().refine((s) => !Number.isNaN(Date.parse(s)), 'Invalid ISO timestamp');
 
 const reviewBody = z.object({
     definitionId: z.string(),
@@ -476,6 +487,14 @@ const reviewBody = z.object({
     answer: z.string().max(300).optional(),
     expected: z.string().max(300).optional(),
     timeTakenMs: z.number().min(0).max(3_600_000).default(0),
+    // pełna telemetria czasu na karcie (opcjonalna dla kompatybilności ze starszą PWA):
+    // shownAt = pokazanie gotowej karty, answeredAt = kliknięcie Check, wallTimeMs = czas zegarowy,
+    // pausedMs / pauseCount = przerwy wykryte przez stoper (zakładka/blur/uśpienie/bezczynność)
+    shownAt: isoDate.optional(),
+    answeredAt: isoDate.optional(),
+    wallTimeMs: z.number().min(0).max(86_400_000).optional(),
+    pausedMs: z.number().min(0).max(86_400_000).optional(),
+    pauseCount: z.number().int().min(0).max(10_000).optional(),
     // true = ta odpowiedź idzie do FSRS (pierwsza próba dnia albo zakończenie nauki nowego słowa)
     commit: z.boolean().default(true),
     // ocena narzucona przez sesję (np. nowe słowo: liczba błędów w sesji), inaczej liczona z odpowiedzi
@@ -497,7 +516,7 @@ async function postReview(req: FastifyRequest) {
 
     const answerLength = (body.expected ?? body.answer ?? definition.word).length;
     const medians = await medianLatencies(database, uid);
-    const medianLatency = medians[body.mode] ?? DEFAULT_MEDIAN_LATENCY;
+    const medianLatency = medians[`${definition.lang}:${body.mode}`] ?? medians[body.mode] ?? DEFAULT_MEDIAN_LATENCY;
     const score = body.correct === undefined ? null : scoreAnswer({
         correct: body.correct, hintLevel: body.hintLevel, timeTakenMs: body.timeTakenMs, answerLength, medianLatency,
     });
@@ -522,6 +541,11 @@ async function postReview(req: FastifyRequest) {
         userId: uid, definitionId: new ObjectId(body.definitionId), lang: definition.lang, word: definition.word,
         mode: body.mode, event: body.event, correct: body.correct ?? null, hintLevel: body.hintLevel, answer: body.answer ?? null,
         timeTakenMs: body.timeTakenMs, answerLength, latencyNorm: body.correct ? normalizedLatency(body.timeTakenMs, answerLength) : null,
+        shownAt: body.shownAt ? new Date(body.shownAt) : null,
+        answeredAt: body.answeredAt ? new Date(body.answeredAt) : null,
+        wallTimeMs: body.wallTimeMs ?? null,
+        pausedMs: body.pausedMs ?? null,
+        pauseCount: body.pauseCount ?? null,
         score, rating: body.event === 'answer' ? rating : null, committed: body.commit && body.event === 'answer', medianLatency,
         sessionId: body.sessionId ?? null, attempt: body.attempt ?? null, gapCards: body.gapCards ?? null,
         gapMs: body.gapMs ?? null, variant: body.variant ?? null,

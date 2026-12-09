@@ -127,6 +127,11 @@ export interface AnswerPayload {
 	answer: string;
 	expected: string;
 	timeTakenMs: number;
+	shownAt?: string;
+	answeredAt?: string;
+	wallTimeMs?: number;
+	pausedMs?: number;
+	pauseCount?: number;
 }
 
 export interface Cloze {

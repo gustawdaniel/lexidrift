@@ -246,12 +246,20 @@ export const LOG_COLUMNS = [
     'att', // która próba w sesji
     'gap', // ile kart minęło od poprzedniego pokazania
     'len', // długość oczekiwanej odpowiedzi (znaki)
+    'shown', // chwila pokazania gotowej karty (ms epoch)
+    'ans', // chwila kliknięcia Check (ms epoch)
+    'wall', // surowy czas zegarowy answeredAt - shownAt (ms)
+    'pms', // łączny czas pauz na karcie (ms)
+    'pcnt', // liczba pauz na karcie
 ] as const;
 
 const LOG_LIMIT = 100_000;
 
 export async function statsLog(database: Db, uid: ObjectId) {
-    const rows = await database.collection<ReviewRow & {medianLatency?: number | null; answerLength?: number | null; stabilityBefore?: number | null; difficultyBefore?: number | null}>('srs_reviews')
+    const rows = await database.collection<ReviewRow & {
+        medianLatency?: number | null; answerLength?: number | null; stabilityBefore?: number | null; difficultyBefore?: number | null;
+        shownAt?: Date | null; answeredAt?: Date | null; wallTimeMs?: number | null; pausedMs?: number | null; pauseCount?: number | null;
+    }>('srs_reviews')
         .find({userId: uid, correct: {$in: [true, false]}}, {projection: {userId: 0, answer: 0}})
         .sort({reviewedAt: -1}).limit(LOG_LIMIT).toArray();
     rows.reverse();
@@ -294,6 +302,11 @@ export async function statsLog(database: Db, uid: ObjectId) {
         r.attempt ?? null,
         r.gapCards ?? null,
         r.answerLength ?? null,
+        r.shownAt ? r.shownAt.getTime() : null,
+        r.answeredAt ? r.answeredAt.getTime() : null,
+        r.wallTimeMs ?? null,
+        r.pausedMs ?? null,
+        r.pauseCount ?? null,
     ]);
 
     const now = new Date();

@@ -3,7 +3,12 @@
 	import type { Lang } from '../langs';
 
 	// Przycisk mikrofonu: mówisz odpowiedź zamiast pisać. Skrót: Alt+M.
-	let { lang, onresult, disabled = false }: { lang: Lang; onresult: (text: string) => void; disabled?: boolean } = $props();
+	let {
+		lang,
+		onresult,
+		onlistening,
+		disabled = false
+	}: { lang: Lang; onresult: (text: string) => void; onlistening?: (active: boolean) => void; disabled?: boolean } = $props();
 	let active = $state<Listening | null>(null);
 	let busy = $state(false);
 	let error = $state<string | null>(null);
@@ -20,6 +25,7 @@
 			const session = listen(lang);
 			active = session;
 			busy = true;
+			onlistening?.(true);
 			const text = await session.result;
 			if (text) onresult(text);
 			else error = 'Nothing heard — try again';
@@ -28,6 +34,7 @@
 		} finally {
 			active = null;
 			busy = false;
+			onlistening?.(false);
 		}
 	}
 

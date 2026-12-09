@@ -207,10 +207,59 @@ describe('stats log', () => {
         const log = res.json();
         expect(log.rows).toHaveLength(2);
         expect(log.columns).toContain('R');
+        expect(log.columns).toContain('shown');
+        expect(log.columns).toContain('pms');
         const ok = log.columns.indexOf('ok');
         const w = log.columns.indexOf('w');
         expect(log.rows.map((r: number[]) => [log.words[r[w]][0], r[ok]])).toEqual([['que', 1], ['casa', 0]]);
         expect(log.cards).toHaveLength(2);
+    });
+
+    it('stores timing breakdown (shownAt, answeredAt, wallTimeMs, pausedMs, pauseCount) and uses per-language median latency', async () => {
+        const app = await testApp();
+        const {id, auth} = await seedUser(db);
+
+        // dodaj rosyjskie słowo i 8 wolnych rosyjskich odpowiedzi vs 8 szybkich hiszpańskich
+        const {insertedId: ruDefId} = await db.collection('definitions').insertOne({
+            lang: 'ru', word: 'привет', rank: 10,
+            translation: {en: 'hello', pl: 'cześć', es: 'hola', de: 'hallo', ru: 'привет'},
+            definition: {en: 'greeting', pl: 'powitanie', es: 'saludo', de: 'Gruß', ru: 'приветствие'},
+            examples: [{ru: 'Привет, друг!', en: 'Hello, friend!', part_of_speech: 'interjection', image_prompt: 'two friends waving'}],
+        });
+        const now = new Date();
+        await db.collection('srs_reviews').insertMany([
+            ...Array.from({length: 8}, () => ({
+                userId: id, definitionId: defs.get('casa')!, lang: 'es', word: 'casa', mode: 'produce',
+                event: 'answer', correct: true, hintLevel: 0, timeTakenMs: 3000, latencyNorm: 3000, reviewedAt: now,
+            })),
+            ...Array.from({length: 8}, () => ({
+                userId: id, definitionId: ruDefId, lang: 'ru', word: 'привет', mode: 'produce',
+                event: 'answer', correct: true, hintLevel: 0, timeTakenMs: 12000, latencyNorm: 12000, reviewedAt: now,
+            })),
+        ]);
+
+        const shownAt = new Date(Date.now() - 45_000).toISOString();
+        const answeredAt = new Date(Date.now() - 5_000).toISOString();
+        const ruRes = await app.inject({
+            method: 'POST', url: '/v2/review', headers: auth,
+            payload: {
+                definitionId: ruDefId.toHexString(), mode: 'produce', correct: true, expected: 'привет', answer: 'привет',
+                timeTakenMs: 10_000, shownAt, answeredAt, wallTimeMs: 40_000, pausedMs: 30_000, pauseCount: 1,
+            },
+        });
+        expect(ruRes.statusCode).toBe(200);
+        const saved = await db.collection('srs_reviews').findOne({userId: id, pauseCount: 1});
+        expect(saved).toMatchObject({timeTakenMs: 10_000, wallTimeMs: 40_000, pausedMs: 30_000, pauseCount: 1, medianLatency: 12_000});
+        expect(saved!.shownAt).toBeInstanceOf(Date);
+        expect(saved!.answeredAt).toBeInstanceOf(Date);
+
+        // dla hiszpańskiego w tym samym trybie mediana jest osobna (3000 ms, nie 12000 ms)
+        await app.inject({
+            method: 'POST', url: '/v2/review', headers: auth,
+            payload: {definitionId: defs.get('casa')!.toHexString(), mode: 'produce', correct: true, expected: 'casa', answer: 'casa', timeTakenMs: 3000, pauseCount: 0},
+        });
+        const esSaved = await db.collection('srs_reviews').findOne({userId: id, lang: 'es', pauseCount: 0});
+        expect(esSaved!.medianLatency).toBe(3000);
     });
 });
 
