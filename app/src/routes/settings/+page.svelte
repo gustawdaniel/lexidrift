@@ -6,6 +6,7 @@
 	import { prefs } from '#lib/state/prefs.svelte.js';
 	import ReminderSettings from '#lib/ui/ReminderSettings.svelte';
 	import { LANG_FLAG, LANG_NAME, LANGS, type Lang } from '#lib/langs.js';
+	import { RU_KEYBOARD_MODES } from '#lib/russianKeyboard.js';
 
 	let native = $state<Lang>('pl');
 	let learning = $state<Lang[]>([]);
@@ -114,6 +115,21 @@
 			<input type="checkbox" checked={prefs.autoRead} onchange={(e) => prefs.setAutoRead(e.currentTarget.checked)} />
 			Read words and sentences aloud automatically (saved in this browser)
 		</label>
+	</div>
+
+	<div>
+		<p class="label-caps mb-2">Russian keyboard</p>
+		<div class="flex flex-wrap gap-2">
+			{#each RU_KEYBOARD_MODES as m (m.id)}
+				<button class="btn {prefs.ruKeyboard === m.id ? 'border-accent bg-accent-soft' : ''}" onclick={() => prefs.setRuKeyboard(m.id)} aria-pressed={prefs.ruKeyboard === m.id}>
+					{m.label}
+				</button>
+			{/each}
+		</div>
+		<p class="mt-2 text-xs text-faint">
+			{RU_KEYBOARD_MODES.find((m) => m.id === prefs.ruKeyboard)?.hint}
+			Active only when answering in Russian (saved in this browser).
+		</p>
 	</div>
 
 	<ReminderSettings />

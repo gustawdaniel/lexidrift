@@ -6,6 +6,8 @@
 	import WordImage from './WordImage.svelte';
 	import Kbd from './Kbd.svelte';
 	import Mic from './Mic.svelte';
+	import RussianKeyboard from './RussianKeyboard.svelte';
+	import { applyInsertedText, convertAsciiBeforeCursor, deleteBeforeCursor, insertAtCursor } from '../russianKeyboard';
 	import { autoSpeak, stopSpeaking } from '../media';
 	import { prefs } from '../state/prefs.svelte';
 
@@ -46,8 +48,18 @@
 	let checkError = $state<string | null>(null);
 	let sendError = $state<string | null>(null);
 	let input: HTMLInputElement | undefined = $state();
+	let touch = $state(false);
 	let startedAt = Date.now();
 	let answeredAt = 0;
+
+	// wykrycie ekranu dotykowego dla mobilnej klawiatury rosyjskiej (inputmode="none")
+	$effect(() => {
+		const mq = window.matchMedia('(pointer: coarse)');
+		const update = () => (touch = mq.matches);
+		update();
+		mq.addEventListener('change', update);
+		return () => mq.removeEventListener('change', update);
+	});
 
 	const example = $derived(definition.examples[0]);
 	const bridge = $derived(via !== definition.lang); // czy jest tłumaczenie na inny język
@@ -57,6 +69,9 @@
 	// tłumaczenie widać od razu w trybie dwujęzycznym, w jednojęzycznym dopiero po 2. podpowiedzi
 	const showTranslation = $derived(!mono || !bridge || hints >= 2);
 	const ready = $derived(mode === 'cloze' ? Boolean(cloze) : mode === 'chunk' ? Boolean(chunk) : true);
+	const ruActive = $derived(answerLang === 'ru' && !verdict && !loadError && ready);
+	const ruMode = $derived(ruActive ? prefs.ruKeyboard : 'off');
+	const useTouchRuKeyboard = $derived(ruActive && touch && (ruMode === 'phonetic' || ruMode === 'jcuken'));
 	const expected = $derived(
 		mode === 'recognize'
 			? mono
@@ -211,6 +226,65 @@
 		input?.focus();
 	}
 
+	// gdy przełączamy się na wbudowaną klawiaturę dotykową, schowaj ewentualnie otwartą klawiaturę systemową
+	$effect(() => {
+		if (useTouchRuKeyboard && input && document.activeElement === input) {
+			input.blur();
+		}
+	});
+
+	function applyEdit(nextValue: string, nextCursor: number) {
+		if (input) {
+			input.value = nextValue;
+			input.setSelectionRange(nextCursor, nextCursor);
+		}
+		answer = nextValue;
+	}
+
+	function onbeforeinput(e: InputEvent) {
+		if (ruMode === 'off' || e.inputType !== 'insertText' || !e.data || !e.cancelable || !input) return;
+		const start = input.selectionStart ?? input.value.length;
+		const end = input.selectionEnd ?? input.value.length;
+		const res = applyInsertedText(input.value, start, end, e.data, ruMode);
+		if (!res.changed) return;
+		e.preventDefault();
+		applyEdit(res.value, res.cursor);
+	}
+
+	function convertImeFallback() {
+		if (ruMode === 'off' || !input) return;
+		const pos = input.selectionStart ?? input.value.length;
+		const res = convertAsciiBeforeCursor(input.value, pos, ruMode);
+		if (!res.changed) return;
+		applyEdit(res.value, res.cursor);
+	}
+
+	function oninput(e: Event) {
+		if (e instanceof InputEvent) {
+			if (e.isComposing) return;
+			if (e.inputType && (!e.inputType.startsWith('insert') || e.inputType === 'insertFromPaste')) return;
+		}
+		convertImeFallback();
+	}
+
+	function insertVirtual(ch: string) {
+		if (!input || verdict || checking || !ready) return;
+		const start = input.selectionStart ?? answer.length;
+		const end = input.selectionEnd ?? answer.length;
+		const res = insertAtCursor(answer, start, end, ch);
+		applyEdit(res.value, res.cursor);
+		input.focus({ preventScroll: true });
+	}
+
+	function backspaceVirtual() {
+		if (!input || verdict || checking || !ready) return;
+		const start = input.selectionStart ?? answer.length;
+		const end = input.selectionEnd ?? answer.length;
+		const res = deleteBeforeCursor(answer, start, end);
+		applyEdit(res.value, res.cursor);
+		input.focus({ preventScroll: true });
+	}
+
 	function onkeydown(e: KeyboardEvent) {
 		if (e.altKey && e.code === 'KeyH') {
 			e.preventDefault();
@@ -219,6 +293,8 @@
 		}
 		if (e.key !== 'Enter') return;
 		e.preventDefault();
+		// bezpieczne dla IME (w tym Safari z bugiem kolejności compositionend/keydown)
+		if (e.isComposing || e.keyCode === 229) return;
 		if (!verdict) void check();
 		else if (verdict.exerciseBroken) onvoid();
 		else void submit(verdict.correct);
@@ -294,12 +370,17 @@
 				bind:this={input}
 				bind:value={answer}
 				{onkeydown}
+				{onbeforeinput}
+				{oninput}
+				oncompositionend={convertImeFallback}
 				disabled={Boolean(verdict) || checking || !ready}
 				class="field h-10 text-base"
 				placeholder={mode === 'recognize' ? (mono ? `explain in ${definition.lang.toUpperCase()} or give a synonym…` : `meaning in ${native.toUpperCase()}…`) : `type in ${definition.lang.toUpperCase()}…`}
 				autocomplete="off"
+				autocorrect="off"
 				autocapitalize="off"
 				spellcheck="false"
+				inputmode={useTouchRuKeyboard ? 'none' : undefined}
 				lang={answerLang}
 			/>
 			{#if !verdict}
@@ -308,6 +389,9 @@
 				<button class="btn-primary h-10" onclick={check} disabled={checking || !ready}>{checking ? '…' : 'Check'}<Kbd k="⏎" /></button>
 			{/if}
 		</div>
+		{#if ruActive}
+			<RussianKeyboard {touch} disabled={checking} onchar={insertVirtual} onbackspace={backspaceVirtual} onsubmit={() => void check()} />
+		{/if}
 	{/if}
 
 	{#if checkError}
