@@ -10,10 +10,19 @@
 	}
 	let {
 		rows,
+		scale = 'log',
 		domain = [500, 60_000],
 		ticks = [500, 1000, 2000, 5000, 10_000, 20_000, 60_000],
-		format = (v: number) => `${v / 1000}s`
-	}: { rows: StripRow[]; domain?: [number, number]; ticks?: number[]; format?: (v: number) => string } = $props();
+		format = (v: number) => `${v / 1000}s`,
+		caption
+	}: {
+		rows: StripRow[];
+		scale?: 'log' | 'linear';
+		domain?: [number, number];
+		ticks?: number[];
+		format?: (v: number) => string;
+		caption?: string;
+	} = $props();
 
 	let width = $state(320);
 	let hover = $state<string | null>(null);
@@ -22,8 +31,16 @@
 	const R = 12;
 	const RH = 24;
 	const W = $derived(Math.max(100, width - L - R));
-	const visibleTicks = $derived(compact ? ticks.filter((t) => [1000, 5000, 20_000, 60_000].includes(t)) : ticks);
-	const sx = (v: number) => L + Math.max(0, Math.min(1, (Math.log(v) - Math.log(domain[0])) / (Math.log(domain[1]) - Math.log(domain[0])))) * W;
+	const visibleTicks = $derived(
+		compact && ticks.length > 5
+			? ticks.filter((_, i) => i % 2 === 0 || i === ticks.length - 1)
+			: ticks
+	);
+	const sx = (v: number) => {
+		const [a, b] = domain;
+		const t = scale === 'log' ? (Math.log(Math.max(v, 1e-6)) - Math.log(a)) / (Math.log(b) - Math.log(a)) : (v - a) / (b - a);
+		return L + Math.max(0, Math.min(1, t)) * W;
+	};
 	const height = $derived(rows.length * RH + 22);
 </script>
 
@@ -64,6 +81,6 @@
 				</div>
 			{/if}
 		{/if}
-		<p class="mt-1 font-mono text-[10px] text-faint">thin line p10–p90 · bar p25–p75 · tick = median · log scale (tap row for exact numbers)</p>
+		<p class="mt-1 font-mono text-[10px] text-faint">{caption ?? `thin line p10–p90 · bar p25–p75 · tick = median · ${scale} scale (tap row for exact numbers)`}</p>
 	{/if}
 </div>

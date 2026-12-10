@@ -419,6 +419,7 @@ class LearnState {
 				pausedMs: p.pausedMs === undefined ? undefined : Math.min(Math.max(0, p.pausedMs), MAX_GAP_MS),
 				pauseCount: p.pauseCount,
 				commit,
+				practice: entry.isPractice,
 				rating,
 				sessionId: this.sessionId,
 				attempt: attempts,

@@ -251,6 +251,10 @@ export const LOG_COLUMNS = [
     'wall', // surowy czas zegarowy answeredAt - shownAt (ms)
     'pms', // łączny czas pauz na karcie (ms)
     'pcnt', // liczba pauz na karcie
+    'Sa', // stabilność po (dni)
+    'st', // stan karty przed (0=New, 1=Learning, 2=Review, 3=Relearning)
+    'rat', // ocena FSRS (1=Again, 2=Hard, 3=Good, 4=Easy)
+    'src', // źródło: 0=new, 1=review, 2=relearn, 3=drill (dogrywka)
 ] as const;
 
 const LOG_LIMIT = 100_000;
@@ -258,6 +262,7 @@ const LOG_LIMIT = 100_000;
 export async function statsLog(database: Db, uid: ObjectId) {
     const rows = await database.collection<ReviewRow & {
         medianLatency?: number | null; answerLength?: number | null; stabilityBefore?: number | null; difficultyBefore?: number | null;
+        stabilityAfter?: number | null; stateBefore?: number | null; practice?: boolean | null; sessionId?: string | null;
         shownAt?: Date | null; answeredAt?: Date | null; wallTimeMs?: number | null; pausedMs?: number | null; pauseCount?: number | null;
     }>('srs_reviews')
         .find({userId: uid, correct: {$in: [true, false]}}, {projection: {userId: 0, answer: 0}})
@@ -285,29 +290,62 @@ export async function statsLog(database: Db, uid: ObjectId) {
     };
     const r3 = (v: number | null | undefined) => (typeof v === 'number' && Number.isFinite(v) ? Math.round(v * 1000) / 1000 : null);
 
-    const data = rows.map((r) => [
-        r.reviewedAt.getTime(),
-        idxOf(r.definitionId.toHexString(), r.word, r.lang),
-        modeOf(r.mode),
-        r.correct ? 1 : 0,
-        r.timeTakenMs ?? null,
-        r.medianLatency ?? null,
-        r.hintLevel ?? 0,
-        r3(r.retrievabilityBefore),
-        r.committed ? 1 : 0,
-        r3(r.score),
-        r3(r.elapsedDaysBefore),
-        r3(r.stabilityBefore),
-        r3(r.difficultyBefore),
-        r.attempt ?? null,
-        r.gapCards ?? null,
-        r.answerLength ?? null,
-        r.shownAt ? r.shownAt.getTime() : null,
-        r.answeredAt ? r.answeredAt.getTime() : null,
-        r.wallTimeMs ?? null,
-        r.pausedMs ?? null,
-        r.pauseCount ?? null,
-    ]);
+    // Klasyfikacja źródła odpowiedzi (0=new, 1=review, 2=relearn, 3=drill).
+    // Nowsze wpisy mają jawne `practice`; dla historycznych wnioskujemy z faktu, czy karta była wcześniej
+    // w tej sesji / w ostatnich 6 h zacommitowana (relearn) czy pojawiła się bez commita mimo stanu Review (drill).
+    const lastNormal = new Map<string, { t: number; sid: string | null }>();
+    const SIX_H = 6 * 3_600_000;
+    const classify = (r: (typeof rows)[number], defHex: string): number => {
+        const t = r.reviewedAt.getTime();
+        const sid = r.sessionId ?? null;
+        if (r.practice === true) return 3;
+        const isNew = r.stateBefore === State.New || (r.retrievabilityBefore == null && r.stabilityBefore == null);
+        if (isNew) {
+            lastNormal.set(defHex, {t, sid});
+            return 0;
+        }
+        if (r.committed) {
+            lastNormal.set(defHex, {t, sid});
+            return 1;
+        }
+        const prev = lastNormal.get(defHex);
+        if (prev && ((sid && prev.sid === sid) || t - prev.t <= SIX_H)) {
+            return 2;
+        }
+        return 3;
+    };
+
+    const data = rows.map((r) => {
+        const defHex = r.definitionId.toHexString();
+        const src = classify(r, defHex);
+        return [
+            r.reviewedAt.getTime(),
+            idxOf(defHex, r.word, r.lang),
+            modeOf(r.mode),
+            r.correct ? 1 : 0,
+            r.timeTakenMs ?? null,
+            r.medianLatency ?? null,
+            r.hintLevel ?? 0,
+            r3(r.retrievabilityBefore),
+            r.committed ? 1 : 0,
+            r3(r.score),
+            r3(r.elapsedDaysBefore),
+            r3(r.stabilityBefore),
+            r3(r.difficultyBefore),
+            r.attempt ?? null,
+            r.gapCards ?? null,
+            r.answerLength ?? null,
+            r.shownAt ? r.shownAt.getTime() : null,
+            r.answeredAt ? r.answeredAt.getTime() : null,
+            r.wallTimeMs ?? null,
+            r.pausedMs ?? null,
+            r.pauseCount ?? null,
+            r3(r.stabilityAfter),
+            r.stateBefore ?? null,
+            r.rating ?? null,
+            src,
+        ];
+    });
 
     const now = new Date();
     const cardRows = cards.map((c) => [

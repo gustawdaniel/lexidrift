@@ -563,6 +563,8 @@ const reviewBody = z.object({
     pauseCount: z.number().int().min(0).optional().transform((v) => (v === undefined ? undefined : Math.min(v, 10_000))),
     // true = ta odpowiedź idzie do FSRS (pierwsza próba dnia albo zakończenie nauki nowego słowa)
     commit: z.boolean().default(true),
+    // true = dogrywka (leeches / drill), bez wpływu na harmonogram FSRS
+    practice: z.boolean().optional(),
     // ocena narzucona przez sesję (np. nowe słowo: liczba błędów w sesji), inaczej liczona z odpowiedzi
     rating: z.number().int().min(1).max(4).optional(),
     // dane do późniejszej optymalizacji odstępów w sesji
@@ -613,7 +615,8 @@ async function postReview(req: FastifyRequest) {
         wallTimeMs: body.wallTimeMs ?? null,
         pausedMs: body.pausedMs ?? null,
         pauseCount: body.pauseCount ?? null,
-        score, rating: body.event === 'answer' ? rating : null, committed: body.commit && body.event === 'answer', medianLatency,
+        score, rating: body.event === 'answer' ? rating : null, committed: body.commit && body.event === 'answer',
+        practice: body.practice ?? false, medianLatency,
         sessionId: body.sessionId ?? null, attempt: body.attempt ?? null, gapCards: body.gapCards ?? null,
         gapMs: body.gapMs ?? null, variant: body.variant ?? null,
         stateBefore: existing?.state ?? State.New, stateAfter: card?.state ?? State.New,

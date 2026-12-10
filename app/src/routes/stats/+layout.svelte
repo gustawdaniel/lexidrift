@@ -8,6 +8,7 @@
 
 	const tabs = [
 		{ href: '/stats', label: 'Overview' },
+		{ href: '/stats/vocabulary', label: 'Vocabulary & dynamics' },
 		{ href: '/stats/time', label: 'Response time' },
 		{ href: '/stats/calibration', label: 'Expectation vs reality' },
 		{ href: '/stats/words', label: 'Words' }
@@ -24,10 +25,10 @@
 		let blob: Blob;
 		if (format === 'json') blob = new Blob([JSON.stringify(log)], { type: 'application/json' });
 		else {
-			const cols = ['time', 'lang', 'word', 'rank', 'mode', 'correct', 'ms', 'median_ms', 'hint', 'R_before', 'committed', 'score', 'elapsed_days', 'S_before', 'D_before', 'attempt', 'gap_cards', 'answer_len'];
+			const cols = ['time', 'lang', 'word', 'rank', 'mode', 'source', 'correct', 'ms', 'median_ms', 'hint', 'R_before', 'committed', 'score', 'rating', 'elapsed_days', 'S_before', 'S_after', 'D_before', 'attempt', 'gap_cards', 'answer_len'];
 			const esc = (v: unknown) => (v === null || v === undefined ? '' : /[",\n]/.test(String(v)) ? `"${String(v).replace(/"/g, '""')}"` : String(v));
 			const lines = log.answers.map((a) =>
-				[new Date(a.t).toISOString(), a.lang, a.word, a.rank, a.mode, a.ok ? 1 : 0, a.ms, a.med, a.hint, a.R, a.committed ? 1 : 0, a.score, a.elapsed, a.S, a.D, a.attempt, a.gap, a.len].map(esc).join(',')
+				[new Date(a.t).toISOString(), a.lang, a.word, a.rank, a.mode, a.source, a.ok ? 1 : 0, a.ms, a.med, a.hint, a.R, a.committed ? 1 : 0, a.score, a.rating, a.elapsed, a.S, a.Sa, a.D, a.attempt, a.gap, a.len].map(esc).join(',')
 			);
 			blob = new Blob([[cols.join(','), ...lines].join('\n')], { type: 'text/csv' });
 		}

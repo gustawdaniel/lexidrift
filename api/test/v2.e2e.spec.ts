@@ -317,6 +317,29 @@ describe('stats log', () => {
         expect(saved!.wallTimeMs).toBe(86_400_000);
         expect(saved!.pausedMs).toBe(86_400_000);
     });
+
+    it('exposes stabilityAfter, stateBefore, rating, and source breakdown (new/review/relearn/drill) in /v2/stats/log', async () => {
+        const app = await testApp();
+        const {auth} = await seedUser(db);
+        const defId = defs.get('casa')!.toHexString();
+        // 1) nowe słowo (commit=true, stateBefore=New → src=0)
+        await app.inject({method: 'POST', url: '/v2/review', headers: auth, payload: {definitionId: defId, mode: 'recognize', correct: true, commit: true, sessionId: 's1'}});
+        // 2) normalna powtórka (commit=true, stateBefore=Review → src=1)
+        await app.inject({method: 'POST', url: '/v2/review', headers: auth, payload: {definitionId: defId, mode: 'produce', correct: false, commit: true, sessionId: 's2'}});
+        // 3) doćwiczenie po błędzie w tej samej sesji (commit=false, sessionId='s2' → src=2)
+        await app.inject({method: 'POST', url: '/v2/review', headers: auth, payload: {definitionId: defId, mode: 'recognize', correct: true, commit: false, sessionId: 's2'}});
+        // 4) dogrywka (practice=true → src=3)
+        await app.inject({method: 'POST', url: '/v2/review', headers: auth, payload: {definitionId: defId, mode: 'recognize', correct: true, commit: false, practice: true, sessionId: 's3'}});
+
+        const res = await app.inject({method: 'GET', url: '/v2/stats/log', headers: auth});
+        expect(res.statusCode).toBe(200);
+        const body = res.json();
+        const col = (k: string) => body.columns.indexOf(k);
+        expect(col('Sa')).toBeGreaterThan(-1);
+        expect(col('src')).toBeGreaterThan(-1);
+        expect(body.rows.map((r: number[]) => r[col('src')])).toEqual([0, 1, 2, 3]);
+        expect(body.rows[0][col('Sa')]).toBeGreaterThan(0);
+    });
 });
 
 describe('video worker routes', () => {

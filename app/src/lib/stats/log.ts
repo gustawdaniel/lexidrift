@@ -12,6 +12,8 @@ export interface LogResponse {
 	cards: (number | null)[][];
 }
 
+export type AnswerSource = 'new' | 'review' | 'relearn' | 'drill';
+
 export interface Answer {
 	t: number;
 	wi: number;
@@ -28,7 +30,11 @@ export interface Answer {
 	score: number | null;
 	elapsed: number | null;
 	S: number | null;
+	Sa: number | null;
 	D: number | null;
+	stateBefore: number | null;
+	rating: number | null;
+	source: AnswerSource;
 	attempt: number | null;
 	gap: number | null;
 	len: number | null;
@@ -62,12 +68,20 @@ export interface Log {
 	modes: string[];
 }
 
+const SOURCES: AnswerSource[] = ['new', 'review', 'relearn', 'drill'];
+
 export function decodeLog(res: LogResponse): Log {
 	const col = (name: string) => res.columns.indexOf(name);
-	const ix = Object.fromEntries(['t', 'w', 'm', 'ok', 'ms', 'med', 'h', 'R', 'c', 'sc', 'el', 'S', 'D', 'att', 'gap', 'len', 'shown', 'ans', 'wall', 'pms', 'pcnt'].map((k) => [k, col(k)]));
+	const ix = Object.fromEntries(['t', 'w', 'm', 'ok', 'ms', 'med', 'h', 'R', 'c', 'sc', 'el', 'S', 'D', 'att', 'gap', 'len', 'shown', 'ans', 'wall', 'pms', 'pcnt', 'Sa', 'st', 'rat', 'src'].map((k) => [k, col(k)]));
 	const answers = res.rows.map((r): Answer => {
 		const wi = r[ix.w] as number;
 		const [word, lang, rank] = res.words[wi];
+		const rawSrc = ix.src >= 0 ? r[ix.src] : null;
+		const committed = r[ix.c] === 1;
+		const R = r[ix.R];
+		const S = r[ix.S];
+		// kompatybilność wsteczna ze starszym API bez kolumny src
+		const fallbackSrc: AnswerSource = R === null && S === null ? 'new' : committed ? 'review' : 'relearn';
 		return {
 			t: r[ix.t] as number,
 			wi,
@@ -79,12 +93,16 @@ export function decodeLog(res: LogResponse): Log {
 			ms: r[ix.ms],
 			med: r[ix.med],
 			hint: (r[ix.h] as number) ?? 0,
-			R: r[ix.R],
-			committed: r[ix.c] === 1,
+			R,
+			committed,
 			score: r[ix.sc],
 			elapsed: r[ix.el],
-			S: r[ix.S],
+			S,
+			Sa: ix.Sa >= 0 ? r[ix.Sa] : null,
 			D: r[ix.D],
+			stateBefore: ix.st >= 0 ? r[ix.st] : null,
+			rating: ix.rat >= 0 ? r[ix.rat] : null,
+			source: typeof rawSrc === 'number' && SOURCES[rawSrc] ? SOURCES[rawSrc] : fallbackSrc,
 			attempt: r[ix.att],
 			gap: r[ix.gap],
 			len: ix.len >= 0 ? r[ix.len] : null,
