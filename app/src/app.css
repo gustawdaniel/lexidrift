@@ -168,6 +168,33 @@ body {
 	font-family: var(--font-sans);
 	font-size: 15px;
 	-webkit-font-smoothing: antialiased;
+	overflow-wrap: break-word;
+}
+
+h1,
+h2,
+h3 {
+	text-wrap: balance;
+}
+
+img,
+video {
+	max-inline-size: 100%;
+	block-size: auto;
+}
+
+/* Przewijalny kontener dla tabel i szerokich wizualizacji na małych ekranach */
+.table-scroll {
+	max-inline-size: 100%;
+	overflow-x: auto;
+	-webkit-overflow-scrolling: touch;
+}
+
+.no-scrollbar {
+	scrollbar-width: none;
+}
+.no-scrollbar::-webkit-scrollbar {
+	display: none;
 }
 
 kbd {

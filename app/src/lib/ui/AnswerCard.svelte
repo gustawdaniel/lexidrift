@@ -1,5 +1,6 @@
 <script lang="ts">
-	import { api, errorMessage, type AnswerMode, type AnswerPayload, type Chunk, type Chunks, type Cloze, type Definition, type Verdict } from '../state/api';
+	import { api, ApiError, errorMessage, type AnswerMode, type AnswerPayload, type Chunk, type Chunks, type Cloze, type Definition, type Verdict } from '../state/api';
+	import * as Sentry from '@sentry/browser';
 	import type { Lang } from '../langs';
 	import LangBadge from './LangBadge.svelte';
 	import Speak from './Speak.svelte';
@@ -289,6 +290,10 @@
 			});
 		} catch (e) {
 			sendError = errorMessage(e);
+			// 400/5xx przy zapisie odpowiedzi to błąd kontraktu lub serwera — zgłaszamy do Bugsinka (bez błędów sieci/offline)
+			if (e instanceof ApiError && (e.status === 400 || e.status >= 500)) {
+				Sentry.captureException(e, { tags: { action: 'save_review', status: String(e.status), mode } });
+			}
 			sending = false;
 		}
 	}
@@ -471,7 +476,7 @@
 	{/if}
 
 	{#if !loadError}
-		<div class="flex gap-2">
+		<div class="flex flex-col gap-2 sm:flex-row">
 			<input
 				bind:this={input}
 				bind:value={answer}
@@ -480,7 +485,7 @@
 				{oninput}
 				oncompositionend={convertImeFallback}
 				disabled={Boolean(verdict) || checking || !ready}
-				class="field h-10 text-base"
+				class="field h-11 min-w-0 flex-1 text-base sm:h-10"
 				placeholder={mode === 'recognize' ? (mono ? `explain in ${definition.lang.toUpperCase()} or give a synonym…` : `meaning in ${native.toUpperCase()}…`) : `type in ${definition.lang.toUpperCase()}…`}
 				autocomplete="off"
 				autocorrect="off"
@@ -490,9 +495,11 @@
 				lang={answerLang}
 			/>
 			{#if !verdict}
-				<Mic lang={answerLang} onresult={spoken} onlistening={(active) => timer.setRecording(active)} disabled={checking || !ready} />
-				<button class="btn h-10" onclick={useHint} disabled={hints >= 2} title="Hint (Alt+H) — lowers the score">hint{hints ? ` ${hints}/2` : ''}</button>
-				<button class="btn-primary h-10" onclick={check} disabled={checking || !ready}>{checking ? '…' : 'Check'}<Kbd k="⏎" /></button>
+				<div class="flex shrink-0 gap-2">
+					<Mic lang={answerLang} onresult={spoken} onlistening={(active) => timer.setRecording(active)} disabled={checking || !ready} />
+					<button class="btn h-11 shrink-0 sm:h-10" onclick={useHint} disabled={hints >= 2} title="Hint (Alt+H) — lowers the score">hint{hints ? ` ${hints}/2` : ''}</button>
+					<button class="btn-primary h-11 flex-1 sm:h-10 sm:flex-none" onclick={check} disabled={checking || !ready}>{checking ? '…' : 'Check'}<Kbd k="⏎" /></button>
+				</div>
 			{/if}
 		</div>
 		{#if ruActive}

@@ -35,6 +35,8 @@
 
 	let data = $state<Detail | null>(null);
 	let error = $state<string | null>(null);
+	let activityRange = $state<'auto' | 14 | 30 | 60>('auto');
+	let forecastDays = $state<14 | 30>(14);
 
 	function load() {
 		error = null;
@@ -47,8 +49,21 @@
 	const pc = (v: number | null | undefined, digits = 0) => (v === null || v === undefined ? '—' : `${(v * 100).toFixed(digits)}%`);
 	const num = (v: number | null | undefined, digits = 1) => (v === null || v === undefined ? '—' : v.toFixed(digits));
 	const days = (v: number | null | undefined) => (v === null || v === undefined ? '—' : v < 1 ? `${(v * 24).toFixed(1)}h` : `${v.toFixed(1)}d`);
+	const duration = (mins: number) => (mins < 60 ? `${mins} min` : `${Math.floor(mins / 60)}h ${mins % 60}m`);
+	const accTone = (v: number | null | undefined) => (v === null || v === undefined ? '' : v >= 0.85 ? 'text-ok' : v < 0.72 ? 'text-bad' : 'text-ink');
 	const accBars = (rows: Acc[]) => rows.map((r) => ({ label: r.label, value: r.accuracy, note: `n=${r.n}` }));
 	const countBars = (rows: Count[]) => rows.map((r) => ({ label: r.label, value: r.n }));
+
+	// Przycinamy puste wiodące dni, żeby po kilku dniach nauki wykres nie składał się z 55 zer po lewej
+	const visibleDaily = $derived.by(() => {
+		const d = data?.daily ?? [];
+		if (activityRange !== 'auto') return d.slice(-activityRange);
+		const firstActive = d.findIndex((x) => x.answers > 0 || x.newWords > 0);
+		if (firstActive < 0) return d.slice(-14);
+		const start = Math.max(0, Math.min(d.length - 7, firstActive - 1));
+		return d.slice(start);
+	});
+	const visibleForecast = $derived((data?.forecast ?? []).slice(0, forecastDays));
 
 	function exportJson() {
 		if (!data) return;
@@ -63,12 +78,12 @@
 
 <svelte:head><title>Stats · lexidrift</title></svelte:head>
 
-<div class="mb-4 flex items-center gap-3">
+<div class="mb-4 flex flex-wrap items-center gap-2 sm:gap-3">
 	<h1 class="text-xl font-semibold">Stats</h1>
-	{#if data}<span class="font-mono text-[11px] text-faint">generated {new Date(data.generatedAt).toLocaleTimeString()}</span>{/if}
-	<span class="ml-auto flex gap-2">
-		<button class="btn" onclick={load}>refresh</button>
-		<button class="btn" onclick={exportJson} disabled={!data}>export json</button>
+	{#if data}<span class="font-mono text-[11px] text-faint">updated {new Date(data.generatedAt).toLocaleTimeString()}</span>{/if}
+	<span class="ml-auto flex flex-wrap gap-2">
+		<button class="btn h-8 px-2.5 text-xs sm:text-[13px]" onclick={load}>refresh</button>
+		<button class="btn h-8 px-2.5 text-xs sm:text-[13px]" onclick={exportJson} disabled={!data}>export json</button>
 	</span>
 </div>
 
@@ -78,65 +93,136 @@
 	<div class="h-40 animate-pulse rounded-xl bg-sunken"></div>
 {:else}
 	{@const o = data.overview}
+	{@const retention = o.cards ? o.expectedKnown / o.cards : null}
 	<div class="space-y-4">
-		<!-- KPI -->
-		<div class="grid grid-cols-2 gap-2 font-mono sm:grid-cols-4">
-			{#each [
-				['words in FSRS', String(o.cards), 'cards with a schedule'],
-				['expected known now', num(o.expectedKnown), 'Σ retrievability over all cards: how many you would recall right now'],
-				['mature (S≥21d)', String(o.mature), 'stability of 3+ weeks'],
-				['due today', String(o.dueNow), 'reviews waiting today'],
-				['answers', String(o.answers), `${o.events} logged events in total`],
-				['accuracy (all)', pc(o.accuracy), 'all attempts incl. in-session repeats'],
-				['first-try accuracy', pc(o.firstTryAccuracy), 'attempts that went to FSRS: real long-term recall'],
-				['hint rate', pc(o.hintRate), 'answers with at least one hint'],
-				['streak', `${o.streak}d`, 'consecutive days with answers'],
-				['active days', String(o.activeDays), ''],
-				['study time', `${o.studyMinutes} min`, 'sum of answer times (capped at 2 min each)'],
-				['lapses', String(o.lapses), 'times a learned word was forgotten']
-			] as [label, value, hint] (label)}
-				<div class="rounded-lg border border-line bg-panel p-3" title={hint}>
-					<div class="text-[10px] tracking-wider text-faint uppercase">{label}</div>
-					<div class="mt-1 text-xl">{value}</div>
-				</div>
-			{/each}
+		<!-- KPI: pogrupowane z czytelnym kontekstem pod każdą liczbą -->
+		<div class="grid grid-cols-2 gap-2.5 font-mono sm:grid-cols-4">
+			<div class="rounded-xl border border-line bg-panel p-3" title="Σ retrievability over all cards: how many you would recall right now">
+				<div class="text-[10px] tracking-wider text-faint uppercase">expected known</div>
+				<div class="mt-1 text-xl font-medium text-ink">{num(o.expectedKnown)}</div>
+				<div class="mt-0.5 text-[11px] text-faint">of {o.cards} words{retention !== null ? ` (${pc(retention)})` : ''}</div>
+			</div>
+			<div class="rounded-xl border border-line bg-panel p-3" title="Reviews waiting today and mature cards (stability ≥ 21 days)">
+				<div class="text-[10px] tracking-wider text-faint uppercase">due today</div>
+				<div class="mt-1 text-xl font-medium {o.dueNow === 0 ? 'text-ok' : 'text-warn'}">{o.dueNow}</div>
+				<div class="mt-0.5 text-[11px] text-faint">{o.mature} mature (S≥21d)</div>
+			</div>
+			<div class="rounded-xl border border-line bg-panel p-3" title="First-try attempts that went to FSRS (real long-term recall) vs all attempts">
+				<div class="text-[10px] tracking-wider text-faint uppercase">first-try accuracy</div>
+				<div class="mt-1 text-xl font-medium {accTone(o.firstTryAccuracy)}">{pc(o.firstTryAccuracy)}</div>
+				<div class="mt-0.5 text-[11px] text-faint">all attempts {pc(o.accuracy)}</div>
+			</div>
+			<div class="rounded-xl border border-line bg-panel p-3" title="Total answers logged and share answered with at least one hint">
+				<div class="text-[10px] tracking-wider text-faint uppercase">answers</div>
+				<div class="mt-1 text-xl font-medium text-ink">{o.answers}</div>
+				<div class="mt-0.5 text-[11px] text-faint">hints {pc(o.hintRate)} · {o.events} events</div>
+			</div>
+			<div class="rounded-xl border border-line bg-panel p-3" title="Consecutive days with answers">
+				<div class="text-[10px] tracking-wider text-faint uppercase">streak</div>
+				<div class="mt-1 text-xl font-medium text-accent-ink">{o.streak}d</div>
+				<div class="mt-0.5 text-[11px] text-faint">{o.activeDays} active days total</div>
+			</div>
+			<div class="rounded-xl border border-line bg-panel p-3" title="Sum of active answer times (capped at 2 min each)">
+				<div class="text-[10px] tracking-wider text-faint uppercase">study time</div>
+				<div class="mt-1 text-xl font-medium text-ink">{duration(o.studyMinutes)}</div>
+				<div class="mt-0.5 text-[11px] text-faint">{o.activeDays ? `~${Math.round(o.studyMinutes / o.activeDays)} min / day` : '—'}</div>
+			</div>
+			<div class="rounded-xl border border-line bg-panel p-3" title="Times a learned word was forgotten">
+				<div class="text-[10px] tracking-wider text-faint uppercase">lapses</div>
+				<div class="mt-1 text-xl font-medium {o.lapses > 0 ? 'text-bad' : 'text-ink'}">{o.lapses}</div>
+				<div class="mt-0.5 text-[11px] text-faint">{o.cards ? `${(o.lapses / o.cards).toFixed(2)} / card` : '—'}</div>
+			</div>
+			<div class="rounded-xl border border-line bg-panel p-3" title="FSRS calibration: RMSE across predicted recall bins">
+				<div class="text-[10px] tracking-wider text-faint uppercase">FSRS fit</div>
+				<div class="mt-1 text-xl font-medium text-ink">{data.calibration.rmse !== null ? `${(data.calibration.rmse * 100).toFixed(1)}pp` : '—'}</div>
+				<div class="mt-0.5 text-[11px] text-faint">RMSE · n={data.calibration.n}</div>
+			</div>
 		</div>
 
-		<Panel title="per language">
-			<table class="w-full font-mono text-xs">
-				<thead class="text-faint"><tr><th class="py-1 text-left">lang</th><th class="text-right">words</th><th class="text-right">answers</th><th class="text-right">accuracy</th><th class="text-right">ΣR</th><th class="text-right">median S</th><th class="text-right">due</th></tr></thead>
-				<tbody>
-					{#each data.perLang as l (l.lang)}
-						<tr class="border-t border-line-soft"><td class="py-1"><LangBadge lang={l.lang} /></td><td class="text-right">{l.cards}</td><td class="text-right">{l.n}</td><td class="text-right">{pc(l.accuracy)}</td><td class="text-right">{num(l.expectedKnown)}</td><td class="text-right">{days(l.medianStability)}</td><td class="text-right">{l.dueNow}</td></tr>
-					{/each}
-				</tbody>
-			</table>
-		</Panel>
-
-		<Panel title="activity · last 60 days" hint="answers vs correct per day; hover for values">
-			<Bars items={data.daily.map((d) => ({ label: d.day.slice(5), value: d.answers, value2: d.correct }))} series={['answers', 'correct']} labelEvery={7} />
-			<div class="mt-4 grid gap-4 sm:grid-cols-2">
-				<div><p class="mb-1 font-mono text-[11px] text-faint">minutes per day</p><Bars items={data.daily.map((d) => ({ label: d.day.slice(8), value: d.minutes }))} height={70} labelEvery={7} /></div>
-				<div><p class="mb-1 font-mono text-[11px] text-faint">new words per day</p><Bars items={data.daily.map((d) => ({ label: d.day.slice(8), value: d.newWords }))} height={70} labelEvery={7} color="bg-test" /></div>
+		<Panel title="per language" hint="ΣR = expected words recalled right now · median S = typical memory stability">
+			<!-- svelte-ignore a11y_no_noninteractive_tabindex -->
+			<div class="table-scroll" tabindex="0" role="region" aria-label="Per language statistics">
+				<table class="w-full border-collapse font-mono text-xs whitespace-nowrap">
+					<thead class="text-faint">
+						<tr>
+							<th class="sticky left-0 z-10 bg-panel py-1.5 pr-3 text-left">lang</th>
+							<th class="px-2 py-1.5 text-right">words</th>
+							<th class="px-2 py-1.5 text-right">answers</th>
+							<th class="px-2 py-1.5 text-right">accuracy</th>
+							<th class="px-2 py-1.5 text-right">ΣR (retention)</th>
+							<th class="px-2 py-1.5 text-right">median S</th>
+							<th class="py-1.5 pl-2 text-right">due</th>
+						</tr>
+					</thead>
+					<tbody>
+						{#each data.perLang as l (l.lang)}
+							{@const rPct = l.cards ? l.expectedKnown / l.cards : null}
+							<tr class="border-t border-line-soft">
+								<td class="sticky left-0 z-10 bg-panel py-2 pr-3"><LangBadge lang={l.lang} /></td>
+								<td class="px-2 py-2 text-right">{l.cards}</td>
+								<td class="px-2 py-2 text-right text-muted">{l.n}</td>
+								<td class="px-2 py-2 text-right font-medium {accTone(l.accuracy)}">{pc(l.accuracy)}</td>
+								<td class="px-2 py-2 text-right">
+									<span>{num(l.expectedKnown)}</span>
+									{#if rPct !== null}<span class="ml-1 text-faint">({pc(rPct)})</span>{/if}
+								</td>
+								<td class="px-2 py-2 text-right">{days(l.medianStability)}</td>
+								<td class="py-2 pl-2 text-right {l.dueNow > 0 ? 'font-medium text-warn' : 'text-ok'}">{l.dueNow}</td>
+							</tr>
+						{/each}
+					</tbody>
+				</table>
 			</div>
 		</Panel>
 
-		<Panel title="review forecast · next 30 days" hint="cards becoming due per day (day 0 includes overdue)">
-			<Bars items={data.forecast.map((d, i) => ({ label: i === 0 ? 'now' : d.day.slice(8), value: d.due }))} format={(v) => String(v)} labelEvery={5} color="bg-warn" />
+		<Panel title="activity · {activityRange === 'auto' ? `last ${visibleDaily.length} days` : `last ${activityRange} days`}" hint="answers vs correct per day; tap or hover any bar for exact numbers">
+			<div class="mb-3 flex flex-wrap gap-1.5 font-mono text-[11px]">
+				{#each [['auto', 'active'], [14, '14d'], [30, '30d'], [60, '60d']] as [v, lbl] (v)}
+					<button
+						type="button"
+						class="rounded-full border px-2.5 py-0.5 {activityRange === v ? 'border-accent bg-accent-soft text-accent-ink' : 'border-line text-muted hover:text-ink'}"
+						onclick={() => (activityRange = v as typeof activityRange)}>{lbl}</button
+					>
+				{/each}
+			</div>
+			<Bars items={visibleDaily.map((d) => ({ label: d.day.slice(5), value: d.answers, value2: d.correct, note: d.answers ? `${pc(d.correct / d.answers)} ok · ${d.minutes} min` : undefined }))} series={['answers', 'correct']} labelEvery={visibleDaily.length > 20 ? 5 : 1} />
+			<div class="mt-4 grid gap-4 sm:grid-cols-2">
+				<div class="min-w-0">
+					<p class="mb-1 font-mono text-[11px] text-faint">minutes per day</p>
+					<Bars items={visibleDaily.map((d) => ({ label: d.day.slice(5), value: d.minutes }))} height={76} format={(v) => `${Math.round(v)}m`} labelEvery={visibleDaily.length > 16 ? 5 : 1} />
+				</div>
+				<div class="min-w-0">
+					<p class="mb-1 font-mono text-[11px] text-faint">new words per day</p>
+					<Bars items={visibleDaily.map((d) => ({ label: d.day.slice(5), value: d.newWords }))} height={76} format={(v) => String(v)} labelEvery={visibleDaily.length > 16 ? 5 : 1} color="bg-test" />
+				</div>
+			</div>
+		</Panel>
+
+		<Panel title="review forecast · next {forecastDays} days" hint="cards becoming due per day (day 0 includes overdue)">
+			<div class="mb-3 flex gap-1.5 font-mono text-[11px]">
+				{#each [14, 30] as d (d)}
+					<button
+						type="button"
+						class="rounded-full border px-2.5 py-0.5 {forecastDays === d ? 'border-accent bg-accent-soft text-accent-ink' : 'border-line text-muted hover:text-ink'}"
+						onclick={() => (forecastDays = d as 14 | 30)}>{d}d</button
+					>
+				{/each}
+			</div>
+			<Bars items={visibleForecast.map((d, i) => ({ label: i === 0 ? 'now' : d.day.slice(5), value: d.due }))} format={(v) => String(v)} labelEvery={forecastDays > 14 ? 5 : 2} color="bg-warn" showValues={forecastDays <= 14} />
 		</Panel>
 
 		<div class="grid gap-4 sm:grid-cols-2">
 			<Panel title="memory stability (S)" hint="days until recall drops to 90%">
-				<Bars items={countBars(data.memory.stability)} format={(v) => String(v)} height={90} />
+				<Bars items={countBars(data.memory.stability)} format={(v) => String(v)} height={96} />
 			</Panel>
 			<Panel title="difficulty (D, 1–10)" hint="FSRS difficulty per word">
-				<Bars items={countBars(data.memory.difficulty)} format={(v) => String(v)} height={90} color="bg-bad" />
+				<Bars items={countBars(data.memory.difficulty)} format={(v) => String(v)} height={96} color="bg-bad" />
 			</Panel>
 			<Panel title="retrievability now (R)" hint="predicted chance to recall each word right now">
-				<Bars items={countBars(data.memory.retrievabilityNow)} format={(v) => String(v)} height={90} color="bg-ok" />
+				<Bars items={countBars(data.memory.retrievabilityNow)} format={(v) => String(v)} height={96} color="bg-ok" />
 			</Panel>
 			<Panel title="card states">
-				<Bars items={countBars(data.memory.states)} format={(v) => String(v)} height={90} />
+				<Bars items={countBars(data.memory.states)} format={(v) => String(v)} height={96} />
 			</Panel>
 		</div>
 
@@ -167,33 +253,77 @@
 		</div>
 
 		<Panel title="question types">
-			<table class="w-full font-mono text-xs">
-				<thead class="text-faint"><tr><th class="py-1 text-left">mode</th><th class="text-right">n</th><th class="text-right">accuracy</th><th class="text-right">avg score</th><th class="text-right">hints</th><th class="text-right">p25</th><th class="text-right">median</th><th class="text-right">p75</th></tr></thead>
-				<tbody>
-					{#each data.modes as m (m.mode)}
-						<tr class="border-t border-line-soft"><td class="py-1">{m.mode}</td><td class="text-right">{m.n}</td><td class="text-right">{pc(m.accuracy)}</td><td class="text-right">{num(m.avgScore, 2)}</td><td class="text-right">{pc(m.hintRate)}</td><td class="text-right">{num(m.latencyP25)}s</td><td class="text-right">{num(m.latencyMedian)}s</td><td class="text-right">{num(m.latencyP75)}s</td></tr>
-					{/each}
-				</tbody>
-			</table>
+			<!-- svelte-ignore a11y_no_noninteractive_tabindex -->
+			<div class="table-scroll" tabindex="0" role="region" aria-label="Question types statistics">
+				<table class="w-full border-collapse font-mono text-xs whitespace-nowrap">
+					<thead class="text-faint">
+						<tr>
+							<th class="sticky left-0 z-10 bg-panel py-1.5 pr-3 text-left">mode</th>
+							<th class="px-2 py-1.5 text-right">n</th>
+							<th class="px-2 py-1.5 text-right">accuracy</th>
+							<th class="px-2 py-1.5 text-right">avg score</th>
+							<th class="px-2 py-1.5 text-right">hints</th>
+							<th class="px-2 py-1.5 text-right">p25</th>
+							<th class="px-2 py-1.5 text-right">median</th>
+							<th class="py-1.5 pl-2 text-right">p75</th>
+						</tr>
+					</thead>
+					<tbody>
+						{#each data.modes as m (m.mode)}
+							<tr class="border-t border-line-soft">
+								<td class="sticky left-0 z-10 bg-panel py-1.5 pr-3 font-medium">{m.mode}</td>
+								<td class="px-2 py-1.5 text-right">{m.n}</td>
+								<td class="px-2 py-1.5 text-right {accTone(m.accuracy)}">{pc(m.accuracy)}</td>
+								<td class="px-2 py-1.5 text-right">{num(m.avgScore, 2)}</td>
+								<td class="px-2 py-1.5 text-right">{pc(m.hintRate)}</td>
+								<td class="px-2 py-1.5 text-right text-muted">{num(m.latencyP25)}s</td>
+								<td class="px-2 py-1.5 text-right text-ink">{num(m.latencyMedian)}s</td>
+								<td class="py-1.5 pl-2 text-right text-muted">{num(m.latencyP75)}s</td>
+							</tr>
+						{/each}
+					</tbody>
+				</table>
+			</div>
 		</Panel>
 
-		<Panel title="time of day" hint="answers and accuracy by hour (your local time)">
-			<Bars items={data.hours.map((h) => ({ label: h.label, value: h.n, note: `accuracy ${pc(h.accuracy)}` }))} format={(v) => String(v)} height={70} labelEvery={3} />
-			<div class="mt-2"><Bars items={accBars(data.hours)} max={1} format={(v) => pc(v)} height={50} labelEvery={3} color="bg-ok" /></div>
+		<Panel title="time of day" hint="answers (top) and accuracy (bottom) by hour in your local time">
+			<Bars items={data.hours.map((h) => ({ label: h.label, value: h.n, note: `accuracy ${pc(h.accuracy)}` }))} format={(v) => String(v)} height={74} labelEvery={3} />
+			<div class="mt-3"><Bars items={accBars(data.hours)} max={1} format={(v) => pc(v)} height={56} labelEvery={3} color="bg-ok" /></div>
 		</Panel>
 
-		<Panel title="hardest words" hint="most wrong answers; R = predicted recall now, S = stability, D = difficulty">
-			<div class="overflow-x-auto">
-				<table class="w-full font-mono text-xs">
-					<thead class="text-faint"><tr><th class="py-1 text-left">word</th><th class="text-right">rank</th><th class="text-right">n</th><th class="text-right">wrong</th><th class="text-right">acc</th><th class="text-right">hints</th><th class="text-right">lapses</th><th class="text-right">S</th><th class="text-right">D</th><th class="text-right">R</th><th class="text-right">due</th></tr></thead>
+		<Panel title="hardest words" hint="most wrong answers · R = predicted recall now · S = stability · D = difficulty">
+			<!-- svelte-ignore a11y_no_noninteractive_tabindex -->
+			<div class="table-scroll" tabindex="0" role="region" aria-label="Hardest words">
+				<table class="w-full border-collapse font-mono text-xs whitespace-nowrap">
+					<thead class="text-faint">
+						<tr>
+							<th class="sticky left-0 z-10 bg-panel py-1.5 pr-3 text-left">word</th>
+							<th class="px-2 py-1.5 text-right">rank</th>
+							<th class="px-2 py-1.5 text-right">n</th>
+							<th class="px-2 py-1.5 text-right">wrong</th>
+							<th class="px-2 py-1.5 text-right">acc</th>
+							<th class="px-2 py-1.5 text-right">hints</th>
+							<th class="px-2 py-1.5 text-right">lapses</th>
+							<th class="px-2 py-1.5 text-right">S</th>
+							<th class="px-2 py-1.5 text-right">D</th>
+							<th class="px-2 py-1.5 text-right">R</th>
+							<th class="py-1.5 pl-2 text-right">due</th>
+						</tr>
+					</thead>
 					<tbody>
 						{#each data.hardest as w (w.lang + w.word)}
 							<tr class="border-t border-line-soft">
-								<td class="py-1"><LangBadge lang={w.lang} label={false} /> {w.word}</td>
-								<td class="text-right">{w.rank ?? '—'}</td><td class="text-right">{w.n}</td><td class="text-right text-bad">{w.wrong}</td>
-								<td class="text-right">{pc(w.accuracy)}</td><td class="text-right">{w.hints}</td><td class="text-right">{w.lapses ?? '—'}</td>
-								<td class="text-right">{days(w.stability)}</td><td class="text-right">{num(w.difficulty)}</td><td class="text-right">{pc(w.retrievability)}</td>
-								<td class="text-right">{w.due ? w.due.slice(5, 10) : '—'}</td>
+								<td class="sticky left-0 z-10 bg-panel py-1.5 pr-3"><LangBadge lang={w.lang} label={false} /> {w.word}</td>
+								<td class="px-2 py-1.5 text-right text-faint">{w.rank ?? '—'}</td>
+								<td class="px-2 py-1.5 text-right">{w.n}</td>
+								<td class="px-2 py-1.5 text-right font-medium text-bad">{w.wrong}</td>
+								<td class="px-2 py-1.5 text-right {accTone(w.accuracy)}">{pc(w.accuracy)}</td>
+								<td class="px-2 py-1.5 text-right text-muted">{w.hints || '—'}</td>
+								<td class="px-2 py-1.5 text-right">{w.lapses ?? '—'}</td>
+								<td class="px-2 py-1.5 text-right">{days(w.stability)}</td>
+								<td class="px-2 py-1.5 text-right">{num(w.difficulty)}</td>
+								<td class="px-2 py-1.5 text-right">{pc(w.retrievability)}</td>
+								<td class="py-1.5 pl-2 text-right text-muted">{w.due ? w.due.slice(5, 10) : '—'}</td>
 							</tr>
 						{:else}
 							<tr><td colspan="11" class="py-3 text-center text-faint">no mistakes yet</td></tr>
@@ -203,32 +333,43 @@
 			</div>
 		</Panel>
 
-		<Panel title="frequency-list coverage" hint="how many of the N most frequent words you have started / made mature (S≥21d)">
-			<table class="w-full font-mono text-xs">
-				<thead class="text-faint"><tr><th class="py-1 text-left">lang</th>{#each [100, 500, 1000, 2000, 5000] as t (t)}<th class="text-right">top {t}</th>{/each}</tr></thead>
-				<tbody>
-					{#each data.coverage as c (c.lang)}
-						<tr class="border-t border-line-soft">
-							<td class="py-1"><LangBadge lang={c.lang} /></td>
-							{#each c.tiers as t (t.top)}
-								<td class="text-right" title="started {t.seen}, mature {t.mature}">{pc(t.seen / t.top, 1)} <span class="text-faint">/ {pc(t.mature / t.top, 1)}</span></td>
-							{/each}
+		<Panel title="frequency-list coverage" hint="share of the N most frequent words started / mature (S≥21d)">
+			<!-- svelte-ignore a11y_no_noninteractive_tabindex -->
+			<div class="table-scroll" tabindex="0" role="region" aria-label="Frequency list coverage">
+				<table class="w-full border-collapse font-mono text-xs whitespace-nowrap">
+					<thead class="text-faint">
+						<tr>
+							<th class="sticky left-0 z-10 bg-panel py-1.5 pr-3 text-left">lang</th>
+							{#each [100, 500, 1000, 2000, 5000] as t (t)}<th class="px-2 py-1.5 text-right">top {t}</th>{/each}
 						</tr>
-					{/each}
-				</tbody>
-			</table>
+					</thead>
+					<tbody>
+						{#each data.coverage as c (c.lang)}
+							<tr class="border-t border-line-soft">
+								<td class="sticky left-0 z-10 bg-panel py-1.5 pr-3"><LangBadge lang={c.lang} /></td>
+								{#each c.tiers as t (t.top)}
+									<td class="px-2 py-1.5 text-right" title="started {t.seen}, mature {t.mature}">{pc(t.seen / t.top, 1)} <span class="text-faint">/ {pc(t.mature / t.top, 1)}</span></td>
+								{/each}
+							</tr>
+						{/each}
+					</tbody>
+				</table>
+			</div>
 		</Panel>
 
 		{#if data.variants.length}
 			<Panel title="experiments" hint="in-session spacing variants (gap multipliers) and their accuracy">
-				<table class="w-full font-mono text-xs">
-					<thead class="text-faint"><tr><th class="py-1 text-left">variant</th><th class="text-right">n</th><th class="text-right">accuracy</th></tr></thead>
-					<tbody>
-						{#each data.variants as v (v.variant)}
-							<tr class="border-t border-line-soft"><td class="py-1">{v.variant}</td><td class="text-right">{v.n}</td><td class="text-right">{pc(v.accuracy)}</td></tr>
-						{/each}
-					</tbody>
-				</table>
+				<!-- svelte-ignore a11y_no_noninteractive_tabindex -->
+				<div class="table-scroll" tabindex="0" role="region" aria-label="Spacing experiments">
+					<table class="w-full border-collapse font-mono text-xs whitespace-nowrap">
+						<thead class="text-faint"><tr><th class="py-1.5 pr-3 text-left">variant</th><th class="px-2 py-1.5 text-right">n</th><th class="py-1.5 pl-2 text-right">accuracy</th></tr></thead>
+						<tbody>
+							{#each data.variants as v (v.variant)}
+								<tr class="border-t border-line-soft"><td class="py-1.5 pr-3">{v.variant}</td><td class="px-2 py-1.5 text-right">{v.n}</td><td class="py-1.5 pl-2 text-right">{pc(v.accuracy)}</td></tr>
+							{/each}
+						</tbody>
+					</table>
+				</div>
 			</Panel>
 		{/if}
 	</div>

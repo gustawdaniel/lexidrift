@@ -224,34 +224,57 @@
 
 <svelte:head><title>Response time · stats · lexidrift</title></svelte:head>
 
-<div class="mb-4 flex flex-wrap items-center gap-2 text-xs">
-	<span class="label-caps">answers</span>
-	{#each [['correct', 'correct'], ['all', 'all'], ['wrong', 'wrong']] as [v, label] (v)}
-		<button class="rounded-full border px-2.5 py-0.5 font-mono {outcome === v ? 'border-accent bg-accent-soft text-accent-ink' : 'border-line text-muted'}" onclick={() => (outcome = v as typeof outcome)}>{label}</button>
-	{/each}
-	<span class="label-caps ml-3">question type</span>
-	<select class="field h-7 w-auto py-0 text-xs" bind:value={mode}>
-		<option value="all">all</option>
-		{#each modes as m (m)}<option value={m}>{m}</option>{/each}
-	</select>
-	<span class="ml-auto font-mono text-[11px] text-faint">n={timed.length} · answers over 2 min ignored</span>
+<div class="mb-4 flex flex-wrap items-center gap-x-4 gap-y-2 text-xs">
+	<div class="flex flex-wrap items-center gap-1.5">
+		<span class="label-caps mr-1">answers</span>
+		{#each [['correct', 'correct'], ['all', 'all'], ['wrong', 'wrong']] as [v, label] (v)}
+			<button class="min-h-8 rounded-full border px-2.5 py-0.5 font-mono sm:min-h-0 {outcome === v ? 'border-accent bg-accent-soft text-accent-ink' : 'border-line text-muted'}" onclick={() => (outcome = v as typeof outcome)}>{label}</button>
+		{/each}
+	</div>
+	<div class="flex items-center gap-1.5">
+		<span class="label-caps">type</span>
+		<select class="field h-8 w-auto py-0 text-xs sm:h-7" bind:value={mode} aria-label="Question type">
+			<option value="all">all</option>
+			{#each modes as m (m)}<option value={m}>{m}</option>{/each}
+		</select>
+	</div>
+	<span class="font-mono text-[11px] text-faint sm:ml-auto">n={timed.length} · &gt;2 min ignored</span>
 </div>
 
 <div class="space-y-4">
 	<Panel title="per language" hint="geo mean = typical time robust to outliers · vs your median = time ÷ your running median for that language & question type (1.0× = usual) · trend = last 7 days vs the 3 weeks before">
-		<div class="overflow-x-auto">
-			<table class="w-full font-mono text-xs">
+		<!-- svelte-ignore a11y_no_noninteractive_tabindex -->
+		<div class="table-scroll" tabindex="0" role="region" aria-label="Response time per language">
+			<table class="w-full border-collapse font-mono text-xs whitespace-nowrap">
 				<thead class="text-faint">
-					<tr><th class="py-1 text-left">lang</th><th class="text-right">n</th><th class="text-right">p10</th><th class="text-right">p25</th><th class="text-right">median</th><th class="text-right">p75</th><th class="text-right">p90</th><th class="text-right">geo mean</th><th class="text-right">&lt;3s</th><th class="text-right">vs your median</th><th class="text-right">trend</th></tr>
+					<tr>
+						<th class="sticky left-0 z-10 bg-panel py-1.5 pr-3 text-left">lang</th>
+						<th class="px-2 py-1.5 text-right">n</th>
+						<th class="px-2 py-1.5 text-right">p10</th>
+						<th class="px-2 py-1.5 text-right">p25</th>
+						<th class="px-2 py-1.5 text-right">median</th>
+						<th class="px-2 py-1.5 text-right">p75</th>
+						<th class="px-2 py-1.5 text-right">p90</th>
+						<th class="px-2 py-1.5 text-right">geo mean</th>
+						<th class="px-2 py-1.5 text-right">&lt;3s</th>
+						<th class="px-2 py-1.5 text-right">vs median</th>
+						<th class="py-1.5 pl-2 text-right">trend</th>
+					</tr>
 				</thead>
 				<tbody>
 					{#each table as r (r.lang)}
 						<tr class="border-t border-line-soft">
-							<td class="py-1"><span class="mr-1 inline-block h-2 w-2 rounded-full" style="background:{vizColor(r.lang)}"></span>{LANG_FLAG[r.lang as Lang]} {r.lang}</td>
-							<td class="text-right">{r.n}</td><td class="text-right">{secs(r.p10)}</td><td class="text-right">{secs(r.p25)}</td><td class="text-right text-ink">{secs(r.p50)}</td><td class="text-right">{secs(r.p75)}</td><td class="text-right">{secs(r.p90)}</td>
-							<td class="text-right">{secs(r.geo)}</td><td class="text-right">{pc(r.under3)}</td>
-							<td class="text-right">{r.relMedian === null ? '—' : `${r.relMedian.toFixed(2)}×`}</td>
-							<td class="text-right {r.trend === null ? '' : r.trend < 0 ? 'text-ok' : 'text-bad'}">{r.trend === null ? '—' : `${r.trend < 0 ? '↓' : '↑'} ${Math.abs(r.trend * 100).toFixed(0)}%`}</td>
+							<td class="sticky left-0 z-10 bg-panel py-1.5 pr-3"><span class="mr-1 inline-block h-2 w-2 rounded-full" style="background:{vizColor(r.lang)}"></span>{LANG_FLAG[r.lang as Lang]} {r.lang}</td>
+							<td class="px-2 py-1.5 text-right">{r.n}</td>
+							<td class="px-2 py-1.5 text-right text-muted">{secs(r.p10)}</td>
+							<td class="px-2 py-1.5 text-right text-muted">{secs(r.p25)}</td>
+							<td class="px-2 py-1.5 text-right font-medium text-ink">{secs(r.p50)}</td>
+							<td class="px-2 py-1.5 text-right text-muted">{secs(r.p75)}</td>
+							<td class="px-2 py-1.5 text-right text-muted">{secs(r.p90)}</td>
+							<td class="px-2 py-1.5 text-right">{secs(r.geo)}</td>
+							<td class="px-2 py-1.5 text-right">{pc(r.under3)}</td>
+							<td class="px-2 py-1.5 text-right">{r.relMedian === null ? '—' : `${r.relMedian.toFixed(2)}×`}</td>
+							<td class="py-1.5 pl-2 text-right {r.trend === null ? '' : r.trend < 0 ? 'text-ok' : 'text-bad'}">{r.trend === null ? '—' : `${r.trend < 0 ? '↓' : '↑'} ${Math.abs(r.trend * 100).toFixed(0)}%`}</td>
 						</tr>
 					{:else}
 						<tr><td colspan="11" class="py-3 text-center text-faint">no timed answers in this filter</td></tr>

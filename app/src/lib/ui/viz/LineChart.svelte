@@ -52,15 +52,16 @@
 		empty?: string;
 	} = $props();
 
-	let width = $state(600);
+	let width = $state(320);
 	let hover = $state<{ px: number; py: number; rows: { s: Series; p: Pt }[]; x: number } | null>(null);
 
 	const visible = $derived(series.filter((s) => s.points.length));
 	const all = $derived(visible.flatMap((s) => s.points));
 	const lines = $derived(kind !== 'points');
-	const directLabels = $derived(lines && visible.length >= 1 && visible.length <= 4 && kind !== 'step');
+	// Na wąskich ekranach nie zabieramy 70px po prawej — legenda nad wykresem wystarczy
+	const directLabels = $derived(width >= 480 && lines && visible.length >= 1 && visible.length <= 4 && kind !== 'step');
 
-	const M = $derived({ l: 46, r: directLabels ? 70 : 14, t: 10, b: xLabel ? 36 : 24 });
+	const M = $derived({ l: width < 400 ? 38 : 46, r: directLabels ? 70 : 12, t: 10, b: xLabel ? 36 : 24 });
 	const W = $derived(Math.max(120, width - M.l - M.r));
 	const H = $derived(height - M.t - M.b);
 
@@ -179,7 +180,7 @@
 	}
 </script>
 
-<div class="relative w-full" bind:clientWidth={width}>
+<div class="relative w-full min-w-0 overflow-hidden" bind:clientWidth={width}>
 	{#if yLabel}<p class="mb-1 font-mono text-[10px] text-faint">↑ {yLabel}</p>{/if}
 	{#if visible.length >= 2}
 		<div class="mb-2 flex flex-wrap gap-x-3 gap-y-1 font-mono text-[11px] text-muted">
@@ -197,9 +198,10 @@
 		<svg
 			{width}
 			{height}
-			class="block touch-none select-none"
+			class="block w-full max-w-full touch-pan-y select-none"
 			role="img"
 			aria-label={series.map((s) => s.label).join(', ')}
+			onpointerdown={onmove}
 			onpointermove={onmove}
 			onpointerleave={() => (hover = null)}
 		>
@@ -251,9 +253,10 @@
 			{/if}
 		</svg>
 		{#if hover && hover.rows.length}
+			{@const tipLeft = hover.px > width * 0.55 ? Math.max(4, hover.px - 176) : Math.min(Math.max(4, width - 176), hover.px + 12)}
 			<div
-				class="pointer-events-none absolute z-10 min-w-36 rounded-md border border-line bg-panel px-2.5 py-1.5 font-mono text-[11px] shadow-lg"
-				style="top:{Math.max(0, Math.min(height - 40, hover.py - 10)) + (visible.length >= 2 ? 24 : 0) + (yLabel ? 16 : 0)}px;{hover.px > width * 0.6 ? `right:${width - hover.px + 12}px` : `left:${hover.px + 12}px`}"
+				class="pointer-events-none absolute z-10 w-42 max-w-[calc(100%-8px)] rounded-md border border-line bg-panel px-2.5 py-1.5 font-mono text-[11px] shadow-lg"
+				style="top:{Math.max(0, Math.min(height - 56, hover.py - 10)) + (visible.length >= 2 ? 24 : 0) + (yLabel ? 16 : 0)}px;left:{tipLeft}px"
 			>
 				<div class="mb-1 text-faint">{xFormat(hover.x)}</div>
 				{#each hover.rows as r (r.s.key)}

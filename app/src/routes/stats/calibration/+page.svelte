@@ -130,21 +130,41 @@
 {:else}
 	<div class="space-y-4">
 		<Panel title="per language" hint="expected = Σ predicted R, actual = words recalled. z = (actual − expected)/σ: |z|<2 is within chance. Brier: 0 perfect, 0.25 = coin flip. Lower log-loss = better predictions.">
-			<div class="overflow-x-auto">
-				<table class="w-full font-mono text-xs">
+			<!-- svelte-ignore a11y_no_noninteractive_tabindex -->
+			<div class="table-scroll" tabindex="0" role="region" aria-label="Calibration per language">
+				<table class="w-full border-collapse font-mono text-xs whitespace-nowrap">
 					<thead class="text-faint">
-						<tr><th class="py-1 text-left">lang</th><th class="text-right">n</th><th class="text-right">expected</th><th class="text-right">actual</th><th class="text-right">surplus</th><th class="text-right">predicted</th><th class="text-right">actual %</th><th class="text-right">Δ</th><th class="text-right">z</th><th class="text-right">Brier</th><th class="text-right">log-loss</th><th class="text-left pl-3">verdict</th></tr>
+						<tr>
+							<th class="sticky left-0 z-10 bg-panel py-1.5 pr-3 text-left">lang</th>
+							<th class="px-2 py-1.5 text-right">n</th>
+							<th class="px-2 py-1.5 text-right">expected</th>
+							<th class="px-2 py-1.5 text-right">actual</th>
+							<th class="px-2 py-1.5 text-right">surplus</th>
+							<th class="px-2 py-1.5 text-right">predicted</th>
+							<th class="px-2 py-1.5 text-right">actual %</th>
+							<th class="px-2 py-1.5 text-right">Δ</th>
+							<th class="px-2 py-1.5 text-right">z</th>
+							<th class="px-2 py-1.5 text-right">Brier</th>
+							<th class="px-2 py-1.5 text-right">log-loss</th>
+							<th class="py-1.5 pl-3 text-left">verdict</th>
+						</tr>
 					</thead>
 					<tbody>
 						{#each table as { key, name, c } (key)}
 							{@const v = verdict(c)}
 							<tr class="border-t border-line-soft {key === 'all' ? 'font-semibold' : ''}">
-								<td class="py-1">{#if key !== 'all'}<span class="mr-1 inline-block h-2 w-2 rounded-full" style="background:{vizColor(key)}"></span>{/if}{name}</td>
-								<td class="text-right">{c.n}</td><td class="text-right">{num(c.expected)}</td><td class="text-right">{c.observed}</td>
-								<td class="text-right">{signed(c.surplus)}</td><td class="text-right">{pc(c.meanP, 1)}</td><td class="text-right">{pc(c.rate, 1)}</td>
-								<td class="text-right text-ink">{pp(c.surplusRate)}</td><td class="text-right">{signed(c.z, 2)}</td>
-								<td class="text-right">{num(c.brier, 3)}</td><td class="text-right">{num(c.logLoss, 3)}</td>
-								<td class="pl-3 {v.cls}">{v.text}</td>
+								<td class="sticky left-0 z-10 bg-panel py-1.5 pr-3">{#if key !== 'all'}<span class="mr-1 inline-block h-2 w-2 rounded-full" style="background:{vizColor(key)}"></span>{/if}{name}</td>
+								<td class="px-2 py-1.5 text-right">{c.n}</td>
+								<td class="px-2 py-1.5 text-right">{num(c.expected)}</td>
+								<td class="px-2 py-1.5 text-right">{c.observed}</td>
+								<td class="px-2 py-1.5 text-right">{signed(c.surplus)}</td>
+								<td class="px-2 py-1.5 text-right">{pc(c.meanP, 1)}</td>
+								<td class="px-2 py-1.5 text-right">{pc(c.rate, 1)}</td>
+								<td class="px-2 py-1.5 text-right text-ink">{pp(c.surplusRate)}</td>
+								<td class="px-2 py-1.5 text-right">{signed(c.z, 2)}</td>
+								<td class="px-2 py-1.5 text-right">{num(c.brier, 3)}</td>
+								<td class="px-2 py-1.5 text-right">{num(c.logLoss, 3)}</td>
+								<td class="py-1.5 pl-3 {v.cls}">{v.text}</td>
 							</tr>
 						{/each}
 					</tbody>
@@ -183,22 +203,28 @@
 
 		<div class="grid gap-4 lg:grid-cols-2">
 			<Panel title="beat the odds" hint="recalled although FSRS gave the lowest chance">
-				<table class="w-full font-mono text-xs">
-					<tbody>
-						{#each beatOdds as a, i (i)}
-							<tr class="border-t border-line-soft"><td class="py-1">{LANG_FLAG[a.lang]} {a.word}</td><td class="text-right text-ok">R {pc(a.R)}</td><td class="text-right text-faint">{days(a.elapsed)} gap</td><td class="text-right text-faint">{when(a.t)}</td></tr>
-						{:else}<tr><td class="py-2 text-faint">—</td></tr>{/each}
-					</tbody>
-				</table>
+				<!-- svelte-ignore a11y_no_noninteractive_tabindex -->
+				<div class="table-scroll" tabindex="0" role="region" aria-label="Beat the odds">
+					<table class="w-full border-collapse font-mono text-xs whitespace-nowrap">
+						<tbody>
+							{#each beatOdds as a, i (i)}
+								<tr class="border-t border-line-soft"><td class="py-1.5 pr-2">{LANG_FLAG[a.lang]} {a.word}</td><td class="px-2 py-1.5 text-right text-ok">R {pc(a.R)}</td><td class="px-2 py-1.5 text-right text-faint">{days(a.elapsed)} gap</td><td class="py-1.5 pl-2 text-right text-faint">{when(a.t)}</td></tr>
+							{:else}<tr><td class="py-2 text-faint">—</td></tr>{/each}
+						</tbody>
+					</table>
+				</div>
 			</Panel>
 			<Panel title="unexpected misses" hint="forgotten although FSRS was most confident">
-				<table class="w-full font-mono text-xs">
-					<tbody>
-						{#each misses as a, i (i)}
-							<tr class="border-t border-line-soft"><td class="py-1">{LANG_FLAG[a.lang]} {a.word}</td><td class="text-right text-bad">R {pc(a.R)}</td><td class="text-right text-faint">{days(a.elapsed)} gap</td><td class="text-right text-faint">{when(a.t)}</td></tr>
-						{:else}<tr><td class="py-2 text-faint">—</td></tr>{/each}
-					</tbody>
-				</table>
+				<!-- svelte-ignore a11y_no_noninteractive_tabindex -->
+				<div class="table-scroll" tabindex="0" role="region" aria-label="Unexpected misses">
+					<table class="w-full border-collapse font-mono text-xs whitespace-nowrap">
+						<tbody>
+							{#each misses as a, i (i)}
+								<tr class="border-t border-line-soft"><td class="py-1.5 pr-2">{LANG_FLAG[a.lang]} {a.word}</td><td class="px-2 py-1.5 text-right text-bad">R {pc(a.R)}</td><td class="px-2 py-1.5 text-right text-faint">{days(a.elapsed)} gap</td><td class="py-1.5 pl-2 text-right text-faint">{when(a.t)}</td></tr>
+							{:else}<tr><td class="py-2 text-faint">—</td></tr>{/each}
+						</tbody>
+					</table>
+				</div>
 			</Panel>
 		</div>
 	</div>

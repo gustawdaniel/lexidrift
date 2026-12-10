@@ -15,23 +15,26 @@
 		negLabel = 'worse than expected'
 	}: { rows: DivRow[]; format?: (v: number) => string; posLabel?: string; negLabel?: string } = $props();
 
-	let width = $state(500);
-	const L = 90;
-	const R = 70;
-	const RH = 26;
+	let width = $state(320);
+	let active = $state<string | null>(null);
+	const compact = $derived(width < 430);
+	const L = $derived(compact ? 62 : 90);
+	const R = $derived(compact ? 56 : 70);
+	const RH = 28;
 	const W = $derived(Math.max(100, width - L - R));
 	const ext = $derived(Math.max(0.02, ...rows.flatMap((r) => [r.value, r.lo, r.hi]).filter((v): v is number => typeof v === 'number').map(Math.abs)) * 1.1);
 	const sx = (v: number) => L + ((v + ext) / (2 * ext)) * W;
-	const height = $derived(rows.length * RH + 18);
+	const height = $derived(rows.length * RH + 20);
+	const picked = $derived(active ? rows.find((r) => r.key === active) ?? null : null);
 </script>
 
-<div class="w-full" bind:clientWidth={width}>
-	<svg {width} {height} class="block" role="img" aria-label="surplus vs expectation">
-		<text x={sx(-ext)} y={10} class="fill-faint font-mono text-[10px]">← {negLabel}</text>
-		<text x={sx(ext)} y={10} text-anchor="end" class="fill-faint font-mono text-[10px]">{posLabel} →</text>
+<div class="w-full min-w-0 overflow-hidden" bind:clientWidth={width}>
+	<svg {width} {height} class="block w-full max-w-full" role="img" aria-label="surplus vs expectation" onpointerleave={() => (active = null)}>
+		<text x={sx(-ext)} y={11} class="fill-faint font-mono text-[10px]">← {compact ? 'worse' : negLabel}</text>
+		<text x={sx(ext)} y={11} text-anchor="end" class="fill-faint font-mono text-[10px]">{compact ? 'better' : posLabel} →</text>
 		{#each rows as r, i (r.key)}
-			{@const y = 18 + i * RH + RH / 2}
-			<text x={L - 8} y={y} dy="0.32em" text-anchor="end" class="fill-muted font-mono text-[11px]">{r.label}</text>
+			{@const y = 20 + i * RH + RH / 2}
+			<text x={L - 6} y={y} dy="0.32em" text-anchor="end" class="fill-muted font-mono text-[11px]">{r.label}</text>
 			{#if r.value !== null}
 				{@const x0 = sx(0)}
 				{@const x1 = sx(r.value)}
@@ -47,7 +50,20 @@
 			{:else}
 				<text x={sx(0) + 6} y={y} dy="0.32em" class="fill-faint font-mono text-[10px]">no data</text>
 			{/if}
+			<rect
+				x={0}
+				y={20 + i * RH}
+				{width}
+				height={RH}
+				fill="transparent"
+				role="presentation"
+				onpointerenter={() => (active = r.key)}
+				onpointerdown={() => (active = active === r.key ? null : r.key)}
+			/>
 		{/each}
-		<line x1={sx(0)} x2={sx(0)} y1={16} y2={height} stroke="var(--viz-axis)" stroke-width="1.5" />
+		<line x1={sx(0)} x2={sx(0)} y1={18} y2={height} stroke="var(--viz-axis)" stroke-width="1.5" />
 	</svg>
+	{#if picked && picked.note}
+		<p class="mt-1 font-mono text-[10px] text-muted">{picked.label}: {picked.value === null ? '—' : format(picked.value)} · {picked.note}</p>
+	{/if}
 </div>

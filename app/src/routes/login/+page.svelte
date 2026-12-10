@@ -36,8 +36,8 @@
 
 		function render(google: GoogleIdentity) {
 			if (cancelled) return;
-			// używamy tylko przycisku renderButton (bez One Tap prompt), więc wyłączamy itp_support/auto_select/FedCM prompt
-			google.accounts.id.initialize({ client_id: CLIENT_ID, callback: onCredential, itp_support: false });
+			// FedCM dla przycisku w Chrome (bez starego popupu i błędów COOP), z bezpiecznym fallbackiem dla Safari/Firefox
+			google.accounts.id.initialize({ client_id: CLIENT_ID, callback: onCredential, use_fedcm_for_button: true });
 			google.accounts.id.renderButton(target, { type: 'standard', shape: 'pill', theme: 'outline', size: 'large', text: 'signin_with' });
 		}
 

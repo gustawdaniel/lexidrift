@@ -22,21 +22,22 @@
 	const fmt = (v: number) => `${v >= 0 ? '+' : '−'}${Math.abs(v * 100).toFixed(0)}`;
 </script>
 
-<div class="overflow-x-auto">
+<!-- svelte-ignore a11y_no_noninteractive_tabindex -->
+<div class="table-scroll" tabindex="0" role="region" aria-label="Surplus matrix">
 	<table class="w-full border-separate border-spacing-[2px] font-mono text-[11px]">
 		<thead>
 			<tr>
-				<th></th>
-				{#each columns as c (c)}<th class="px-1 pb-1 text-center font-normal text-faint">{c}</th>{/each}
+				<th class="sticky left-0 z-10 bg-panel"></th>
+				{#each columns as c (c)}<th class="px-1 pb-1 text-center font-normal whitespace-nowrap text-faint">{c}</th>{/each}
 			</tr>
 		</thead>
 		<tbody>
 			{#each rows as r, i (r)}
 				<tr>
-					<td class="pr-2 text-muted">{rowLabel(r)}</td>
+					<td class="sticky left-0 z-10 bg-panel pr-2 whitespace-nowrap text-muted">{rowLabel(r)}</td>
 					{#each cells[i] as c, j (j)}
 						<td
-							class="h-9 min-w-12 rounded text-center {c.value !== null && Math.abs(c.value) > 0.15 && c.n >= 10 ? 'text-white' : 'text-ink'}"
+							class="h-9 min-w-11 rounded text-center {c.value !== null && Math.abs(c.value) > 0.15 && c.n >= 10 ? 'text-white' : 'text-ink'}"
 							style="background:{bg(c)}"
 							title="{rowLabel(r)} · {columns[j]}: {c.value === null ? 'no data' : `${fmt(c.value)} pp`} · n={c.n}{c.note ? ` · ${c.note}` : ''}"
 						>

@@ -85,8 +85,8 @@
 			<div class="space-y-2">
 				{#each learning as l (l)}
 					<label class="flex items-center gap-3 text-sm">
-						<span class="w-28">{LANG_FLAG[l]} {LANG_NAME[l]}</span>
-						<select class="field max-w-xs" value={explainVia[l] ?? native} onchange={(e) => (explainVia = { ...explainVia, [l]: e.currentTarget.value as Lang })}>
+						<span class="w-24 shrink-0 sm:w-28">{LANG_FLAG[l]} {LANG_NAME[l]}</span>
+						<select class="field min-w-0 flex-1 sm:max-w-xs" value={explainVia[l] ?? native} onchange={(e) => (explainVia = { ...explainVia, [l]: e.currentTarget.value as Lang })}>
 							{#each LANGS as v (v)}<option value={v}>{v === l ? `${LANG_FLAG[v]} ${LANG_NAME[v]} only (monolingual)` : `${LANG_FLAG[v]} ${LANG_NAME[v]}`}</option>{/each}
 						</select>
 					</label>
@@ -105,7 +105,7 @@
 			<div class="space-y-2">
 				{#each learning as l (l)}
 					<label class="flex items-center gap-3 text-sm">
-						<span class="w-28">{LANG_FLAG[l]} {LANG_NAME[l]}</span>
+						<span class="w-24 shrink-0 sm:w-28">{LANG_FLAG[l]} {LANG_NAME[l]}</span>
 						<input
 							type="number"
 							min="0"
@@ -125,7 +125,7 @@
 
 	<div>
 		<p class="label-caps mb-2">Theme</p>
-		<div class="flex gap-2">
+		<div class="flex flex-wrap gap-2">
 			{#each THEMES as t (t)}
 				<button class="btn {theme.value === t ? 'border-accent bg-accent-soft' : ''}" onclick={() => theme.set(t)}>{t === 'hacker' ? 'terminal' : t}</button>
 			{/each}

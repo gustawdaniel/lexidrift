@@ -298,6 +298,25 @@ describe('stats log', () => {
         expect(leeches.statusCode).toBe(200);
         expect(leeches.json().items.map((i: {definition: {word: string}}) => i.definition.word)).toEqual(['que']);
     });
+
+    it('accepts stale gapMs (>24h) as null and clamps extreme telemetry instead of returning 400', async () => {
+        const app = await testApp();
+        const {id, auth} = await seedUser(db);
+        const defId = defs.get('casa')!.toHexString();
+        const res = await app.inject({
+            method: 'POST', url: '/v2/review', headers: auth,
+            payload: {
+                definitionId: defId, mode: 'recognize', correct: true, commit: false,
+                timeTakenMs: 5_000_000, wallTimeMs: 90_000_000, pausedMs: 90_000_000, gapMs: 87_023_578,
+            },
+        });
+        expect(res.statusCode).toBe(200);
+        const saved = await db.collection('srs_reviews').findOne({userId: id, definitionId: defs.get('casa')!});
+        expect(saved!.gapMs).toBeNull();
+        expect(saved!.timeTakenMs).toBe(3_600_000);
+        expect(saved!.wallTimeMs).toBe(86_400_000);
+        expect(saved!.pausedMs).toBe(86_400_000);
+    });
 });
 
 describe('video worker routes', () => {

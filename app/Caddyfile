@@ -10,6 +10,9 @@
 	@other not path /_app/immutable/*
 	header @other Cache-Control "no-cache"
 
+	# wymagane przez Google Sign-In (GIS), żeby popup mógł przekazać token bez błędu COOP
+	header Cross-Origin-Opener-Policy "same-origin-allow-popups"
+
 	try_files {path} /200.html
 	file_server
 }

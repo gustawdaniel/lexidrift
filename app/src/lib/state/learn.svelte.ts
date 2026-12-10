@@ -139,6 +139,7 @@ class LearnState {
 	private lastShown = $state<{ word: string; lang: string } | null>(null);
 	private shownCount = 0;
 	private seq = 0;
+	private day: string = dayKey();
 	private sessionId: string = crypto.randomUUID();
 
 	// opcjonalne skupienie sesji na jednym języku (kliknięcie flagi w nagłówku)
@@ -201,7 +202,17 @@ class LearnState {
 		}
 	}
 
+	// jeśli zakładka wisiała otwarta przez północ, czyścimy wczorajszą kolejkę i zaczynamy nowy dzień
+	rolloverIfNeeded(): boolean {
+		const today = dayKey();
+		if (this.day === today) return false;
+		this.reset();
+		void this.fetchMore();
+		return true;
+	}
+
 	start() {
+		if (this.day !== dayKey()) this.reset();
 		if (!this.queue.length) this.restore();
 		void this.fetchMore();
 	}
@@ -209,7 +220,11 @@ class LearnState {
 	// kolejka sesji przetrwa odświeżenie strony (ten sam użytkownik, ten sam dzień)
 	private restore() {
 		const saved = load<SavedDeck | null>(DECK_KEY, null);
-		if (!saved || saved.owner !== ownerId() || saved.day !== dayKey()) return;
+		if (!saved || saved.owner !== ownerId() || saved.day !== dayKey()) {
+			if (saved && saved.owner === ownerId() && saved.day !== dayKey()) save(DECK_KEY, null);
+			return;
+		}
+		this.day = saved.day;
 		this.queue = saved.queue;
 		this.shownCount = saved.shownCount;
 		this.seq = saved.seq;
@@ -222,7 +237,7 @@ class LearnState {
 		if (!owner) return;
 		const deck: SavedDeck = {
 			owner,
-			day: dayKey(),
+			day: this.day,
 			queue: $state.snapshot(this.queue) as Entry[],
 			shownCount: this.shownCount,
 			seq: this.seq,
@@ -368,6 +383,10 @@ class LearnState {
 			rating = errors === 0 ? 3 : errors === 1 ? 2 : 1;
 		}
 
+		const MAX_GAP_MS = 86_400_000;
+		const rawGapMs = entry.shownAt === null ? undefined : Date.now() - entry.shownAt;
+		const gapMs = rawGapMs !== undefined && rawGapMs >= 0 && rawGapMs <= MAX_GAP_MS ? rawGapMs : undefined;
+
 		const res = await api<ReviewResult>('/v2/review', {
 			method: 'POST',
 			body: {
@@ -377,18 +396,18 @@ class LearnState {
 				hintLevel: p.hintLevel,
 				answer: p.answer,
 				expected: p.expected,
-				timeTakenMs: p.timeTakenMs,
+				timeTakenMs: Math.min(Math.max(0, p.timeTakenMs), 3_600_000),
 				shownAt: p.shownAt,
 				answeredAt: p.answeredAt,
-				wallTimeMs: p.wallTimeMs,
-				pausedMs: p.pausedMs,
+				wallTimeMs: p.wallTimeMs === undefined ? undefined : Math.min(Math.max(0, p.wallTimeMs), MAX_GAP_MS),
+				pausedMs: p.pausedMs === undefined ? undefined : Math.min(Math.max(0, p.pausedMs), MAX_GAP_MS),
 				pauseCount: p.pauseCount,
 				commit,
 				rating,
 				sessionId: this.sessionId,
 				attempt: attempts,
 				gapCards: entry.shownAtIndex === null ? undefined : this.shownCount - entry.shownAtIndex,
-				gapMs: entry.shownAt === null ? undefined : Date.now() - entry.shownAt,
+				gapMs,
 				variant: VARIANT
 			}
 		});
@@ -459,6 +478,8 @@ class LearnState {
 		this.correctThisSession = 0;
 		this.finishedThisSession = 0;
 		this.lastShown = null;
+		this.shownCount = 0;
+		this.day = dayKey();
 		this.sessionId = crypto.randomUUID();
 		save(DECK_KEY, null);
 		this.practiceMode = false;

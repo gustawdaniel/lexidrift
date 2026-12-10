@@ -11,7 +11,18 @@
 
 	let saveError = $state<string | null>(null);
 
-	onMount(() => learn.start());
+	onMount(() => {
+		learn.start();
+		const onReturn = () => {
+			if (document.visibilityState !== 'hidden') learn.rolloverIfNeeded();
+		};
+		document.addEventListener('visibilitychange', onReturn);
+		window.addEventListener('focus', onReturn);
+		return () => {
+			document.removeEventListener('visibilitychange', onReturn);
+			window.removeEventListener('focus', onReturn);
+		};
+	});
 	onDestroy(() => learn.stop());
 
 	const entry = $derived(learn.current);
@@ -40,7 +51,7 @@
 
 <svelte:head><title>Learn · lexidrift</title></svelte:head>
 
-<div class="mb-4 flex flex-wrap items-center gap-x-3 gap-y-1.5 font-mono text-[12px] text-faint">
+<div class="mb-4 flex flex-wrap items-center gap-x-2.5 gap-y-2 font-mono text-[12px] text-faint">
 	<span title="Answers today (all saved)">today {learn.today.answers} answers</span>
 	{#if accuracy !== null}<span>· {accuracy}% ok</span>{/if}
 	<span title="New words started today">· {learn.today.newWords} new</span>
@@ -50,10 +61,10 @@
 		<span class="text-accent-ink" title="Drill mode: does not change the schedule">· {learn.practiceScope === 'leeches' ? 'leeches' : 'drill'}</span>
 	{/if}
 	{#if learn.dueTotal}<span title="Reviews due">· {learn.dueTotal} due</span>{/if}
-	<span class="ml-auto flex items-center gap-1.5">
+	<span class="ml-auto flex flex-wrap items-center gap-1.5">
 		<button
 			type="button"
-			class="cursor-pointer rounded border border-line bg-panel px-1.5 py-0.5 text-[11px] text-muted hover:border-accent/60 hover:text-ink disabled:opacity-50"
+			class="min-h-8 cursor-pointer rounded border border-line bg-panel px-2 py-1 text-[11px] text-muted hover:border-accent/60 hover:text-ink disabled:opacity-50 sm:min-h-0 sm:px-1.5 sm:py-0.5"
 			onclick={() => learn.practice('leeches')}
 			disabled={learn.loading}
 			title="Drill currently fragile hard words (automatically graduate once stability ≥ 14d or 3 clean reviews)"
@@ -63,7 +74,7 @@
 		{#each session.me?.learningLanguages ?? [] as l (l)}
 			<button
 				type="button"
-				class="cursor-pointer rounded-full px-1 py-0.5 transition-opacity {learn.focusLang === l ? 'ring-1 ring-accent bg-accent-soft' : learn.focusLang ? 'opacity-40 hover:opacity-80' : 'hover:bg-sunken'}"
+				class="inline-flex min-h-8 min-w-8 cursor-pointer items-center justify-center rounded-full px-1 py-0.5 transition-opacity sm:min-h-0 sm:min-w-0 {learn.focusLang === l ? 'ring-1 ring-accent bg-accent-soft' : learn.focusLang ? 'opacity-40 hover:opacity-80' : 'hover:bg-sunken'}"
 				aria-pressed={learn.focusLang === l}
 				title={learn.focusLang === l ? `Showing ${l.toUpperCase()} only — click to show all languages` : `Focus on ${l.toUpperCase()} only`}
 				onclick={() => learn.setFocusLang(l)}
@@ -109,7 +120,7 @@
 		<button class="btn mt-3" onclick={() => learn.fetchMore()}>Try again</button>
 	</div>
 {:else if entry}
-	<div class="rounded-xl border-l-4 border border-line bg-panel p-5 shadow-sm {LANG_BORDER[entry.item.lang]}">
+	<div class="rounded-xl border border-l-4 border-line bg-panel p-4 shadow-sm sm:p-5 {LANG_BORDER[entry.item.lang]}">
 		{#key entry.key + ':' + entry.attempts + ':' + entry.mode}
 			{#if entry.mode === 'learn'}
 				<LearnCard definition={entry.item.definition} via={viaOf(entry)} mono={entry.item.explain?.mono ?? false} onlearned={(known) => learned(entry, known)} />

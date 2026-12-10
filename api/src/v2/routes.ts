@@ -550,15 +550,17 @@ const reviewBody = z.object({
     hintLevel: z.number().min(0).max(1).default(0),
     answer: z.string().max(300).optional(),
     expected: z.string().max(300).optional(),
-    timeTakenMs: z.number().min(0).max(3_600_000).default(0),
+    // Czas odpowiedzi i telemetria: przycinamy zbyt duże wartości zamiast odrzucać 400,
+    // żeby karta pozostawiona otwarta przez dobę nie blokowała zapisu odpowiedzi.
+    timeTakenMs: z.number().min(0).default(0).transform((v) => Math.min(v, 3_600_000)),
     // pełna telemetria czasu na karcie (opcjonalna dla kompatybilności ze starszą PWA):
     // shownAt = pokazanie gotowej karty, answeredAt = kliknięcie Check, wallTimeMs = czas zegarowy,
     // pausedMs / pauseCount = przerwy wykryte przez stoper (zakładka/blur/uśpienie/bezczynność)
     shownAt: isoDate.optional(),
     answeredAt: isoDate.optional(),
-    wallTimeMs: z.number().min(0).max(86_400_000).optional(),
-    pausedMs: z.number().min(0).max(86_400_000).optional(),
-    pauseCount: z.number().int().min(0).max(10_000).optional(),
+    wallTimeMs: z.number().min(0).optional().transform((v) => (v === undefined ? undefined : Math.min(v, 86_400_000))),
+    pausedMs: z.number().min(0).optional().transform((v) => (v === undefined ? undefined : Math.min(v, 86_400_000))),
+    pauseCount: z.number().int().min(0).optional().transform((v) => (v === undefined ? undefined : Math.min(v, 10_000))),
     // true = ta odpowiedź idzie do FSRS (pierwsza próba dnia albo zakończenie nauki nowego słowa)
     commit: z.boolean().default(true),
     // ocena narzucona przez sesję (np. nowe słowo: liczba błędów w sesji), inaczej liczona z odpowiedzi
@@ -567,7 +569,8 @@ const reviewBody = z.object({
     sessionId: z.string().max(64).optional(),
     attempt: z.number().int().min(0).max(1000).optional(),
     gapCards: z.number().int().min(0).max(10_000).optional(),
-    gapMs: z.number().min(0).max(86_400_000).optional(),
+    // po >24 h to już nie jest odstęp w ramach jednej sesji — zapisujemy null zamiast 400
+    gapMs: z.number().min(0).optional().transform((v) => (v === undefined || v > 86_400_000 ? null : v)),
     variant: z.string().max(32).optional(),
 });
 
@@ -878,7 +881,11 @@ function wrap(handler: (req: FastifyRequest) => Promise<unknown>) {
         try {
             return await handler(req);
         } catch (error) {
-            if (error instanceof z.ZodError) return reply.code(400).send({error: error.issues.map((i) => `${i.path.join('.')}: ${i.message}`).join('; ')});
+            if (error instanceof z.ZodError) {
+                const message = error.issues.map((i) => `${i.path.join('.')}: ${i.message}`).join('; ');
+                req.log.warn({status: 400, issues: error.issues}, `Validation error: ${message}`);
+                return reply.code(400).send({error: message});
+            }
             const e = error as Error & { statusCode?: number; extras?: Record<string, unknown> };
             const status = e.statusCode ?? 500;
             if (status >= 500) {

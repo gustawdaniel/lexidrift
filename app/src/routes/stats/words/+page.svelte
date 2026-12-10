@@ -105,36 +105,41 @@
 
 <svelte:head><title>Words · stats · lexidrift</title></svelte:head>
 
-<div class="mb-3 flex items-center gap-2">
-	<input class="field h-8 max-w-60 text-sm" placeholder="search word…" bind:value={query} />
-	<span class="ml-auto font-mono text-[11px] text-faint">{shown.length} words · click a column to sort · default: worst O−E first</span>
+<div class="mb-3 flex flex-wrap items-center gap-2">
+	<input class="field h-9 w-full text-sm sm:h-8 sm:max-w-60" placeholder="search word…" bind:value={query} />
+	<span class="font-mono text-[11px] text-faint sm:ml-auto">{shown.length} words · tap a column to sort · worst O−E first</span>
 </div>
 
-<div class="overflow-x-auto rounded-xl border border-line bg-panel">
-	<table class="w-full font-mono text-xs">
+<!-- svelte-ignore a11y_no_noninteractive_tabindex -->
+<div class="table-scroll rounded-xl border border-line bg-panel" tabindex="0" role="region" aria-label="Words statistics">
+	<table class="w-full border-collapse font-mono text-xs whitespace-nowrap">
 		<thead class="text-faint">
 			<tr>
-				<th class="px-2 py-2 text-left"><button onclick={() => sortBy('word')}>word{arrow('word')}</button></th>
+				<th class="sticky left-0 z-10 bg-panel px-2.5 py-2 text-left" aria-sort={sortKey === 'word' ? (asc ? 'ascending' : 'descending') : 'none'}>
+					<button class="cursor-pointer hover:text-ink" onclick={() => sortBy('word')}>word{arrow('word')}</button>
+				</th>
 				{#each columns as c (c.key)}
-					<th class="px-1.5 text-right" title={c.hint}><button onclick={() => sortBy(c.key)}>{c.label}{arrow(c.key)}</button></th>
+					<th class="px-2 py-2 text-right" title={c.hint} aria-sort={sortKey === c.key ? (asc ? 'ascending' : 'descending') : 'none'}>
+						<button class="cursor-pointer hover:text-ink" onclick={() => sortBy(c.key)}>{c.label}{arrow(c.key)}</button>
+					</th>
 				{/each}
 			</tr>
 		</thead>
 		<tbody>
 			{#each shown.slice(0, limit) as r (r.key)}
-				<tr class="border-t border-line-soft hover:bg-sunken">
-					<td class="px-2 py-1">{LANG_FLAG[r.lang as keyof typeof LANG_FLAG] ?? ''} {r.word}</td>
-					<td class="px-1.5 text-right text-faint">{r.rank ?? '—'}</td>
-					<td class="px-1.5 text-right">{r.n}</td>
-					<td class="px-1.5 text-right">{pc(r.acc)}</td>
-					<td class="px-1.5 text-right">{secs(r.med)}</td>
-					<td class="px-1.5 text-right">{r.hints || ''}</td>
-					<td class="px-1.5 text-right {r.surplus === null ? '' : r.surplus < -0.5 ? 'text-bad' : r.surplus > 0.5 ? 'text-ok' : ''}" title="{r.reviews} reviews with a prediction">{signed(r.surplus, 2)}</td>
-					<td class="px-1.5 text-right">{days(r.S)}</td>
-					<td class="px-1.5 text-right">{num(r.D)}</td>
-					<td class="px-1.5 text-right">{pc(r.R)}</td>
-					<td class="px-1.5 text-right">{r.lapses ?? '—'}</td>
-					<td class="px-1.5 text-right">{dueFmt(r.due)}</td>
+				<tr class="group border-t border-line-soft hover:bg-sunken">
+					<td class="sticky left-0 z-10 bg-panel px-2.5 py-1.5 group-hover:bg-sunken">{LANG_FLAG[r.lang as keyof typeof LANG_FLAG] ?? ''} {r.word}</td>
+					<td class="px-2 py-1.5 text-right text-faint">{r.rank ?? '—'}</td>
+					<td class="px-2 py-1.5 text-right">{r.n}</td>
+					<td class="px-2 py-1.5 text-right {r.acc === null ? '' : r.acc >= 0.85 ? 'text-ok' : r.acc < 0.72 ? 'text-bad' : ''}">{pc(r.acc)}</td>
+					<td class="px-2 py-1.5 text-right">{secs(r.med)}</td>
+					<td class="px-2 py-1.5 text-right text-muted">{r.hints || ''}</td>
+					<td class="px-2 py-1.5 text-right {r.surplus === null ? '' : r.surplus < -0.5 ? 'text-bad' : r.surplus > 0.5 ? 'text-ok' : ''}" title="{r.reviews} reviews with a prediction">{signed(r.surplus, 2)}</td>
+					<td class="px-2 py-1.5 text-right">{days(r.S)}</td>
+					<td class="px-2 py-1.5 text-right">{num(r.D)}</td>
+					<td class="px-2 py-1.5 text-right">{pc(r.R)}</td>
+					<td class="px-2 py-1.5 text-right">{r.lapses ?? '—'}</td>
+					<td class="px-2 py-1.5 text-right">{dueFmt(r.due)}</td>
 				</tr>
 			{:else}
 				<tr><td colspan="12" class="py-6 text-center text-faint">no words</td></tr>
