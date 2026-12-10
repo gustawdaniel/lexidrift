@@ -1,6 +1,6 @@
 <script lang="ts">
 	import { LANG_FLAG, type Lang } from '#lib/langs.js';
-	import { binOf, dayKey, groupBy, makeBins, median, pc, quantiles, secs, wilson, type Answer } from '#lib/stats/log.js';
+	import { binOf, dayKey, groupBy, makeBins, median, pc, quantiles, secs, sortRows, wilson, type Answer } from '#lib/stats/log.js';
 	import { stats, vizColor } from '#lib/stats/state.svelte.js';
 	import Panel from '#lib/ui/stats/Panel.svelte';
 	import LineChart, { type Series } from '#lib/ui/viz/LineChart.svelte';
@@ -19,9 +19,20 @@
 	const modes = $derived([...new Set(stats.answers.map((a) => a.mode))]);
 	const ms = (rows: Answer[]) => rows.map((a) => a.ms!);
 
-	// ---- tabela per język ----
-	const table = $derived(
-		langs.map((l) => {
+	// ---- tabela per język (sortowalna) ----
+	let tblSort = $state<string>('p50');
+	let tblAsc = $state(false);
+	function sortTbl(k: string) {
+		if (tblSort === k) tblAsc = !tblAsc;
+		else {
+			tblSort = k;
+			tblAsc = k === 'lang' || k === 'trend';
+		}
+	}
+	const tblArrow = (k: string) => (tblSort === k ? (tblAsc ? ' ↑' : ' ↓') : '');
+
+	const table = $derived.by(() => {
+		const rows = langs.map((l) => {
 			const rows = byLang.get(l) ?? [];
 			const [p10, p25, p50, p75, p90] = quantiles(ms(rows), [0.1, 0.25, 0.5, 0.75, 0.9]);
 			const rel = rows.filter((a) => a.med).map((a) => a.ms! / a.med!);
@@ -34,8 +45,9 @@
 				relMedian: median(rel),
 				trend: recent.length >= 10 && before.length >= 10 ? median(ms(recent))! / median(ms(before))! - 1 : null
 			};
-		})
-	);
+		});
+		return sortRows(rows, (r) => r[tblSort as keyof typeof r] as string | number | null, tblAsc);
+	});
 
 	// ---- histogramy (koszyki logarytmiczne) ----
 	const EDGES = [0, 1000, 1400, 2000, 2800, 4000, 5600, 8000, 11_000, 16_000, 23_000, 32_000, 45_000, CAP + 1];
@@ -248,17 +260,10 @@
 			<table class="w-full border-collapse font-mono text-xs whitespace-nowrap">
 				<thead class="text-faint">
 					<tr>
-						<th class="sticky left-0 z-10 bg-panel py-1.5 pr-3 text-left">lang</th>
-						<th class="px-2 py-1.5 text-right">n</th>
-						<th class="px-2 py-1.5 text-right">p10</th>
-						<th class="px-2 py-1.5 text-right">p25</th>
-						<th class="px-2 py-1.5 text-right">median</th>
-						<th class="px-2 py-1.5 text-right">p75</th>
-						<th class="px-2 py-1.5 text-right">p90</th>
-						<th class="px-2 py-1.5 text-right">geo mean</th>
-						<th class="px-2 py-1.5 text-right">&lt;3s</th>
-						<th class="px-2 py-1.5 text-right">vs median</th>
-						<th class="py-1.5 pl-2 text-right">trend</th>
+						<th class="sticky left-0 z-10 bg-panel py-1.5 pr-3 text-left" aria-sort={tblSort === 'lang' ? (tblAsc ? 'ascending' : 'descending') : 'none'}><button class="cursor-pointer hover:text-ink" onclick={() => sortTbl('lang')}>lang{tblArrow('lang')}</button></th>
+						{#each [['n', 'n'], ['p10', 'p10'], ['p25', 'p25'], ['p50', 'median'], ['p75', 'p75'], ['p90', 'p90'], ['geo', 'geo mean'], ['under3', '<3s'], ['relMedian', 'vs median'], ['trend', 'trend']] as [k, lbl] (k)}
+							<th class="px-2 py-1.5 text-right" aria-sort={tblSort === k ? (tblAsc ? 'ascending' : 'descending') : 'none'}><button class="cursor-pointer hover:text-ink" onclick={() => sortTbl(k)}>{lbl}{tblArrow(k)}</button></th>
+						{/each}
 					</tr>
 				</thead>
 				<tbody>

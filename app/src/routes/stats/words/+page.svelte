@@ -1,5 +1,5 @@
 <script lang="ts">
-	import { LANG_FLAG } from '#lib/langs.js';
+	import { LANG_FLAG, wordUrl } from '#lib/langs.js';
 	import { calib, days, groupBy, median, num, pc, secs, signed, type CardRow } from '#lib/stats/log.js';
 	import { stats } from '#lib/stats/state.svelte.js';
 
@@ -128,7 +128,18 @@
 		<tbody>
 			{#each shown.slice(0, limit) as r (r.key)}
 				<tr class="group border-t border-line-soft hover:bg-sunken">
-					<td class="sticky left-0 z-10 bg-panel px-2.5 py-1.5 group-hover:bg-sunken">{LANG_FLAG[r.lang as keyof typeof LANG_FLAG] ?? ''} {r.word}</td>
+					<td class="sticky left-0 z-10 bg-panel px-2.5 py-1.5 group-hover:bg-sunken">
+						<a
+							href={wordUrl(r.lang, r.word)}
+							target="_blank"
+							rel="noopener noreferrer"
+							class="inline-flex items-center gap-1 hover:text-accent hover:underline"
+							title="Open definition on lexidrift.com"
+						>
+							<span>{LANG_FLAG[r.lang as keyof typeof LANG_FLAG] ?? ''} {r.word}</span>
+							<span class="text-[10px] text-faint opacity-60 group-hover:opacity-100">↗</span>
+						</a>
+					</td>
 					<td class="px-2 py-1.5 text-right text-faint">{r.rank ?? '—'}</td>
 					<td class="px-2 py-1.5 text-right">{r.n}</td>
 					<td class="px-2 py-1.5 text-right {r.acc === null ? '' : r.acc >= 0.85 ? 'text-ok' : r.acc < 0.72 ? 'text-bad' : ''}">{pc(r.acc)}</td>

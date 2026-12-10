@@ -1,0 +1,263 @@
+---
+// Katalog i natychmiastowa wyszukiwarka wszystkich słówek z wyrenderowaną stroną definicji.
+import Layout from '../layouts/Layout.astro';
+import SiteHeader from '../components/SiteHeader.astro';
+import SiteFooter from '../components/SiteFooter.astro';
+import {LANG_FLAG, LANG_NAME, LANG_ORDER, getDefinitions, partOfSpeech, wordPath} from '../lib/definitions';
+import type {Language} from '../lib/types';
+
+const defs = await getDefinitions();
+const counts = Object.fromEntries(LANG_ORDER.map((l) => [l, defs.filter((d) => d.lang === l).length])) as Record<Language, number>;
+// pierwsze 90 słów renderujemy statycznie dla SEO i natychmiastowego pierwszego malowania
+const initial = defs.slice(0, 90);
+---
+
+<Layout
+	title={`Dictionary — ${defs.length.toLocaleString('en')} defined words | Lexidrift`}
+	description={`Search ${defs.length.toLocaleString('en')} defined words across English, Spanish, German, Russian and Polish — translations, meanings, and example sentences.`}
+	path="/words/"
+>
+	<div class="min-h-screen bg-ld-bg font-sans text-ld-ink antialiased">
+		<SiteHeader />
+		<main class="mx-auto max-w-5xl px-5 py-10 sm:py-12">
+			<div class="flex flex-wrap items-baseline justify-between gap-4">
+				<div>
+					<p class="font-mono text-xs tracking-wider text-ld-faint uppercase">dictionary · {defs.length.toLocaleString('en')} defined words</p>
+					<h1 class="mt-2 text-3xl font-semibold tracking-tight sm:text-4xl">Browse &amp; search words</h1>
+					<p class="mt-2 max-w-2xl text-sm text-ld-muted sm:text-base">
+						Instant search across every word that already has a full page with translations, definitions and context sentences.
+					</p>
+				</div>
+			</div>
+
+			<!-- Pasek wyszukiwania i filtrów -->
+			<section class="mt-6 space-y-3 rounded-xl border border-ld-line bg-ld-panel p-4">
+				<div class="flex flex-col gap-2.5 sm:flex-row">
+					<label class="relative min-w-0 flex-1">
+						<span class="sr-only">Search words or translations</span>
+						<input
+							id="word-search"
+							type="search"
+							autocomplete="off"
+							placeholder="Search a word or translation (e.g. que, чтобы, house, dom)…"
+							class="h-10 w-full rounded-md border border-ld-line bg-ld-bg px-3 text-sm text-ld-ink outline-none placeholder:text-ld-faint focus:border-ld-accent focus:ring-2 focus:ring-ld-accent/20"
+						/>
+					</label>
+					<label class="flex items-center gap-2 text-xs text-ld-faint">
+						<span class="font-mono uppercase">sort</span>
+						<select
+							id="word-sort"
+							class="h-10 rounded-md border border-ld-line bg-ld-bg px-2.5 font-mono text-xs text-ld-ink outline-none focus:border-ld-accent"
+						>
+							<option value="rank">frequency rank</option>
+							<option value="word">alphabetical (A→Z)</option>
+							<option value="lang">language</option>
+						</select>
+					</label>
+				</div>
+
+				<div class="flex flex-wrap items-center gap-1.5 font-mono text-xs" role="group" aria-label="Filter by language">
+					<button
+						type="button"
+						data-lang="all"
+						class="lang-chip cursor-pointer rounded-full border border-ld-accent bg-ld-accent-soft px-3 py-1 text-ld-accent-ink"
+					>
+						All ({defs.length})
+					</button>
+					{LANG_ORDER.map((l) => (
+						<button
+							type="button"
+							data-lang={l}
+							class="lang-chip cursor-pointer rounded-full border border-ld-line bg-ld-bg px-3 py-1 text-ld-muted hover:text-ld-ink"
+						>
+							{LANG_FLAG[l]} {LANG_NAME[l]} ({counts[l]})
+						</button>
+					))}
+				</div>
+
+				<div class="flex flex-wrap items-center justify-between gap-2 pt-1 font-mono text-[11px] text-ld-faint">
+					<span id="word-count">Showing {initial.length} of {defs.length} defined words</span>
+					<span class="flex flex-wrap items-center gap-2">
+						<span>Full frequency lists:</span>
+						{LANG_ORDER.map((l) => (
+							<a href={`/${l}/`} class="text-ld-muted hover:text-ld-accent hover:underline">{LANG_FLAG[l]} {l}</a>
+						))}
+					</span>
+				</div>
+			</section>
+
+			<!-- Wyniki -->
+			<ul id="word-grid" class="mt-6 grid gap-2.5 sm:grid-cols-2 lg:grid-cols-3">
+				{initial.map((d) => {
+					const gloss = d.lang === 'en' ? (d.translation.pl ?? '') : (d.translation.en ?? '');
+					const pos = partOfSpeech(d);
+					return (
+						<li>
+							<a
+								href={wordPath(d.lang, d.word)}
+								class="group flex h-full flex-col justify-between rounded-lg border border-ld-line bg-ld-panel p-3 transition-colors hover:border-ld-accent/60"
+							>
+								<div class="flex items-baseline justify-between gap-2">
+									<span class="text-base font-medium text-ld-ink group-hover:text-ld-accent" lang={d.lang}>{d.word}</span>
+									<span class="shrink-0 font-mono text-[11px] text-ld-faint">{LANG_FLAG[d.lang]} #{d.rank}</span>
+								</div>
+								<div class="mt-1 flex items-baseline justify-between gap-2 text-xs">
+									<span class="truncate text-ld-muted">{gloss || '—'}</span>
+									{pos && <span class="shrink-0 font-mono text-[10px] text-ld-faint">{pos}</span>}
+								</div>
+							</a>
+						</li>
+					);
+				})}
+			</ul>
+
+			<div id="word-empty" class="mt-8 hidden rounded-xl border border-dashed border-ld-line p-8 text-center font-mono text-xs text-ld-faint">
+				No defined words match your query.
+			</div>
+
+			<div class="mt-6 flex justify-center">
+				<button
+					id="word-more"
+					type="button"
+					class="cursor-pointer rounded-md border border-ld-line bg-ld-panel px-4 py-2 font-mono text-xs text-ld-ink hover:bg-ld-sunken"
+				>
+					Show more words
+				</button>
+			</div>
+		</main>
+		<SiteFooter />
+	</div>
+
+	<script>
+		// Lekka wyszukiwarka kliencka: pobiera /words-index.json i filtruje w pamięci (<1 ms)
+		type Row = [string, string, number, string, string, string, string]; // [lang, word, rank, gloss, pl, pos, path]
+		const FLAGS: Record<string, string> = {en: '🇬🇧', de: '🇩🇪', es: '🇪🇸', pl: '🇵🇱', ru: '🇷🇺'};
+		const norm = (s: string) => s.toLocaleLowerCase().normalize('NFD').replace(/[\u0300-\u036f]/g, '');
+		const esc = (s: string) => s.replace(/[&<>"']/g, (c) => ({'&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;'}[c]!));
+
+		const input = document.getElementById('word-search') as HTMLInputElement;
+		const sortSel = document.getElementById('word-sort') as HTMLSelectElement;
+		const grid = document.getElementById('word-grid') as HTMLUListElement;
+		const countEl = document.getElementById('word-count') as HTMLSpanElement;
+		const emptyEl = document.getElementById('word-empty') as HTMLDivElement;
+		const moreBtn = document.getElementById('word-more') as HTMLButtonElement;
+		const chips = [...document.querySelectorAll<HTMLButtonElement>('.lang-chip')];
+
+		const params = new URLSearchParams(location.search);
+		let lang = params.get('lang') || 'all';
+		let query = params.get('q') || '';
+		let sort = params.get('sort') || 'rank';
+		let limit = 90;
+		let rows: (Row & {nWord?: string; nGloss?: string; nPl?: string})[] | null = null;
+		let loading: Promise<void> | null = null;
+
+		if (query) input.value = query;
+		if (['rank', 'word', 'lang'].includes(sort)) sortSel.value = sort;
+
+		function updateChips() {
+			for (const c of chips) {
+				const on = c.dataset.lang === lang;
+				c.className = on
+					? 'lang-chip cursor-pointer rounded-full border border-ld-accent bg-ld-accent-soft px-3 py-1 text-ld-accent-ink'
+					: 'lang-chip cursor-pointer rounded-full border border-ld-line bg-ld-bg px-3 py-1 text-ld-muted hover:text-ld-ink';
+				c.setAttribute('aria-pressed', String(on));
+			}
+		}
+
+		function syncUrl() {
+			const p = new URLSearchParams();
+			if (lang !== 'all') p.set('lang', lang);
+			if (query.trim()) p.set('q', query.trim());
+			if (sort !== 'rank') p.set('sort', sort);
+			const next = p.toString() ? `${location.pathname}?${p.toString()}` : location.pathname;
+			history.replaceState(null, '', next);
+		}
+
+		async function ensureLoaded() {
+			if (rows) return;
+			loading ??= fetch('/words-index.json')
+				.then((r) => r.json())
+				.then((d: {items: Row[]}) => {
+					rows = d.items.map((r) => Object.assign(r, {nWord: norm(r[1]), nGloss: norm(r[3]), nPl: norm(r[4])}));
+				});
+			await loading;
+		}
+
+		async function render() {
+			updateChips();
+			syncUrl();
+			await ensureLoaded();
+			if (!rows) return;
+			const q = norm(query.trim());
+			let list = rows.filter((r) => {
+				if (lang !== 'all' && r[0] !== lang) return false;
+				if (!q) return true;
+				return r.nWord!.includes(q) || r.nGloss!.includes(q) || r.nPl!.includes(q);
+			});
+
+			// przy zapytaniu prefiksowe dopasowania na słowie idą na samą górę
+			list = [...list].sort((a, b) => {
+				if (q) {
+					const aExact = a.nWord === q ? 0 : a.nWord!.startsWith(q) ? 1 : 2;
+					const bExact = b.nWord === q ? 0 : b.nWord!.startsWith(q) ? 1 : 2;
+					if (aExact !== bExact) return aExact - bExact;
+				}
+				if (sort === 'word') return a[1].localeCompare(b[1]);
+				if (sort === 'lang') return a[0].localeCompare(b[0]) || a[2] - b[2];
+				return a[2] - b[2] || a[1].localeCompare(b[1]);
+			});
+
+			const slice = list.slice(0, limit);
+			countEl.textContent = list.length === 0 ? '0 matches' : `Showing ${slice.length} of ${list.length.toLocaleString('en')} words`;
+			emptyEl.classList.toggle('hidden', list.length > 0);
+			moreBtn.classList.toggle('hidden', slice.length >= list.length);
+			if (slice.length < list.length) {
+				moreBtn.textContent = `Show more (${(list.length - slice.length).toLocaleString('en')} left)`;
+			}
+
+			grid.innerHTML = slice
+				.map(
+					([l, w, rank, gloss, , pos, path]) =>
+						`<li><a href="${esc(path)}" class="group flex h-full flex-col justify-between rounded-lg border border-ld-line bg-ld-panel p-3 transition-colors hover:border-ld-accent/60">` +
+						`<div class="flex items-baseline justify-between gap-2">` +
+						`<span class="text-base font-medium text-ld-ink group-hover:text-ld-accent" lang="${esc(l)}">${esc(w)}</span>` +
+						`<span class="shrink-0 font-mono text-[11px] text-ld-faint">${FLAGS[l] ?? ''} #${rank}</span>` +
+						`</div>` +
+						`<div class="mt-1 flex items-baseline justify-between gap-2 text-xs">` +
+						`<span class="truncate text-ld-muted">${esc(gloss || '—')}</span>` +
+						(pos ? `<span class="shrink-0 font-mono text-[10px] text-ld-faint">${esc(pos)}</span>` : '') +
+						`</div></a></li>`
+				)
+				.join('');
+		}
+
+		input.addEventListener('input', () => {
+			query = input.value;
+			limit = 90;
+			void render();
+		});
+		sortSel.addEventListener('change', () => {
+			sort = sortSel.value;
+			void render();
+		});
+		for (const c of chips) {
+			c.addEventListener('click', () => {
+				lang = c.dataset.lang || 'all';
+				limit = 90;
+				void render();
+			});
+		}
+		moreBtn.addEventListener('click', () => {
+			limit += 180;
+			void render();
+		});
+
+		updateChips();
+		if (lang !== 'all' || query || sort !== 'rank') {
+			void render();
+		} else {
+			// dograj indeks w tle, żeby pierwsze wpisanie litery było natychmiastowe
+			void ensureLoaded();
+		}
+	</script>
+</Layout>

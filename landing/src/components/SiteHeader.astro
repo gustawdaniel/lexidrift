@@ -5,16 +5,18 @@ const GITHUB = 'https://github.com/gustawdaniel/lexidrift';
 ---
 
 <header class="sticky top-0 z-20 border-b border-ld-line bg-ld-panel/85 backdrop-blur">
-	<div class="mx-auto flex h-14 max-w-6xl items-center gap-6 px-5">
-		<a href="/" class="font-mono text-[17px] font-medium tracking-tight">lexi<span class="text-ld-accent">drift</span></a>
+	<div class="mx-auto flex h-14 max-w-6xl items-center gap-3 px-4 sm:gap-6 sm:px-5">
+		<a href="/" class="shrink-0 font-mono text-[17px] font-medium tracking-tight">lexi<span class="text-ld-accent">drift</span></a>
 		<nav class="hidden gap-5 text-sm text-ld-muted md:flex">
 			<a href="/#how" class="hover:text-ld-ink">How it works</a>
 			<a href="/#stats" class="hover:text-ld-ink">Stats</a>
 			<a href="/#listen" class="hover:text-ld-ink">Listen</a>
+			<a href="/words/" class="hover:text-ld-ink">Words</a>
 			<a href="/#faq" class="hover:text-ld-ink">FAQ</a>
 			<a href={GITHUB} class="hover:text-ld-ink" data-umami-event="SM:Github" data-umami-event-place="navbar">GitHub</a>
 		</nav>
-		<span class="ml-auto"><ThemeToggle /></span>
-		<a href={APP} class="rounded-md bg-ld-accent px-3.5 py-1.5 text-sm font-medium text-ld-on-accent hover:opacity-90" data-umami-event="App" data-umami-event-place="navbar">Open the app</a>
+		<a href="/words/" class="ml-auto text-sm text-ld-muted hover:text-ld-ink md:hidden">Words</a>
+		<span class="md:ml-auto"><ThemeToggle /></span>
+		<a href={APP} class="shrink-0 rounded-md bg-ld-accent px-3 py-1.5 text-sm font-medium text-ld-on-accent hover:opacity-90 sm:px-3.5" data-umami-event="App" data-umami-event-place="navbar">Open the app</a>
 	</div>
 </header>

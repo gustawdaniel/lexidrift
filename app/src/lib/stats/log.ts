@@ -247,3 +247,15 @@ export const dayKey = (t: number) => {
 	const d = new Date(t);
 	return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
 };
+
+// Uniwersalne sortowanie wierszy tabel statystyk (null/undefined zawsze na końcu)
+export function sortRows<T>(rows: T[], pick: (row: T) => string | number | null | undefined, asc: boolean): T[] {
+	return [...rows].sort((a, b) => {
+		const x = pick(a);
+		const y = pick(b);
+		if (x === null || x === undefined) return y === null || y === undefined ? 0 : 1;
+		if (y === null || y === undefined) return -1;
+		const d = typeof x === 'string' ? x.localeCompare(String(y)) : x - (y as number);
+		return asc ? d : -d;
+	});
+}

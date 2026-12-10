@@ -26,3 +26,7 @@ export const LANG_BORDER: Record<Lang, string> = {
 	pl: 'border-l-pl',
 	ru: 'border-l-ru'
 };
+
+// Link do wyrenderowanej podstrony definicji słowa na landingu (lexidrift.com)
+export const wordUrl = (lang: Lang | string, word: string) =>
+	`https://lexidrift.com/${lang}/word/${encodeURIComponent(word.toLocaleLowerCase())}/`;

@@ -1,6 +1,7 @@
 <script lang="ts">
 	import { api, errorMessage } from '#lib/state/api.js';
-	import { LANG_FLAG, type Lang } from '#lib/langs.js';
+	import { LANG_FLAG, wordUrl, type Lang } from '#lib/langs.js';
+	import { sortRows } from '#lib/stats/log.js';
 	import LangBadge from '#lib/ui/LangBadge.svelte';
 	import Bars from '#lib/ui/stats/Bars.svelte';
 	import Panel from '#lib/ui/stats/Panel.svelte';
@@ -39,6 +40,27 @@
 	let error = $state<string | null>(null);
 	let activityRange = $state<'auto' | 14 | 30 | 60>('auto');
 	let forecastDays = $state<14 | 30>(14);
+
+	// Sortowanie tabel na Overview
+	let langSort = $state<{ k: string; asc: boolean }>({ k: 'accuracy', asc: true });
+	let modeSort = $state<{ k: string; asc: boolean }>({ k: 'n', asc: false });
+	let hardSort = $state<{ k: string; asc: boolean }>({ k: 'wrong', asc: false });
+
+	function toggleSort(cur: { k: string; asc: boolean }, k: string, ascByDefault: string[]) {
+		if (cur.k === k) return { k, asc: !cur.asc };
+		return { k, asc: ascByDefault.includes(k) };
+	}
+	const arrowOf = (cur: { k: string; asc: boolean }, k: string) => (cur.k === k ? (cur.asc ? ' ↑' : ' ↓') : '');
+
+	const sortedPerLang = $derived(
+		sortRows(data?.perLang ?? [], (r) => r[langSort.k as keyof typeof r] as string | number | null, langSort.asc)
+	);
+	const sortedModes = $derived(
+		sortRows(data?.modes ?? [], (r) => r[modeSort.k as keyof typeof r] as string | number | null, modeSort.asc)
+	);
+	const sortedHardest = $derived(
+		sortRows(data?.hardest ?? [], (r) => r[hardSort.k as keyof typeof r] as string | number | null, hardSort.asc)
+	);
 
 	function load() {
 		error = null;
@@ -238,17 +260,18 @@
 				<table class="w-full border-collapse font-mono text-xs whitespace-nowrap">
 					<thead class="text-faint">
 						<tr>
-							<th class="sticky left-0 z-10 bg-panel py-1.5 pr-3 text-left">lang</th>
-							<th class="px-2 py-1.5 text-right">words</th>
-							<th class="px-2 py-1.5 text-right">answers</th>
-							<th class="px-2 py-1.5 text-right">accuracy</th>
-							<th class="px-2 py-1.5 text-right">ΣR (retention)</th>
-							<th class="px-2 py-1.5 text-right">median S</th>
-							<th class="py-1.5 pl-2 text-right">due</th>
+							<th class="sticky left-0 z-10 bg-panel py-1.5 pr-3 text-left" aria-sort={langSort.k === 'lang' ? (langSort.asc ? 'ascending' : 'descending') : 'none'}>
+								<button class="cursor-pointer hover:text-ink" onclick={() => (langSort = toggleSort(langSort, 'lang', ['lang']))}>lang{arrowOf(langSort, 'lang')}</button>
+							</th>
+							{#each [['cards', 'words'], ['n', 'answers'], ['accuracy', 'accuracy'], ['expectedKnown', 'ΣR (retention)'], ['medianStability', 'median S'], ['dueNow', 'due']] as [k, lbl] (k)}
+								<th class="px-2 py-1.5 text-right" aria-sort={langSort.k === k ? (langSort.asc ? 'ascending' : 'descending') : 'none'}>
+									<button class="cursor-pointer hover:text-ink" onclick={() => (langSort = toggleSort(langSort, k, ['accuracy', 'medianStability']))}>{lbl}{arrowOf(langSort, k)}</button>
+								</th>
+							{/each}
 						</tr>
 					</thead>
 					<tbody>
-						{#each data.perLang as l (l.lang)}
+						{#each sortedPerLang as l (l.lang)}
 							{@const rPct = l.cards ? l.expectedKnown / l.cards : null}
 							<tr class="border-t border-line-soft">
 								<td class="sticky left-0 z-10 bg-panel py-2 pr-3"><LangBadge lang={l.lang} /></td>
@@ -415,18 +438,18 @@
 				<table class="w-full border-collapse font-mono text-xs whitespace-nowrap">
 					<thead class="text-faint">
 						<tr>
-							<th class="sticky left-0 z-10 bg-panel py-1.5 pr-3 text-left">mode</th>
-							<th class="px-2 py-1.5 text-right">n</th>
-							<th class="px-2 py-1.5 text-right">accuracy</th>
-							<th class="px-2 py-1.5 text-right">avg score</th>
-							<th class="px-2 py-1.5 text-right">hints</th>
-							<th class="px-2 py-1.5 text-right">p25</th>
-							<th class="px-2 py-1.5 text-right">median</th>
-							<th class="py-1.5 pl-2 text-right">p75</th>
+							<th class="sticky left-0 z-10 bg-panel py-1.5 pr-3 text-left" aria-sort={modeSort.k === 'mode' ? (modeSort.asc ? 'ascending' : 'descending') : 'none'}>
+								<button class="cursor-pointer hover:text-ink" onclick={() => (modeSort = toggleSort(modeSort, 'mode', ['mode']))}>mode{arrowOf(modeSort, 'mode')}</button>
+							</th>
+							{#each [['n', 'n'], ['accuracy', 'accuracy'], ['avgScore', 'avg score'], ['hintRate', 'hints'], ['latencyP25', 'p25'], ['latencyMedian', 'median'], ['latencyP75', 'p75']] as [k, lbl] (k)}
+								<th class="px-2 py-1.5 text-right" aria-sort={modeSort.k === k ? (modeSort.asc ? 'ascending' : 'descending') : 'none'}>
+									<button class="cursor-pointer hover:text-ink" onclick={() => (modeSort = toggleSort(modeSort, k, ['accuracy', 'avgScore']))}>{lbl}{arrowOf(modeSort, k)}</button>
+								</th>
+							{/each}
 						</tr>
 					</thead>
 					<tbody>
-						{#each data.modes as m (m.mode)}
+						{#each sortedModes as m (m.mode)}
 							<tr class="border-t border-line-soft">
 								<td class="sticky left-0 z-10 bg-panel py-1.5 pr-3 font-medium">{m.mode}</td>
 								<td class="px-2 py-1.5 text-right">{m.n}</td>
@@ -457,23 +480,32 @@
 				<table class="w-full border-collapse font-mono text-xs whitespace-nowrap">
 					<thead class="text-faint">
 						<tr>
-							<th class="sticky left-0 z-10 bg-panel py-1.5 pr-3 text-left">word</th>
-							<th class="px-2 py-1.5 text-right">rank</th>
-							<th class="px-2 py-1.5 text-right">n</th>
-							<th class="px-2 py-1.5 text-right">wrong</th>
-							<th class="px-2 py-1.5 text-right">acc</th>
-							<th class="px-2 py-1.5 text-right">hints</th>
-							<th class="px-2 py-1.5 text-right">lapses</th>
-							<th class="px-2 py-1.5 text-right">S</th>
-							<th class="px-2 py-1.5 text-right">D</th>
-							<th class="px-2 py-1.5 text-right">R</th>
-							<th class="py-1.5 pl-2 text-right">due</th>
+							<th class="sticky left-0 z-10 bg-panel py-1.5 pr-3 text-left" aria-sort={hardSort.k === 'word' ? (hardSort.asc ? 'ascending' : 'descending') : 'none'}>
+								<button class="cursor-pointer hover:text-ink" onclick={() => (hardSort = toggleSort(hardSort, 'word', ['word']))}>word{arrowOf(hardSort, 'word')}</button>
+							</th>
+							{#each [['rank', 'rank'], ['n', 'n'], ['wrong', 'wrong'], ['accuracy', 'acc'], ['hints', 'hints'], ['lapses', 'lapses'], ['stability', 'S'], ['difficulty', 'D'], ['retrievability', 'R'], ['due', 'due']] as [k, lbl] (k)}
+								<th class="px-2 py-1.5 text-right" aria-sort={hardSort.k === k ? (hardSort.asc ? 'ascending' : 'descending') : 'none'}>
+									<button class="cursor-pointer hover:text-ink" onclick={() => (hardSort = toggleSort(hardSort, k, ['rank', 'accuracy', 'stability', 'retrievability', 'due']))}>{lbl}{arrowOf(hardSort, k)}</button>
+								</th>
+							{/each}
 						</tr>
 					</thead>
 					<tbody>
-						{#each data.hardest.slice(0, 15) as w (w.lang + w.word)}
-							<tr class="border-t border-line-soft">
-								<td class="sticky left-0 z-10 bg-panel py-1.5 pr-3"><LangBadge lang={w.lang} label={false} /> {w.word}</td>
+						{#each sortedHardest.slice(0, 15) as w (w.lang + w.word)}
+							<tr class="group border-t border-line-soft hover:bg-sunken">
+								<td class="sticky left-0 z-10 bg-panel py-1.5 pr-3 group-hover:bg-sunken">
+									<a
+										href={wordUrl(w.lang, w.word)}
+										target="_blank"
+										rel="noopener noreferrer"
+										class="inline-flex items-center gap-1 hover:text-accent hover:underline"
+										title="Open definition on lexidrift.com"
+									>
+										<LangBadge lang={w.lang} label={false} />
+										<span>{w.word}</span>
+										<span class="text-[10px] text-faint opacity-60 group-hover:opacity-100">↗</span>
+									</a>
+								</td>
 								<td class="px-2 py-1.5 text-right text-faint">{w.rank ?? '—'}</td>
 								<td class="px-2 py-1.5 text-right">{w.n}</td>
 								<td class="px-2 py-1.5 text-right font-medium text-bad">{w.wrong}</td>

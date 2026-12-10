@@ -1,6 +1,6 @@
 <script lang="ts">
-	import { LANG_FLAG, type Lang } from '#lib/langs.js';
-	import { binOf, dayKey, days, groupBy, makeBins, median, num, pc, quantiles, signed, type Answer, type AnswerSource, type CardRow } from '#lib/stats/log.js';
+	import { LANG_FLAG, wordUrl, type Lang } from '#lib/langs.js';
+	import { binOf, dayKey, days, groupBy, makeBins, median, num, pc, quantiles, signed, sortRows, type Answer, type AnswerSource, type CardRow } from '#lib/stats/log.js';
 	import { stats, vizColor } from '#lib/stats/state.svelte.js';
 	import Panel from '#lib/ui/stats/Panel.svelte';
 	import LineChart, { type Series } from '#lib/ui/viz/LineChart.svelte';
@@ -109,9 +109,17 @@
 		})
 	);
 
-	// ---- Tabela efektywności per język ----
-	const langTable = $derived(
-		langs.map((l) => {
+	// ---- Tabela efektywności per język (sortowalna) ----
+	let effSort = $state<{ k: string; asc: boolean }>({ k: 'burden', asc: false });
+	let cohSort = $state<{ k: string; asc: boolean }>({ k: 'day', asc: false });
+	function toggleSort(cur: { k: string; asc: boolean }, k: string, ascByDefault: string[]) {
+		if (cur.k === k) return { k, asc: !cur.asc };
+		return { k, asc: ascByDefault.includes(k) };
+	}
+	const arrowOf = (cur: { k: string; asc: boolean }, k: string) => (cur.k === k ? (cur.asc ? ' ↑' : ' ↓') : '');
+
+	const langTable = $derived.by(() => {
+		const rows = langs.map((l) => {
 			const la = byLangAns.get(l) ?? [];
 			const lc = byLangCard.get(l) ?? [];
 			const bySrc = {
@@ -143,8 +151,9 @@
 				lapseRate,
 				growthMed: median(ratios)
 			};
-		})
-	);
+		});
+		return sortRows(rows, (r) => r[effSort.k as keyof typeof r] as string | number | null, effSort.asc);
+	});
 
 	// ---- 2. Dynamika wzrostu słownictwa, masy pamięci ΣS i dziennego ΔS ----
 	const growthSeries = $derived.by<Series[]>(() => {
@@ -254,7 +263,8 @@
 			color: vizColor(c.lang),
 			ring: c.lapses >= 2 ? 'var(--bad)' : undefined,
 			label: `${LANG_FLAG[c.lang]} ${c.word}`,
-			detail: `S=${days(c.S)} · D=${c.D.toFixed(1)} · R=${pc(c.R)} · reps=${c.reps} · lapses=${c.lapses}`
+			detail: `S=${days(c.S)} · D=${c.D.toFixed(1)} · R=${pc(c.R)} · reps=${c.reps} · lapses=${c.lapses}`,
+			href: wordUrl(c.lang, c.word)
 		}))
 	);
 	const phaseCounts = $derived({
@@ -347,21 +357,20 @@
 		return accBins;
 	});
 
-	// ---- 6. Kohorty akwizycji (wg dnia wprowadzenia karty) ----
+	// ---- 6. Kohorty akwizycji (wg dnia wprowadzenia karty, sortowalne) ----
 	const cohorts = $derived.by(() => {
 		const byDay = groupBy(cards, (c) => dayKey(c.created));
-		return [...byDay.entries()]
-			.sort((a, b) => (a[0] < b[0] ? 1 : -1))
-			.map(([day, list]) => {
-				const rs = list.map((c) => c.R).filter((v): v is number => v !== null);
-				const avgR = rs.length ? rs.reduce((s, v) => s + v, 0) / rs.length : null;
-				const medS = median(list.map((c) => c.S));
-				const medD = median(list.map((c) => c.D));
-				const withLapses = list.filter((c) => c.lapses > 0).length;
-				const strong = list.filter((c) => c.S >= 7).length;
-				const fragile = list.filter((c) => c.S < 1).length;
-				return { day, n: list.length, avgR, medS, medD, withLapses, strong, fragile };
-			});
+		const rows = [...byDay.entries()].map(([day, list]) => {
+			const rs = list.map((c) => c.R).filter((v): v is number => v !== null);
+			const avgR = rs.length ? rs.reduce((s, v) => s + v, 0) / rs.length : null;
+			const medS = median(list.map((c) => c.S));
+			const medD = median(list.map((c) => c.D));
+			const withLapses = list.filter((c) => c.lapses > 0).length;
+			const strong = list.filter((c) => c.S >= 7).length;
+			const fragile = list.filter((c) => c.S < 1).length;
+			return { day, n: list.length, avgR, medS, medD, withLapses, strong, fragile };
+		});
+		return sortRows(rows, (r) => r[cohSort.k as keyof typeof r] as string | number | null, cohSort.asc);
 	});
 
 	const dateFmt = (t: number) => new Date(t).toLocaleDateString(undefined, { month: 'short', day: 'numeric' });
@@ -448,17 +457,14 @@
 			<table class="w-full border-collapse font-mono text-xs whitespace-nowrap">
 				<thead class="text-faint">
 					<tr>
-						<th class="sticky left-0 z-10 bg-panel py-1.5 pr-3 text-left">lang</th>
-						<th class="px-2 py-1.5 text-right">new %</th>
-						<th class="px-2 py-1.5 text-right">review %</th>
-						<th class="px-2 py-1.5 text-right">relearn %</th>
-						<th class="px-2 py-1.5 text-right">drill %</th>
-						<th class="px-2 py-1.5 text-right">ans/new</th>
-						<th class="px-2 py-1.5 text-right">min/known</th>
-						<th class="px-2 py-1.5 text-right">burden/d</th>
-						<th class="px-2 py-1.5 text-right">ΣS</th>
-						<th class="px-2 py-1.5 text-right">lapse %</th>
-						<th class="py-1.5 pl-2 text-right">growth ×</th>
+						<th class="sticky left-0 z-10 bg-panel py-1.5 pr-3 text-left" aria-sort={effSort.k === 'lang' ? (effSort.asc ? 'ascending' : 'descending') : 'none'}>
+							<button class="cursor-pointer hover:text-ink" onclick={() => (effSort = toggleSort(effSort, 'lang', ['lang']))}>lang{arrowOf(effSort, 'lang')}</button>
+						</th>
+						{#each [['newPct', 'new %'], ['reviewPct', 'review %'], ['relearnPct', 'relearn %'], ['drillPct', 'drill %'], ['ansPerNew', 'ans/new'], ['minPerKnown', 'min/known'], ['burden', 'burden/d'], ['mass', 'ΣS'], ['lapseRate', 'lapse %'], ['growthMed', 'growth ×']] as [k, lbl] (k)}
+							<th class="px-2 py-1.5 text-right" aria-sort={effSort.k === k ? (effSort.asc ? 'ascending' : 'descending') : 'none'}>
+								<button class="cursor-pointer hover:text-ink" onclick={() => (effSort = toggleSort(effSort, k, ['ansPerNew', 'minPerKnown']))}>{lbl}{arrowOf(effSort, k)}</button>
+							</th>
+						{/each}
 					</tr>
 				</thead>
 				<tbody>
@@ -646,14 +652,14 @@
 			<table class="w-full border-collapse font-mono text-xs whitespace-nowrap">
 				<thead class="text-faint">
 					<tr>
-						<th class="sticky left-0 z-10 bg-panel py-1.5 pr-3 text-left">cohort day</th>
-						<th class="px-2 py-1.5 text-right">words</th>
-						<th class="px-2 py-1.5 text-right">avg R now</th>
-						<th class="px-2 py-1.5 text-right">median S</th>
-						<th class="px-2 py-1.5 text-right">median D</th>
-						<th class="px-2 py-1.5 text-right">lapsed</th>
-						<th class="px-2 py-1.5 text-right">fragile (&lt;1d)</th>
-						<th class="py-1.5 pl-2 text-right">strong (7d+)</th>
+						<th class="sticky left-0 z-10 bg-panel py-1.5 pr-3 text-left" aria-sort={cohSort.k === 'day' ? (cohSort.asc ? 'ascending' : 'descending') : 'none'}>
+							<button class="cursor-pointer hover:text-ink" onclick={() => (cohSort = toggleSort(cohSort, 'day', []))}>cohort day{arrowOf(cohSort, 'day')}</button>
+						</th>
+						{#each [['n', 'words'], ['avgR', 'avg R now'], ['medS', 'median S'], ['medD', 'median D'], ['withLapses', 'lapsed'], ['fragile', 'fragile (<1d)'], ['strong', 'strong (7d+)']] as [k, lbl] (k)}
+							<th class="px-2 py-1.5 text-right" aria-sort={cohSort.k === k ? (cohSort.asc ? 'ascending' : 'descending') : 'none'}>
+								<button class="cursor-pointer hover:text-ink" onclick={() => (cohSort = toggleSort(cohSort, k, ['avgR', 'medS']))}>{lbl}{arrowOf(cohSort, k)}</button>
+							</th>
+						{/each}
 					</tr>
 				</thead>
 				<tbody>

@@ -1,6 +1,6 @@
 <script lang="ts">
-	import { LANG_FLAG, type Lang } from '#lib/langs.js';
-	import { binOf, calib, days, groupBy, makeBins, num, pc, pp, signed, wilson, type Answer, type Calib } from '#lib/stats/log.js';
+	import { LANG_FLAG, wordUrl, type Lang } from '#lib/langs.js';
+	import { binOf, calib, days, groupBy, makeBins, num, pc, pp, signed, sortRows, wilson, type Answer, type Calib } from '#lib/stats/log.js';
 	import { stats, vizColor } from '#lib/stats/state.svelte.js';
 	import Panel from '#lib/ui/stats/Panel.svelte';
 	import LineChart, { type Series } from '#lib/ui/viz/LineChart.svelte';
@@ -23,7 +23,22 @@
 		return { text: `clearly ${dir} than predicted`, cls: c.z > 0 ? 'text-ok' : 'text-bad' };
 	}
 
-	const table = $derived([...langs.map((l) => ({ key: l, name: label(l), c: calib(byLang.get(l) ?? []) })), ...(langs.length > 1 ? [{ key: 'all', name: 'all', c: calib(rows) }] : [])]);
+	let calSort = $state<string>('surplusRate');
+	let calAsc = $state(true);
+	function sortCal(k: string) {
+		if (calSort === k) calAsc = !calAsc;
+		else {
+			calSort = k;
+			calAsc = k === 'name' || k === 'surplusRate' || k === 'z' || k === 'brier' || k === 'logLoss';
+		}
+	}
+	const calArrow = (k: string) => (calSort === k ? (calAsc ? ' ↑' : ' ↓') : '');
+
+	const langCalRows = $derived(langs.map((l) => ({ key: l, name: label(l), c: calib(byLang.get(l) ?? []) })));
+	const sortedCalRows = $derived(
+		sortRows(langCalRows, (r) => (calSort === 'name' ? r.key : (r.c[calSort as keyof Calib] as number | null)), calAsc)
+	);
+	const table = $derived([...sortedCalRows, ...(langs.length > 1 ? [{ key: 'all', name: 'all', c: calib(rows) }] : [])]);
 
 	// różnica (pp) z 95% CI: ±1.96·√Σp(1−p) / n
 	const div = $derived<DivRow[]>(
@@ -135,17 +150,10 @@
 				<table class="w-full border-collapse font-mono text-xs whitespace-nowrap">
 					<thead class="text-faint">
 						<tr>
-							<th class="sticky left-0 z-10 bg-panel py-1.5 pr-3 text-left">lang</th>
-							<th class="px-2 py-1.5 text-right">n</th>
-							<th class="px-2 py-1.5 text-right">expected</th>
-							<th class="px-2 py-1.5 text-right">actual</th>
-							<th class="px-2 py-1.5 text-right">surplus</th>
-							<th class="px-2 py-1.5 text-right">predicted</th>
-							<th class="px-2 py-1.5 text-right">actual %</th>
-							<th class="px-2 py-1.5 text-right">Δ</th>
-							<th class="px-2 py-1.5 text-right">z</th>
-							<th class="px-2 py-1.5 text-right">Brier</th>
-							<th class="px-2 py-1.5 text-right">log-loss</th>
+							<th class="sticky left-0 z-10 bg-panel py-1.5 pr-3 text-left" aria-sort={calSort === 'name' ? (calAsc ? 'ascending' : 'descending') : 'none'}><button class="cursor-pointer hover:text-ink" onclick={() => sortCal('name')}>lang{calArrow('name')}</button></th>
+							{#each [['n', 'n'], ['expected', 'expected'], ['observed', 'actual'], ['surplus', 'surplus'], ['meanP', 'predicted'], ['rate', 'actual %'], ['surplusRate', 'Δ'], ['z', 'z'], ['brier', 'Brier'], ['logLoss', 'log-loss']] as [k, lbl] (k)}
+								<th class="px-2 py-1.5 text-right" aria-sort={calSort === k ? (calAsc ? 'ascending' : 'descending') : 'none'}><button class="cursor-pointer hover:text-ink" onclick={() => sortCal(k)}>{lbl}{calArrow(k)}</button></th>
+							{/each}
 							<th class="py-1.5 pl-3 text-left">verdict</th>
 						</tr>
 					</thead>
@@ -232,7 +240,7 @@
 					<table class="w-full border-collapse font-mono text-xs whitespace-nowrap">
 						<tbody>
 							{#each beatOdds as a, i (i)}
-								<tr class="border-t border-line-soft"><td class="py-1.5 pr-2">{LANG_FLAG[a.lang]} {a.word}</td><td class="px-2 py-1.5 text-right text-ok">R {pc(a.R)}</td><td class="px-2 py-1.5 text-right text-faint">{days(a.elapsed)} gap</td><td class="py-1.5 pl-2 text-right text-faint">{when(a.t)}</td></tr>
+								<tr class="border-t border-line-soft"><td class="py-1.5 pr-2"><a href={wordUrl(a.lang, a.word)} target="_blank" rel="noopener noreferrer" class="hover:text-accent hover:underline" title="Open definition on lexidrift.com">{LANG_FLAG[a.lang]} {a.word} <span class="text-[10px] text-faint">↗</span></a></td><td class="px-2 py-1.5 text-right text-ok">R {pc(a.R)}</td><td class="px-2 py-1.5 text-right text-faint">{days(a.elapsed)} gap</td><td class="py-1.5 pl-2 text-right text-faint">{when(a.t)}</td></tr>
 							{:else}<tr><td class="py-2 text-faint">—</td></tr>{/each}
 						</tbody>
 					</table>
@@ -244,7 +252,7 @@
 					<table class="w-full border-collapse font-mono text-xs whitespace-nowrap">
 						<tbody>
 							{#each misses as a, i (i)}
-								<tr class="border-t border-line-soft"><td class="py-1.5 pr-2">{LANG_FLAG[a.lang]} {a.word}</td><td class="px-2 py-1.5 text-right text-bad">R {pc(a.R)}</td><td class="px-2 py-1.5 text-right text-faint">{days(a.elapsed)} gap</td><td class="py-1.5 pl-2 text-right text-faint">{when(a.t)}</td></tr>
+								<tr class="border-t border-line-soft"><td class="py-1.5 pr-2"><a href={wordUrl(a.lang, a.word)} target="_blank" rel="noopener noreferrer" class="hover:text-accent hover:underline" title="Open definition on lexidrift.com">{LANG_FLAG[a.lang]} {a.word} <span class="text-[10px] text-faint">↗</span></a></td><td class="px-2 py-1.5 text-right text-bad">R {pc(a.R)}</td><td class="px-2 py-1.5 text-right text-faint">{days(a.elapsed)} gap</td><td class="py-1.5 pl-2 text-right text-faint">{when(a.t)}</td></tr>
 							{:else}<tr><td class="py-2 text-faint">—</td></tr>{/each}
 						</tbody>
 					</table>

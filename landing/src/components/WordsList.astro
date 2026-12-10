@@ -28,10 +28,11 @@ const name = LANG_NAME[lang];
 <div class="min-h-screen bg-ld-bg font-sans text-ld-ink antialiased">
     <SiteHeader />
     <main class="mx-auto max-w-5xl px-5 py-12">
-        <nav class="flex flex-wrap gap-2 font-mono text-xs" aria-label="Languages">
+        <nav class="flex flex-wrap items-center gap-2 font-mono text-xs" aria-label="Languages">
             {LANG_ORDER.map((l) => (
                 <a href={`/${l}/`} class={`rounded-full border px-3 py-1 ${l === lang ? 'border-ld-accent bg-ld-accent-soft text-ld-accent-ink' : 'border-ld-line text-ld-muted hover:text-ld-ink'}`}>{LANG_FLAG[l]} {LANG_NAME[l]}</a>
             ))}
+            <a href={`/words/?lang=${lang}`} class="ml-auto rounded-full border border-ld-line bg-ld-panel px-3 py-1 text-ld-accent hover:border-ld-accent">Search defined words →</a>
         </nav>
 
         <h1 class="mt-8 text-4xl font-semibold tracking-tight">Most frequent {name} words</h1>

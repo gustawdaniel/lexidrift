@@ -7,7 +7,7 @@ const SITE = 'https://lexidrift.com';
 const PAGE_SIZE = 1000; // jak w src/pages/{lang}/[...page].astro
 
 export async function GET() {
-    const paths = ['/', '/legal/', '/partners/'];
+    const paths = ['/', '/words/', '/legal/', '/partners/'];
     for (const lang of languages) {
         const pages = Math.ceil((await getWords({lang})).length / PAGE_SIZE);
         for (let i = 1; i <= pages; i++) paths.push(i === 1 ? `/${lang}/` : `/${lang}/${i}/`);

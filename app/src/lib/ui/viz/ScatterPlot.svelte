@@ -8,6 +8,7 @@
 		ring?: string; // np. obwódka dla pijawek (lapses >= 2)
 		label: string;
 		detail: string;
+		href?: string; // opcjonalny link do definicji na lexidrift.com
 	}
 	export interface QuadrantLabels {
 		tl: string;
@@ -54,7 +55,9 @@
 	} = $props();
 
 	let width = $state(320);
-	let picked = $state<ScatterPoint | null>(null);
+	let hovered = $state<ScatterPoint | null>(null);
+	let pinned = $state<ScatterPoint | null>(null);
+	const picked = $derived(pinned ?? hovered);
 
 	const M = $derived({ l: width < 400 ? 34 : 42, r: 12, t: 12, b: 34 });
 	const W = $derived(Math.max(140, width - M.l - M.r));
@@ -73,8 +76,8 @@
 	};
 	const visibleXTicks = $derived(width < 400 ? xTicks.filter((_, i) => i % 2 === 0 || i === xTicks.length - 1) : xTicks);
 
-	function pickNearest(e: PointerEvent) {
-		if (!points.length) return;
+	function nearestPoint(e: PointerEvent): ScatterPoint | null {
+		if (!points.length) return null;
 		const svg = e.currentTarget as SVGSVGElement;
 		const r = svg.getBoundingClientRect();
 		const px = e.clientX - r.left;
@@ -84,7 +87,16 @@
 			const d = Math.hypot(sx(p.x) - px, sy(p.y) - py);
 			if (d < 28 && (!best || d < best.d)) best = { p, d };
 		}
-		picked = best?.p ?? null;
+		return best?.p ?? null;
+	}
+
+	function onmove(e: PointerEvent) {
+		hovered = nearestPoint(e);
+	}
+
+	function ondown(e: PointerEvent) {
+		const hit = nearestPoint(e);
+		pinned = hit && pinned?.id === hit.id ? null : hit;
 	}
 </script>
 
@@ -99,9 +111,9 @@
 			class="block w-full max-w-full touch-pan-y select-none"
 			role="img"
 			aria-label="FSRS stability vs difficulty phase space"
-			onpointerdown={pickNearest}
-			onpointermove={pickNearest}
-			onpointerleave={() => (picked = null)}
+			onpointerdown={ondown}
+			onpointermove={onmove}
+			onpointerleave={() => (hovered = null)}
 		>
 			<!-- strefa pijawek (lewy górny kwadrant) delikatnie podświetlona -->
 			{#if xRef !== undefined && yRef !== undefined}
@@ -156,7 +168,11 @@
 			{#if picked}
 				<div class="flex flex-wrap items-center gap-x-2 gap-y-0.5 rounded-md bg-sunken px-2 py-1 text-ink">
 					<span class="inline-block h-2.5 w-2.5 shrink-0 rounded-full" style="background:{picked.color}"></span>
-					<span class="font-medium">{picked.label}</span>
+					{#if picked.href}
+						<a href={picked.href} target="_blank" rel="noopener noreferrer" class="font-medium text-accent hover:underline" title="Open definition on lexidrift.com">{picked.label} ↗</a>
+					{:else}
+						<span class="font-medium">{picked.label}</span>
+					{/if}
 					<span class="text-muted">{picked.detail}</span>
 				</div>
 			{:else}
