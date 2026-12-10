@@ -62,32 +62,53 @@
 	--l-ru: #be123c;
 	--l-de: #a16207;
 	--l-pl: #7e22ce;
-	/* wykresy: paleta kategoryczna per język (sloty 1–5, sprawdzone walidatorem), oś rozbieżna niebieski↔czerwony */
-	--viz-en: #257de0;
-	--viz-es: #f47230;
-	--viz-ru: #00b894;
-	--viz-de: #f2a600;
-	--viz-pl: #ee7fac;
-	--viz-pos: #257de0;
-	--viz-neg: #ec4647;
-	--viz-mid: #efefef;
-	--viz-grid: #e7e7e7;
-	--viz-axis: #c2c2c2;
+	/* wykresy: 3 rozdzielne kanały kolorystyczne (bez kolizji znaczeń!)
+	   1) języki (zrównoważona jasność percepcyjna, rozróżnialne przy daltonizmie)
+	   2) etapy pamięci (sekwencja psychologiczna: koral → bursztyn → ochra → stal → szałwia)
+	   3) kategorie wysiłku (eksploracja indygo / rytm niebieski / tarcie bursztyn / dogrywka teal) */
+	--viz-en: #2e66c7;
+	--viz-es: #cf5a2e;
+	--viz-ru: #148573;
+	--viz-de: #b88214;
+	--viz-pl: #a44a82;
+	--stage-fragile: #c84b4b;
+	--stage-young: #d97736;
+	--stage-growing: #c79a2b;
+	--stage-strong: #396fd4;
+	--stage-mature: #1f8a65;
+	--effort-new: #6b5bc9;
+	--effort-review: #2e6bc4;
+	--effort-relearn: #d4832f;
+	--effort-drill: #288c86;
+	--viz-pos: #256fc4;
+	--viz-neg: #c94246;
+	--viz-mid: #eceae6;
+	--viz-grid: #e8e5e1;
+	--viz-axis: #c4bfb8;
 	color-scheme: light;
 }
 
 /* dark: chosen in the app */
 :root[data-theme='dark'] {
-	--viz-en: #338ced;
-	--viz-es: #e76624;
-	--viz-ru: #00a888;
-	--viz-de: #d28e05;
-	--viz-pl: #e24d8b;
-	--viz-pos: #338ced;
-	--viz-neg: #eb6263;
-	--viz-mid: #383838;
-	--viz-grid: #303030;
-	--viz-axis: #474747;
+	--viz-en: #558ef0;
+	--viz-es: #e8794c;
+	--viz-ru: #2bb09b;
+	--viz-de: #dba736;
+	--viz-pl: #cf6ca8;
+	--stage-fragile: #e06666;
+	--stage-young: #e69355;
+	--stage-growing: #d8b24c;
+	--stage-strong: #5e90f0;
+	--stage-mature: #34b386;
+	--effort-new: #8b7ae6;
+	--effort-review: #538ce8;
+	--effort-relearn: #e29a4b;
+	--effort-drill: #43afa8;
+	--viz-pos: #4d94e8;
+	--viz-neg: #e36468;
+	--viz-mid: #32302e;
+	--viz-grid: #2b2927;
+	--viz-axis: #4a4643;
 	--bg: #121110;
 	--panel: #1a1918;
 	--sunken: #232120;
@@ -120,16 +141,25 @@
 
 /* hacker: a terminal, black with phosphor green and monospace everywhere */
 :root[data-theme='hacker'] {
-	--viz-en: #338ced;
-	--viz-es: #e76624;
-	--viz-ru: #00a888;
-	--viz-de: #d28e05;
-	--viz-pl: #e24d8b;
-	--viz-pos: #338ced;
-	--viz-neg: #eb6263;
-	--viz-mid: #383838;
-	--viz-grid: #303030;
-	--viz-axis: #474747;
+	--viz-en: #52a8ff;
+	--viz-es: #ff944d;
+	--viz-ru: #4dff7c;
+	--viz-de: #ffd23f;
+	--viz-pl: #e07be0;
+	--stage-fragile: #ff5f56;
+	--stage-young: #ff944d;
+	--stage-growing: #ffd23f;
+	--stage-strong: #52a8ff;
+	--stage-mature: #4dff7c;
+	--effort-new: #b388ff;
+	--effort-review: #52a8ff;
+	--effort-relearn: #ffb000;
+	--effort-drill: #36d6c3;
+	--viz-pos: #4dff7c;
+	--viz-neg: #ff5f56;
+	--viz-mid: #102410;
+	--viz-grid: #143014;
+	--viz-axis: #265926;
 	--font-sans: 'IBM Plex Mono', ui-monospace, monospace;
 	--bg: #000000;
 	--panel: #050a05;

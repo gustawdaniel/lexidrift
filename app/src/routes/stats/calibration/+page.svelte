@@ -172,11 +172,27 @@
 			</div>
 		</Panel>
 
-		<Panel title="better or worse than expected" hint="actual − predicted accuracy, percentage points, with 95% interval. If the whiskers cross zero, the difference may be luck.">
+		<Panel
+			title="better or worse than expected"
+			hint="actual − predicted accuracy, percentage points, with 95% interval. If the whiskers cross zero, the difference may be luck."
+			guide={{
+				why: 'Tests whether FSRS is well-calibrated for each of your languages individually.',
+				read: 'Bars right of zero (blue) = you remember better than FSRS expected; left (red) = you forget faster. Whiskers crossing 0 = statistically indistinguishable from model.',
+				action: 'A strongly negative language needs slower intake or better mnemonics (or different explainVia) before intervals can grow.'
+			}}
+		>
 			<DivBars rows={div} format={(v) => pp(v)} />
 		</Panel>
 
-		<Panel title="reliability diagram" hint="each dot = reviews grouped by predicted R; x = mean prediction, y = how often you actually recalled (95% CI). On the dashed diagonal = perfectly calibrated. Above = better than predicted.">
+		<Panel
+			title="reliability diagram"
+			hint="each dot = reviews grouped by predicted R; x = mean prediction, y = how often you actually recalled (95% CI). On the dashed diagonal = perfectly calibrated. Above = better than predicted."
+			guide={{
+				why: 'Standard ML calibration plot — checks whether FSRS predicted probabilities match empirical frequencies.',
+				read: 'Dots on the 45° diagonal = perfect calibration; below = model is overconfident; above = model is underconfident.',
+				action: 'Needs ~50+ reviews per bin for tight CIs; once mature, systematic bias tells you if FSRS parameters could be tuned.'
+			}}
+		>
 			<LineChart series={reliability} kind="points" xDomain={[0.3, 1]} yDomain={[0, 1]} xFormat={(v) => pc(v)} yFormat={(v) => pc(v)} ref={{ type: 'diagonal' }} xLabel="predicted recall (R before the question)" yLabel="actual recall" height={300} />
 		</Panel>
 
@@ -193,7 +209,15 @@
 			</Panel>
 		</div>
 
-		<Panel title="cumulative surplus over time" hint="running Σ(recalled − R). A line climbing steadily = consistently beating the model; the shaded band is ±2σ of pure chance (shown when ≤2 languages are visible).">
+		<Panel
+			title="cumulative surplus over time"
+			hint="running Σ(recalled − R). A line climbing steadily = consistently beating the model; the shaded band is ±2σ of pure chance (shown when ≤2 languages are visible)."
+			guide={{
+				why: 'Sequential hypothesis test over time — spots systematic drift or sudden regime changes (fatigue, new rules, better sleep).',
+				read: 'Inside the ±2σ cone = normal random fluctuation. Breaking cleanly outside the cone means a real, non-random shift.',
+				action: 'Filter to 1–2 languages to inspect the ±2σ band and pinpoint the exact day a language broke upward or downward.'
+			}}
+		>
 			<LineChart series={cumulative} kind="line" xScale="time" xFormat={dateFmt} yFormat={(v) => signed(v)} ref={{ type: 'y', value: 0 }} yLabel="words above expectation" height={260} />
 		</Panel>
 

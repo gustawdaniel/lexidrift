@@ -18,7 +18,7 @@
 
 	let effortMetric = $state<'answers' | 'minutes'>('answers');
 	let effortNormalized = $state(false);
-	let growthMetric = $state<'words' | 'mass' | 'delta'>('words');
+	let growthMetric = $state<'words' | 'mass' | 'delta' | 'accuracy'>('words');
 
 	const CAP_MS = 120_000;
 	const activeLangSet = $derived(new Set(stats.activeLangs));
@@ -28,19 +28,20 @@
 	const byLangAns = $derived(groupBy(answers, (a) => a.lang));
 	const byLangCard = $derived(groupBy(cards, (c) => c.lang));
 
+	// Osobne kanały kolorystyczne (nie kolidują z kolorami języków --viz-*)
 	const effortSegments: StackSegment[] = [
-		{ key: 'new', label: 'New words', color: 'var(--viz-es)' },
-		{ key: 'review', label: 'Scheduled review', color: 'var(--viz-en)' },
-		{ key: 'relearn', label: 'In-session relearn', color: 'var(--viz-de)' },
-		{ key: 'drill', label: 'Drill / leeches', color: 'var(--viz-pl)' }
+		{ key: 'new', label: 'New words', color: 'var(--effort-new)' },
+		{ key: 'review', label: 'Scheduled review', color: 'var(--effort-review)' },
+		{ key: 'relearn', label: 'In-session relearn', color: 'var(--effort-relearn)' },
+		{ key: 'drill', label: 'Drill / leeches', color: 'var(--effort-drill)' }
 	];
 
 	const stageSegments: StackSegment[] = [
-		{ key: 'fragile', label: 'Fragile (<1d)', color: 'var(--viz-neg)' },
-		{ key: 'young', label: 'Young (1–3d)', color: 'var(--viz-es)' },
-		{ key: 'growing', label: 'Growing (3–7d)', color: 'var(--viz-de)' },
-		{ key: 'strong', label: 'Strong (7–21d)', color: 'var(--viz-en)' },
-		{ key: 'mature', label: 'Mature (21d+)', color: 'var(--viz-ru)' }
+		{ key: 'fragile', label: 'Fragile (<1d)', color: 'var(--stage-fragile)' },
+		{ key: 'young', label: 'Young (1–3d)', color: 'var(--stage-young)' },
+		{ key: 'growing', label: 'Growing (3–7d)', color: 'var(--stage-growing)' },
+		{ key: 'strong', label: 'Strong (7–21d)', color: 'var(--stage-strong)' },
+		{ key: 'mature', label: 'Mature (21d+)', color: 'var(--stage-mature)' }
 	];
 
 	const minsOf = (rows: Answer[]) => rows.reduce((s, a) => s + Math.min(a.ms ?? 0, CAP_MS), 0) / 60_000;
@@ -196,6 +197,25 @@
 			});
 		}
 
+		if (growthMetric === 'accuracy') {
+			return langs.map((l) => {
+				const byDay = groupBy(byLangAns.get(l) ?? [], (a) => dayKey(a.t));
+				return {
+					key: l,
+					label: `${LANG_FLAG[l]} ${l}`,
+					color: vizColor(l),
+					points: allDays
+						.map((d) => {
+							const dayRows = byDay.get(d) ?? [];
+							if (dayRows.length < 3) return null;
+							const ok = dayRows.filter((a) => a.ok).length;
+							return { x: new Date(`${d}T12:00:00`).getTime(), y: ok / dayRows.length, note: `${ok}/${dayRows.length}` };
+						})
+						.filter((p) => p !== null)
+				};
+			});
+		}
+
 		// daily net ΔS
 		return langs.map((l) => {
 			const rows = (byLangAns.get(l) ?? []).filter((a) => a.committed && a.Sa !== null);
@@ -299,6 +319,34 @@
 		}));
 	});
 
+	// ---- Krzywa zmęczenia w ciągłym bloku nauki (przerwa > 20 min zaczyna nowy blok) ----
+	const FATIGUE_EDGES = [1, 16, 31, 51, 81, 121, 1e9];
+	const fatigueBins = makeBins(FATIGUE_EDGES, (_, __, i) => ['1–15', '16–30', '31–50', '51–80', '81–120', '120+'][i]);
+	const fatigueSeries = $derived.by(() => {
+		const BLOCK_GAP_MS = 20 * 60_000;
+		const posRows: { pos: number; ok: boolean; ms: number | null; lang: Lang }[] = [];
+		let prevT = -Infinity;
+		let pos = 0;
+		for (const a of answers) {
+			if (a.t - prevT > BLOCK_GAP_MS) pos = 0;
+			pos++;
+			prevT = a.t;
+			posRows.push({ pos, ok: a.ok, ms: a.ms, lang: a.lang });
+		}
+		const accBins = fatigueBins.map((b) => {
+			const r = posRows.filter((x) => x.pos >= b.lo && x.pos < b.hi);
+			const ok = r.filter((x) => x.ok).length;
+			const med = median(r.filter((x) => x.ok && x.ms !== null && x.ms <= CAP_MS).map((x) => x.ms!));
+			return {
+				label: b.label,
+				value: r.length >= 5 ? ok / r.length : 0,
+				n: r.length,
+				note: r.length ? `${ok}/${r.length} ok${med ? ` · med ${(med / 1000).toFixed(1)}s` : ''}` : 'no data'
+			};
+		});
+		return accBins;
+	});
+
 	// ---- 6. Kohorty akwizycji (wg dnia wprowadzenia karty) ----
 	const cohorts = $derived.by(() => {
 		const byDay = groupBy(cards, (c) => dayKey(c.created));
@@ -348,7 +396,15 @@
 	</div>
 
 	<!-- 1. Normalna nauka vs powtórki vs doćwiczanie vs dogrywki -->
-	<Panel title="effort composition · normal learning vs drills" hint="daily split between new word onboarding, scheduled FSRS reviews, in-session relearning after errors, and practice drills / leeches">
+	<Panel
+		title="effort composition · normal learning vs drills"
+		hint="daily split between new word onboarding, scheduled FSRS reviews, in-session relearning after errors, and practice drills / leeches"
+		guide={{
+			why: 'Shows where your study time actually goes — building new vocabulary vs maintaining scheduled memory vs fighting leeches.',
+			read: 'Switch to 100% share to spot days where relearning (amber) or drills (teal) ate most of your budget.',
+			action: 'If relearning + drill exceeds 50% for several days, pause new words so scheduled reviews can stabilize.'
+		}}
+	>
 		<div class="mb-3 flex flex-wrap items-center gap-2 font-mono text-[11px]">
 			<div class="flex gap-1">
 				{#each [['answers', 'answers'], ['minutes', 'minutes']] as [v, lbl] (v)}
@@ -378,7 +434,15 @@
 	</Panel>
 
 	<!-- Tabela efektywności i obciążenia per język -->
-	<Panel title="learning efficiency & burden by language" hint="burden = Σ 1/max(1, S) (expected reviews/day) · lapse % = wrong first-try FSRS reviews · growth × = median S_after / S_before on correct reviews">
+	<Panel
+		title="learning efficiency & burden by language"
+		hint="burden = Σ 1/max(1, S) (expected reviews/day) · lapse % = wrong first-try FSRS reviews · growth × = median S_after / S_before on correct reviews"
+		guide={{
+			why: 'Quantifies the true maintenance cost and learning velocity of each language on one comparable scale.',
+			read: 'Burden/d is the theoretical daily review load your current cards generate in steady state. Higher growth × means intervals expand faster.',
+			action: 'Languages with high burden/d and high lapse % benefit most from targeted mnemonics or changing explainVia language.'
+		}}
+	>
 		<!-- svelte-ignore a11y_no_noninteractive_tabindex -->
 		<div class="table-scroll" tabindex="0" role="region" aria-label="Efficiency by language">
 			<table class="w-full border-collapse font-mono text-xs whitespace-nowrap">
@@ -423,9 +487,17 @@
 	</Panel>
 
 	<!-- 2. Dynamika wzrostu słownictwa i masy pamięci -->
-	<Panel title="vocabulary growth & memory dynamics" hint="switch between cumulative words acquired, total memory mass ΣS (word-days), and daily net stability gain/loss ΔS">
+	<Panel
+		title="vocabulary growth & memory dynamics"
+		hint="switch between cumulative words acquired, total memory mass ΣS (word-days), daily net stability ΔS, and daily accuracy"
+		guide={{
+			why: 'Tracks whether you are merely adding cards or genuinely growing durable long-term memory (ΣS).',
+			read: 'Memory mass (ΣS) should bend upward faster than word count as intervals compound; daily net ΔS below zero means lapses outweighed gains that day.',
+			action: 'Use daily accuracy to verify that a struggling language is trending upward over consecutive days.'
+		}}
+	>
 		<div class="mb-3 flex flex-wrap gap-1.5 font-mono text-[11px]">
-			{#each [['words', 'cumulative words'], ['mass', 'memory mass (ΣS)'], ['delta', 'daily net ΔS']] as [v, lbl] (v)}
+			{#each [['words', 'cumulative words'], ['mass', 'memory mass (ΣS)'], ['delta', 'daily net ΔS'], ['accuracy', 'daily accuracy']] as [v, lbl] (v)}
 				<button
 					type="button"
 					class="rounded-full border px-2.5 py-0.5 {growthMetric === v ? 'border-accent bg-accent-soft text-accent-ink' : 'border-line text-muted hover:text-ink'}"
@@ -438,9 +510,10 @@
 			kind="linepoints"
 			xScale="time"
 			xFormat={dateFmt}
-			yFormat={(v) => (growthMetric === 'words' ? String(Math.round(v)) : growthMetric === 'delta' ? `${signed(v, 0)}d` : `${Math.round(v)}d`)}
-			yLabel={growthMetric === 'words' ? 'words in FSRS' : growthMetric === 'mass' ? 'Σ stability (word-days)' : 'net ΔS per day (days)'}
-			ref={growthMetric === 'delta' ? { type: 'y', value: 0 } : undefined}
+			yDomain={growthMetric === 'accuracy' ? [0.4, 1] : undefined}
+			yFormat={(v) => (growthMetric === 'words' ? String(Math.round(v)) : growthMetric === 'accuracy' ? pc(v) : growthMetric === 'delta' ? `${signed(v, 0)}d` : `${Math.round(v)}d`)}
+			yLabel={growthMetric === 'words' ? 'words in FSRS' : growthMetric === 'mass' ? 'Σ stability (word-days)' : growthMetric === 'accuracy' ? 'daily accuracy' : 'net ΔS per day (days)'}
+			ref={growthMetric === 'delta' ? { type: 'y', value: 0 } : growthMetric === 'accuracy' ? { type: 'y', value: 0.9, label: '90% target' } : undefined}
 			band={false}
 			height={250}
 		/>
@@ -448,11 +521,27 @@
 
 	<!-- 3. Mastery Funnel + 4. Przestrzeń fazowa FSRS S × D -->
 	<div class="grid gap-4 lg:grid-cols-2">
-		<Panel title="mastery funnel by language" hint="share of each language's cards by stability stage — goal is shifting mass from red/orange to blue/green">
+		<Panel
+			title="mastery funnel by language"
+			hint="share of each language's cards by stability stage — goal is shifting mass from warm (fragile) to cool (strong/mature)"
+			guide={{
+				why: 'Gives an instant health check of your vocabulary pipeline from fragile short-term traces to permanent memory.',
+				read: 'Warm left segments (coral/amber) = cards you still risk forgetting soon; cool right segments (blue/emerald) = durable vocabulary.',
+				action: 'Avoid adding many new words in a language whose Fragile (<1d) bar exceeds 30%.'
+			}}
+		>
 			<StackedBars items={funnelItems} segments={stageSegments} orientation="horizontal" normalized={true} format={(v) => String(Math.round(v))} />
 		</Panel>
 
-		<Panel title="FSRS phase space · stability (S) vs difficulty (D)" hint="each dot is one word; top-left = fragile high-difficulty leeches, bottom-right = solid core">
+		<Panel
+			title="FSRS phase space · stability (S) vs difficulty (D)"
+			hint="each dot is one word; top-left = fragile high-difficulty leeches, bottom-right = solid core"
+			guide={{
+				why: 'Visualizes the two core FSRS state variables simultaneously — exposes hidden leeches that averages hide.',
+				read: 'X-axis = log stability (right is stronger), Y-axis = difficulty 1–10 (up is harder). Red rings mark words with ≥2 lapses.',
+				action: 'Tap dots in the red top-left LEECHES/DANGER quadrant — fixing just 5–10 words there slashes your daily friction.'
+			}}
+		>
 			<div class="mb-2 flex flex-wrap gap-x-3 gap-y-1 font-mono text-[10px] text-faint">
 				<span class="text-bad">leeches/danger: {phaseCounts.danger}</span>
 				<span>fresh: {phaseCounts.fresh}</span>
@@ -472,9 +561,17 @@
 		</Panel>
 	</div>
 
-	<!-- 5. Dystrybucje trudności (D), stabilności (S) i mnożnika przyrostu -->
+	<!-- 5. Dystrybucje trudności (D), stabilności (S), mnożnika przyrostu i zmęczenia -->
 	<div class="grid gap-4 lg:grid-cols-2">
-		<Panel title="difficulty (D) quantiles by language" hint="FSRS difficulty 1 (trivial) to 10 (hardest) — compare median and spread (IQR / p10–p90)">
+		<Panel
+			title="difficulty (D) quantiles by language"
+			hint="FSRS difficulty 1 (trivial) to 10 (hardest) — compare median and spread (IQR / p10–p90)"
+			guide={{
+				why: 'Shows whether a language feels hard uniformly or because of a specific tail of tricky words.',
+				read: 'Vertical tick = median D; thick bar = middle 50% (IQR); thin whiskers = p10–p90.',
+				action: 'A wide IQR means a split between easy words and stubborn clusters — target the high-D tail specifically.'
+			}}
+		>
 			<QuantileStrip
 				rows={diffStrips}
 				scale="linear"
@@ -485,21 +582,65 @@
 			/>
 		</Panel>
 
-		<Panel title="stability growth multiplier (S_after / S_before)" hint="how much stability multiplies on each correct FSRS review (values >2× = strong spacing efficiency)">
-			<Columns items={multHist} color="var(--viz-ru)" height={125} format={(v) => pc(v, 1)} />
+		<Panel
+			title="session fatigue curve (accuracy vs card # in block)"
+			hint="continuous study blocks split by >20 min breaks — reveals when your focus starts dropping"
+			guide={{
+				why: 'Measures cognitive fatigue across long uninterrupted sessions so you know your optimal session length.',
+				read: 'Each bar is accuracy for cards 1–15, 16–30, 31–50, etc. within one continuous sitting. Tap a bar for median latency too.',
+				action: 'Take a 10–20 minute break right before the bucket where your accuracy consistently dips.'
+			}}
+		>
+			<Columns items={fatigueSeries} color="var(--effort-review)" height={125} max={1} format={(v) => pc(v)} />
 		</Panel>
 
-		<Panel title="difficulty ECDF (cumulative distribution)" hint="share of cards with difficulty ≤ D — curve further left = easier vocabulary">
+		<Panel
+			title="stability growth multiplier (S_after / S_before)"
+			hint="how much stability multiplies on each correct FSRS review (values >2× = strong spacing efficiency)"
+			guide={{
+				why: 'Measures how fast your memory intervals actually expand when you answer correctly.',
+				read: 'Higher multipliers mean you are reviewing near the optimal forgetting threshold without over-studying.',
+				action: 'If most reviews land in 1–1.5×, cards are either high-D or answered too slowly (getting Hard instead of Good/Easy).'
+			}}
+		>
+			<Columns items={multHist} color="var(--stage-mature)" height={125} format={(v) => pc(v, 1)} />
+		</Panel>
+
+		<Panel
+			title="difficulty ECDF (cumulative distribution)"
+			hint="share of cards with difficulty ≤ D — curve further left = easier vocabulary"
+			guide={{
+				why: 'Non-parametric full distribution comparison across languages without histogram binning artifacts.',
+				read: 'Read horizontally at 50% for the median, or vertically at D=7 to see what fraction of cards sits below the leech threshold.',
+				action: 'Track curves shifting left over weeks as difficult words settle.'
+			}}
+		>
 			<LineChart series={diffEcdf} kind="step" xScale="linear" xDomain={[1, 10]} yDomain={[0, 1]} xTicks={[1, 2, 4, 6, 8, 10]} xFormat={(v) => String(v)} yFormat={(v) => pc(v)} xLabel="difficulty D (1–10)" band={false} height={220} />
-		</Panel>
-
-		<Panel title="stability ECDF (memory depth)" hint="share of cards with stability ≤ S — curve further right = deeper, longer-lasting memory">
-			<LineChart series={stabEcdf} kind="step" xScale="log" xDomain={[0.05, 60]} yDomain={[0, 1]} xTicks={[0.1, 0.5, 1, 3, 7, 21, 60]} xFormat={sFmt} yFormat={(v) => pc(v)} xLabel="stability S (log days)" band={false} height={220} />
 		</Panel>
 	</div>
 
+	<Panel
+		title="stability ECDF (memory depth)"
+		hint="share of cards with stability ≤ S — curve further right = deeper, longer-lasting memory"
+		guide={{
+			why: 'Compares full memory depth across languages — the single cleanest view of which language is consolidating fastest.',
+			read: 'At any stability S (e.g. 7d), 100% minus the curve height is the share of words stronger than S.',
+			action: 'Watch each language curve migrate rightward over time; a stagnant curve on the left signals chronic lapses.'
+		}}
+	>
+		<LineChart series={stabEcdf} kind="step" xScale="log" xDomain={[0.05, 60]} yDomain={[0, 1]} xTicks={[0.1, 0.5, 1, 3, 7, 21, 60]} xFormat={sFmt} yFormat={(v) => pc(v)} xLabel="stability S (log days)" band={false} height={220} />
+	</Panel>
+
 	<!-- 6. Analiza kohortowa wg dnia wprowadzenia -->
-	<Panel title="acquisition cohorts (by start day)" hint="how well words introduced on each day have survived until now">
+	<Panel
+		title="acquisition cohorts (by start day)"
+		hint="how well words introduced on each day have survived until now"
+		guide={{
+			why: 'Cohort survival analysis — checks whether big new-word days retain worse than calmer days.',
+			read: 'Each row is the batch of words started on that date, tracked to their current avg R, median S, median D, and lapse count.',
+			action: 'Compare 40-word burst days against 12–20-word days to find your personal sustainable daily intake.'
+		}}
+	>
 		<!-- svelte-ignore a11y_no_noninteractive_tabindex -->
 		<div class="table-scroll" tabindex="0" role="region" aria-label="Acquisition cohorts">
 			<table class="w-full border-collapse font-mono text-xs whitespace-nowrap">

@@ -284,7 +284,15 @@
 		</div>
 	</Panel>
 
-	<Panel title="focus, pauses & feedback time" hint="collected by the pause-aware timer (tab switch, blur, sleep, 30s idle). Feedback time = Next − Check (capped at 60s).">
+	<Panel
+		title="focus, pauses & feedback time"
+		hint="collected by the pause-aware timer (tab switch, blur, sleep, 30s idle). Feedback time = Next − Check (capped at 60s)."
+		guide={{
+			why: 'Separates uninterrupted recall from distracted cards and measures how long you actually spend reading explanations.',
+			read: 'Compare continuous vs paused accuracy — if paused cards score noticeably lower, multitasking is hurting encoding.',
+			action: 'Spending 2–5s reading feedback after a mistake is healthy; rushing <1s skips the learning signal.'
+		}}
+	>
 		{#if pauseSummary.n === 0}
 			<p class="py-2 font-mono text-xs text-faint">No pause telemetry yet — new answers will appear here automatically.</p>
 		{:else}
@@ -321,7 +329,15 @@
 		</div>
 	</Panel>
 
-	<Panel title="cumulative distribution (ECDF)" hint="what share of answers came within t seconds. Curve further left = faster. Compare the languages at a glance.">
+	<Panel
+		title="cumulative distribution (ECDF)"
+		hint="what share of answers came within t seconds. Curve further left = faster. Compare the languages at a glance."
+		guide={{
+			why: 'Compares retrieval & typing fluency across languages across the entire speed distribution, not just medians.',
+			read: 'Pick any time t on the log X-axis — the curve height is the % of answers faster than t. Gaps reveal script/typing overhead (e.g. Cyrillic).',
+			action: 'Watch curves shift leftward over weeks as lexical access becomes automatic.'
+		}}
+	>
 		<LineChart series={ecdf} kind="step" xScale="log" xDomain={[0.5, 120]} yDomain={[0, 1]} xFormat={s1} yFormat={(v) => pc(v)} xLabel="seconds (log)" band={false} />
 	</Panel>
 
@@ -334,7 +350,15 @@
 	</Panel>
 
 	<div class="grid gap-4 lg:grid-cols-2">
-		<Panel title="speed vs accuracy" hint="accuracy of answers given in each time bucket (all answers, with 95% CI). Steep drop = slow answers are usually guesses.">
+		<Panel
+			title="speed vs accuracy"
+			hint="accuracy of answers given in each time bucket (all answers, with 95% CI). Steep drop = slow answers are usually guesses."
+			guide={{
+				why: 'Maps your speed–accuracy tradeoff: shows the exact cutoff after which thinking longer stops helping.',
+				read: 'Flat high accuracy at 2–8s followed by a steep cliff after 15–20s means slow answers are mostly low-yield guesses.',
+				action: 'When stuck past your cliff time, take a hint or check early instead of burning 40 seconds guessing.'
+			}}
+		>
 			<LineChart series={speedAcc} kind="linepoints" xScale="log" xDomain={[1, 40]} xTicks={[1, 2, 5, 10, 20, 40]} yDomain={[0, 1]} xFormat={s1} yFormat={(v) => pc(v)} xLabel="response time (log)" height={240} />
 		</Panel>
 		<Panel title="time vs predicted recall" hint="median time of correct reviews by FSRS-predicted R before the question. Weak memories should take longer.">
