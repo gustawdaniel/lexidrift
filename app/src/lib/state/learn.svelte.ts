@@ -112,6 +112,9 @@ interface SavedDeck {
 	seq: number;
 	sessionId: string;
 	lastShown: { word: string; lang: string } | null;
+	practiceScope?: 'today' | 'leeches' | null;
+	practiceTotal?: number;
+	practiceDone?: number;
 }
 
 class LearnState {
@@ -141,6 +144,13 @@ class LearnState {
 
 	get practiceCount(): number {
 		return this.queue.filter((e) => e.isPractice).length;
+	}
+
+	get practiceProgress(): { done: number; total: number; left: number; ratio: number } {
+		const left = this.practiceCount;
+		const total = Math.max(this.practiceTotal, this.practiceDone + left);
+		const done = Math.max(0, total - left);
+		return { done, total, left, ratio: total ? done / total : 1 };
 	}
 	private lastShown = $state<{ word: string; lang: string } | null>(null);
 	private shownCount = 0;
@@ -180,6 +190,8 @@ class LearnState {
 	practiceMode = $state(false);
 	practiceScope = $state<'today' | 'leeches' | null>(null);
 	practiceEmpty = $state<string | null>(null);
+	practiceTotal = $state(0);
+	practiceDone = $state(0);
 
 	async practice(scope: 'today' | 'leeches' = 'today') {
 		if (this.loading) return;
@@ -195,8 +207,15 @@ class LearnState {
 				this.practiceEmpty = scope === 'leeches' ? 'No active leeches right now.' : "No weak words from today's session.";
 				return;
 			}
+			const hadPractice = this.practiceCount > 0;
 			this.practiceMode = true;
 			this.practiceScope = scope;
+			if (!hadPractice) {
+				this.practiceDone = 0;
+				this.practiceTotal = fresh.length;
+			} else {
+				this.practiceTotal = Math.max(this.practiceTotal, this.practiceDone + this.practiceCount) + fresh.length;
+			}
 			this.queue = [...fresh, ...this.queue];
 			this.done = false;
 			this.persist();
@@ -214,6 +233,8 @@ class LearnState {
 		this.practiceMode = false;
 		this.practiceScope = null;
 		this.practiceEmpty = null;
+		this.practiceTotal = 0;
+		this.practiceDone = 0;
 		this.afterChange();
 	}
 
@@ -245,7 +266,11 @@ class LearnState {
 		this.seq = saved.seq;
 		this.sessionId = saved.sessionId;
 		this.lastShown = saved.lastShown;
-		this.practiceMode = saved.queue.some((e) => e.isPractice);
+		const left = saved.queue.filter((e) => e.isPractice).length;
+		this.practiceMode = left > 0;
+		this.practiceScope = left > 0 ? (saved.practiceScope ?? null) : null;
+		this.practiceDone = left > 0 ? (saved.practiceDone ?? 0) : 0;
+		this.practiceTotal = left > 0 ? Math.max(saved.practiceTotal ?? left, this.practiceDone + left) : 0;
 	}
 
 	private persist() {
@@ -258,7 +283,10 @@ class LearnState {
 			shownCount: this.shownCount,
 			seq: this.seq,
 			sessionId: this.sessionId,
-			lastShown: $state.snapshot(this.lastShown)
+			lastShown: $state.snapshot(this.lastShown),
+			practiceScope: this.practiceScope,
+			practiceTotal: this.practiceTotal,
+			practiceDone: this.practiceDone
 		};
 		save(DECK_KEY, deck);
 	}
@@ -360,6 +388,8 @@ class LearnState {
 		if (!this.queue.some((e) => e.isPractice) && this.practiceMode) {
 			this.practiceMode = false;
 			this.practiceScope = null;
+			this.practiceTotal = 0;
+			this.practiceDone = 0;
 			this.done = visible.length === 0;
 		}
 	}
@@ -446,6 +476,7 @@ class LearnState {
 		if (graduates) {
 			this.queue = rest;
 			this.finishedThisSession++;
+			if (entry.isPractice) this.practiceDone++;
 		} else {
 			const score = res.score ?? 0;
 			const gap = p.correct ? Math.max(FIRST_GAP, Math.round(entry.gap * gapMultiplier(score))) : WRONG_GAP;
@@ -503,6 +534,8 @@ class LearnState {
 		this.practiceMode = false;
 		this.practiceScope = null;
 		this.practiceEmpty = null;
+		this.practiceTotal = 0;
+		this.practiceDone = 0;
 	}
 }
 
