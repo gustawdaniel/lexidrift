@@ -51,75 +51,54 @@
 
 <svelte:head><title>Learn · lexidrift</title></svelte:head>
 
-<div class="mb-4 flex flex-wrap items-center gap-x-2.5 gap-y-2 font-mono text-[12px] text-faint">
-	<span title="Answers today (all saved)">today {learn.today.answers} answers</span>
-	{#if accuracy !== null}<span>· {accuracy}% ok</span>{/if}
-	<span title="New words started today">· {learn.today.newWords} new</span>
-	<span title="Words reviewed or learned today (saved to the schedule)">· {learn.today.finished} scheduled</span>
-	<span title="Cards in the session queue">· queue {learn.queue.length}</span>
-	{#if learn.practiceMode}
-		<span class="text-accent-ink" title="Drill mode: does not change the schedule">· {learn.practiceScope === 'leeches' ? 'leeches' : 'drill'}</span>
-	{/if}
-	{#if learn.dueTotal}<span title="Reviews due">· {learn.dueTotal} due</span>{/if}
-	<span class="ml-auto flex flex-wrap items-center gap-1.5">
-		<button
-			type="button"
-			class="min-h-8 cursor-pointer rounded border border-line bg-panel px-2 py-1 text-[11px] text-muted hover:border-accent/60 hover:text-ink disabled:opacity-50 sm:min-h-0 sm:px-1.5 sm:py-0.5"
-			onclick={() => learn.practice('leeches')}
-			disabled={learn.loading}
-			title="Drill currently fragile hard words (automatically graduate once stability ≥ 14d or 3 clean reviews)"
-		>
-			leeches
-		</button>
-		{#each session.me?.learningLanguages ?? [] as l (l)}
-			<button
-				type="button"
-				class="inline-flex min-h-8 min-w-8 cursor-pointer items-center justify-center rounded-full px-1 py-0.5 transition-opacity sm:min-h-0 sm:min-w-0 {learn.focusLang === l ? 'ring-1 ring-accent bg-accent-soft' : learn.focusLang ? 'opacity-40 hover:opacity-80' : 'hover:bg-sunken'}"
-				aria-pressed={learn.focusLang === l}
-				title={learn.focusLang === l ? `Showing ${l.toUpperCase()} only — click to show all languages` : `Focus on ${l.toUpperCase()} only`}
-				onclick={() => learn.setFocusLang(l)}
-			>
-				<LangBadge lang={l} label={false} />
-			</button>
-		{/each}
-	</span>
-</div>
+<!-- nad kartą tylko jeden wąski pasek postępu (albo drill), żeby karta mieściła się nad klawiaturą -->
 {#if learn.practiceCount > 0}
 	{@const dp = learn.practiceProgress}
-	<!-- tryb drill: jedna linia, nie zmienia harmonogramu -->
-	<div class="mb-4 flex items-center gap-2 rounded-lg border border-accent-line bg-accent-soft px-3 py-1.5 font-mono text-[11px] text-accent-ink" title="Drill does not change today's word count or schedule">
+	<div class="mb-2.5 flex items-center gap-2 rounded-lg border border-accent-line bg-accent-soft px-2.5 py-1 font-mono text-[11px] text-accent-ink sm:mb-3" title="Drill does not change today's word count or schedule">
 		<strong class="font-sans text-xs">{learn.practiceScope === 'leeches' ? 'Leeches' : 'Drill'}</strong>
 		<div class="h-1.5 flex-1 overflow-hidden rounded-full bg-panel/70">
 			<div class="h-full rounded-full bg-accent transition-[width]" style="width:{dp.ratio * 100}%"></div>
 		</div>
-		<span>{dp.done}/{dp.total}</span>
+		<span class="tabular-nums">{dp.done}/{dp.total}</span>
 		<button type="button" class="btn h-6 px-2 text-[11px]" onclick={() => learn.exitPractice()}>Exit</button>
+	</div>
+{:else if learn.today.answers || learn.progress.total}
+	{@const pr = learn.progress}
+	{@const minRatio = Math.min(1, learn.today.minutes / Math.max(1, prefs.dailyMinutes))}
+	<div
+		class="mb-2.5 flex items-center gap-3 font-mono text-[11px] text-faint sm:mb-3"
+		title="Words: reviews due + new words for today. Time: minutes answering vs your daily goal (Settings)."
+	>
+		<div class="flex min-w-0 flex-1 items-center gap-1.5">
+			<div class="h-1.5 flex-1 overflow-hidden rounded-full bg-line">
+				<div class="h-full rounded-full {pr.ratio >= 1 ? 'bg-ok' : 'bg-accent'}" style="width:{pr.ratio * 100}%"></div>
+			</div>
+			<span class="shrink-0 tabular-nums">{pr.done}/{pr.total}</span>
+		</div>
+		<div class="flex w-24 shrink-0 items-center gap-1.5 sm:w-36">
+			<div class="h-1.5 flex-1 overflow-hidden rounded-full bg-line">
+				<div class="h-full rounded-full {minRatio >= 1 ? 'bg-ok' : 'bg-test'}" style="width:{minRatio * 100}%"></div>
+			</div>
+			<span class="shrink-0 tabular-nums {minRatio >= 1 ? 'text-ok' : ''}">{Math.round(learn.today.minutes)}/{prefs.dailyMinutes}m</span>
+		</div>
+		{#if learn.focusLang}
+			<button
+				type="button"
+				class="inline-flex shrink-0 cursor-pointer items-center gap-0.5 rounded-full bg-accent-soft px-1.5 py-0.5 text-[10px] text-accent-ink ring-1 ring-accent/50"
+				title="Showing {learn.focusLang.toUpperCase()} only — click to show all languages"
+				onclick={() => learn.setFocusLang(null)}
+			>
+				<LangBadge lang={learn.focusLang} label={false} /><span>×</span>
+			</button>
+		{/if}
 	</div>
 {/if}
 {#if learn.practiceEmpty}
-	<p class="mb-3 rounded-md border border-line bg-sunken px-3 py-1.5 text-xs text-muted">{learn.practiceEmpty}</p>
-{/if}
-
-<!-- postęp dnia: słowa (zaległe + nowe) i czas względem celu -->
-{#if learn.today.answers || learn.progress.total}
-	{@const pr = learn.progress}
-	{@const minRatio = Math.min(1, learn.today.minutes / Math.max(1, prefs.dailyMinutes))}
-	<div class="mb-4 space-y-1.5" title="Words: reviews due + new words for today. Time: minutes answering vs your daily goal (Settings).">
-		<div class="flex items-center gap-2 font-mono text-[11px] text-faint">
-			<span class="w-12">words</span>
-			<div class="h-1.5 flex-1 overflow-hidden rounded-full bg-line"><div class="h-full rounded-full {pr.ratio >= 1 ? 'bg-ok' : 'bg-accent'}" style="width:{pr.ratio * 100}%"></div></div>
-			<span class="w-20 text-right">{pr.done}/{pr.total}</span>
-		</div>
-		<div class="flex items-center gap-2 font-mono text-[11px] text-faint">
-			<span class="w-12">time</span>
-			<div class="h-1.5 flex-1 overflow-hidden rounded-full bg-line"><div class="h-full rounded-full {minRatio >= 1 ? 'bg-ok' : 'bg-test'}" style="width:{minRatio * 100}%"></div></div>
-			<span class="w-20 text-right">{Math.round(learn.today.minutes)}/{prefs.dailyMinutes} min</span>
-		</div>
-	</div>
+	<p class="mb-2.5 rounded-md border border-line bg-sunken px-3 py-1.5 text-xs text-muted">{learn.practiceEmpty}</p>
 {/if}
 
 {#if saveError}
-	<p class="mb-4 rounded-md border border-bad/40 bg-bad-soft px-3 py-2 text-sm text-bad">Could not save: {saveError}</p>
+	<p class="mb-3 rounded-md border border-bad/40 bg-bad-soft px-3 py-2 text-sm text-bad">Could not save: {saveError}</p>
 {/if}
 
 {#if learn.error}
@@ -129,7 +108,7 @@
 		<button class="btn mt-3" onclick={() => learn.fetchMore()}>Try again</button>
 	</div>
 {:else if entry}
-	<div class="rounded-xl border border-l-4 border-line bg-panel p-4 shadow-sm sm:p-5 {LANG_BORDER[entry.item.lang]}">
+	<div class="rounded-xl border border-l-4 border-line bg-panel p-3.5 shadow-sm sm:p-5 {LANG_BORDER[entry.item.lang]}">
 		{#key entry.key + ':' + entry.attempts + ':' + entry.mode}
 			{#if entry.mode === 'learn'}
 				<LearnCard definition={entry.item.definition} via={viaOf(entry)} mono={entry.item.explain?.mono ?? false} onlearned={(known) => learned(entry, known)} />
@@ -149,9 +128,6 @@
 			{/if}
 		{/key}
 	</div>
-	<div class="mt-3 flex justify-end">
-		<button class="text-xs text-faint hover:text-muted" onclick={() => entry && learn.skip(entry)}>skip for now</button>
-	</div>
 {:else if learn.loading}
 	<div class="h-80 animate-pulse rounded-xl border border-line bg-panel"></div>
 {:else}
@@ -169,3 +145,40 @@
 		</div>
 	</div>
 {/if}
+
+<!-- akcje i szczegółowe liczniki sesji pod kartą — nie zabierają miejsca nad klawiaturą -->
+<div class="mt-3 flex flex-wrap items-center gap-x-2 gap-y-1.5">
+	<button
+		type="button"
+		class="cursor-pointer rounded border border-line bg-panel px-2 py-0.5 font-mono text-[11px] text-muted hover:border-accent/60 hover:text-ink disabled:opacity-50"
+		onclick={() => learn.practice('leeches')}
+		disabled={learn.loading}
+		title="Drill currently fragile hard words (automatically graduate once stability ≥ 14d or 3 clean reviews)"
+	>
+		leeches
+	</button>
+	<span class="flex items-center gap-1">
+		{#each session.me?.learningLanguages ?? [] as l (l)}
+			<button
+				type="button"
+				class="inline-flex h-7 w-7 cursor-pointer items-center justify-center rounded-full transition-opacity sm:h-6 sm:w-6 {learn.focusLang === l ? 'ring-1 ring-accent bg-accent-soft' : learn.focusLang ? 'opacity-40 hover:opacity-80' : 'hover:bg-sunken'}"
+				aria-pressed={learn.focusLang === l}
+				title={learn.focusLang === l ? `Showing ${l.toUpperCase()} only — click to show all languages` : `Focus on ${l.toUpperCase()} only`}
+				onclick={() => learn.setFocusLang(l)}
+			>
+				<LangBadge lang={l} label={false} />
+			</button>
+		{/each}
+	</span>
+	{#if entry}
+		<button class="ml-auto text-xs text-faint hover:text-muted" onclick={() => entry && learn.skip(entry)}>skip for now</button>
+	{/if}
+</div>
+<div class="mt-2 flex flex-wrap items-center gap-x-2 gap-y-0.5 font-mono text-[11px] text-faint">
+	<span title="Answers today (all saved)">today {learn.today.answers}</span>
+	{#if accuracy !== null}<span>· {accuracy}% ok</span>{/if}
+	<span title="New words started today">· {learn.today.newWords} new</span>
+	<span title="Words reviewed or learned today (saved to the schedule)">· {learn.today.finished} scheduled</span>
+	<span title="Cards in the session queue">· queue {learn.queue.length}</span>
+	{#if learn.dueTotal}<span title="Reviews due">· {learn.dueTotal} due</span>{/if}
+</div>

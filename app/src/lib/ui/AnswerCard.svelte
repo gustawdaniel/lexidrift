@@ -416,7 +416,7 @@
 	}}
 />
 
-<article class="space-y-4">
+<article class="space-y-3 sm:space-y-4">
 	<div class="flex items-center justify-between gap-2">
 		<span class="label-caps">
 			{label}{#if mode === 'produce'} <LangBadge lang={definition.lang} label={false} />{/if}
@@ -436,24 +436,24 @@
 		<p class="rounded-md border border-bad/40 bg-bad-soft px-3 py-2 text-sm text-bad">Could not build the exercise: {loadError}</p>
 	{:else if mode === 'recognize'}
 		<div class="flex items-center gap-2">
-			<h2 class="text-3xl font-semibold tracking-tight">{definition.word}</h2>
+			<h2 class="text-2xl font-semibold tracking-tight sm:text-3xl">{definition.word}</h2>
 			<Speak lang={definition.lang} text={definition.word} />
 		</div>
 		{#if hints >= 1 && example}<p class="text-muted">{example[definition.lang]}</p>{/if}
 	{:else if mode === 'produce'}
 		{#if mono}
-			<p class="text-xl text-accent-ink">{target}</p>
+			<p class="text-lg text-accent-ink sm:text-xl">{target}</p>
 			{#if bridge && hints >= 2}<p class="text-muted">≈ {definition.translation[native]}</p>{/if}
 		{:else}
-			<p class="text-2xl text-accent-ink">{definition.translation[native]}</p>
+			<p class="text-xl text-accent-ink sm:text-2xl">{definition.translation[native]}</p>
 			<p class="text-muted">{definition.definition[native]}</p>
 		{/if}
 	{:else if mode === 'cloze' && cloze}
-		<p class="text-2xl leading-snug">{cloze.sentence}</p>
+		<p class="text-xl leading-snug sm:text-2xl">{cloze.sentence}</p>
 		{#if showTranslation}<p class="text-sm text-faint">{cloze.translation}</p>{/if}
 		{#if cloze.source === 'examples'}<p class="font-mono text-[11px] text-faint" title={cloze.aiError}>{fallbackLabel(cloze.aiError)}</p>{/if}
 	{:else if mode === 'chunk' && chunk}
-		<p class="text-2xl leading-snug">{chunk.gapped}</p>
+		<p class="text-xl leading-snug sm:text-2xl">{chunk.gapped}</p>
 		{#if showTranslation}<p class="text-sm text-faint">{chunk.translation}</p>{/if}
 		{#if chunkSource?.source === 'examples'}<p class="font-mono text-[11px] text-faint" title={chunkSource.aiError}>{fallbackLabel(chunkSource.aiError)}</p>{/if}
 	{/if}
