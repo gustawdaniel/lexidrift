@@ -86,22 +86,14 @@
 </div>
 {#if learn.practiceCount > 0}
 	{@const dp = learn.practiceProgress}
-	<div class="mb-4 space-y-2 rounded-lg border border-accent-line bg-accent-soft px-3 py-2.5 text-xs text-accent-ink">
-		<div class="flex flex-wrap items-center justify-between gap-2">
-			<span>
-				<strong>{learn.practiceScope === 'leeches' ? 'Leeches drill' : 'Drill mode'}</strong>
-				· {dp.done}/{dp.total} done ({dp.left} left)
-				<span class="text-muted"> — does not change today's word count or schedule</span>
-			</span>
-			<button type="button" class="btn h-7 px-2.5 text-xs" onclick={() => learn.exitPractice()}>Exit drill</button>
+	<!-- tryb drill: jedna linia, nie zmienia harmonogramu -->
+	<div class="mb-4 flex items-center gap-2 rounded-lg border border-accent-line bg-accent-soft px-3 py-1.5 font-mono text-[11px] text-accent-ink" title="Drill does not change today's word count or schedule">
+		<strong class="font-sans text-xs">{learn.practiceScope === 'leeches' ? 'Leeches' : 'Drill'}</strong>
+		<div class="h-1.5 flex-1 overflow-hidden rounded-full bg-panel/70">
+			<div class="h-full rounded-full bg-accent transition-[width]" style="width:{dp.ratio * 100}%"></div>
 		</div>
-		<div class="flex items-center gap-2 font-mono text-[11px] text-accent-ink">
-			<span class="w-12">drill</span>
-			<div class="h-1.5 flex-1 overflow-hidden rounded-full bg-panel/70">
-				<div class="h-full rounded-full bg-accent transition-[width]" style="width:{dp.ratio * 100}%"></div>
-			</div>
-			<span class="w-20 text-right">{dp.done}/{dp.total}</span>
-		</div>
+		<span>{dp.done}/{dp.total}</span>
+		<button type="button" class="btn h-6 px-2 text-[11px]" onclick={() => learn.exitPractice()}>Exit</button>
 	</div>
 {/if}
 {#if learn.practiceEmpty}
@@ -123,9 +115,6 @@
 			<div class="h-1.5 flex-1 overflow-hidden rounded-full bg-line"><div class="h-full rounded-full {minRatio >= 1 ? 'bg-ok' : 'bg-test'}" style="width:{minRatio * 100}%"></div></div>
 			<span class="w-20 text-right">{Math.round(learn.today.minutes)}/{prefs.dailyMinutes} min</span>
 		</div>
-		{#if pr.ratio >= 1 || minRatio >= 1}
-			<p class="text-xs text-ok">{pr.ratio >= 1 ? "Today's words are done." : 'Daily time goal reached.'} You can stop here — or keep going / drill weak words.</p>
-		{/if}
 	</div>
 {/if}
 
