@@ -127,14 +127,20 @@ class LearnState {
 	today = $state({ answers: 0, correct: 0, newWords: 0, finished: 0, minutes: 0 });
 	newLeft = $state(0);
 
-	// Postęp dnia w słowach: zrobione / (zrobione + zaległe + nowe do wprowadzenia + to, co jeszcze w kolejce).
-	// Słowo z kolejki, które już poszło do FSRS, ale jeszcze je doćwiczasz, liczy się jako niezrobione.
+	// Postęp dnia w słowach: zrobione / (zrobione + zaległe + nowe do wprowadzenia + doćwiczane).
+	// Nie-committed powtórki w kolejce są już policzone w dueTotal (nie dublujemy ich),
+	// natomiast nie-committed nowe słowa zostały odjęte od newLeft przez parametr pending.
 	get progress(): { done: number; total: number; ratio: number } {
 		const inQueueCommitted = this.queue.filter((e) => e.committed && !e.isPractice).length;
+		const inQueuePendingNew = this.queue.filter((e) => e.isNew && !e.committed && !e.isPractice).length;
 		const done = Math.max(0, this.today.finished - inQueueCommitted);
-		const remaining = this.dueTotal + this.newLeft + this.queue.filter((e) => !e.isPractice).length;
+		const remaining = this.dueTotal + this.newLeft + inQueuePendingNew + inQueueCommitted;
 		const total = done + remaining;
 		return { done, total, ratio: total ? done / total : 1 };
+	}
+
+	get practiceCount(): number {
+		return this.queue.filter((e) => e.isPractice).length;
 	}
 	private lastShown = $state<{ word: string; lang: string } | null>(null);
 	private shownCount = 0;
@@ -202,6 +208,15 @@ class LearnState {
 		}
 	}
 
+	// Wyjście z dogrywki (leeches / drill): usuwa tylko karty dogrywki i wraca do zwykłej kolejki dnia
+	exitPractice() {
+		this.queue = this.queue.filter((e) => !e.isPractice);
+		this.practiceMode = false;
+		this.practiceScope = null;
+		this.practiceEmpty = null;
+		this.afterChange();
+	}
+
 	// jeśli zakładka wisiała otwarta przez północ, czyścimy wczorajszą kolejkę i zaczynamy nowy dzień
 	rolloverIfNeeded(): boolean {
 		const today = dayKey();
@@ -230,6 +245,7 @@ class LearnState {
 		this.seq = saved.seq;
 		this.sessionId = saved.sessionId;
 		this.lastShown = saved.lastShown;
+		this.practiceMode = saved.queue.some((e) => e.isPractice);
 	}
 
 	private persist() {
@@ -422,6 +438,7 @@ class LearnState {
 		if (commit && !entry.committed) {
 			this.today.finished++;
 			if (entry.isNew) this.today.newWords++;
+			else this.dueTotal = Math.max(0, this.dueTotal - 1);
 		}
 		const rest = this.take(entry);
 

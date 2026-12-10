@@ -84,6 +84,16 @@
 		{/each}
 	</span>
 </div>
+{#if learn.practiceCount > 0}
+	<div class="mb-4 flex flex-wrap items-center justify-between gap-2 rounded-lg border border-accent-line bg-accent-soft px-3 py-2 text-xs text-accent-ink">
+		<span>
+			<strong>{learn.practiceScope === 'leeches' ? 'Leeches drill' : 'Drill mode'}</strong>
+			· {learn.practiceCount} {learn.practiceCount === 1 ? 'card' : 'cards'} left
+			<span class="text-muted"> — does not change today's word count or schedule</span>
+		</span>
+		<button type="button" class="btn h-7 px-2.5 text-xs" onclick={() => learn.exitPractice()}>Exit drill</button>
+	</div>
+{/if}
 {#if learn.practiceEmpty}
 	<p class="mb-3 rounded-md border border-line bg-sunken px-3 py-1.5 text-xs text-muted">{learn.practiceEmpty}</p>
 {/if}
