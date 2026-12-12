@@ -178,8 +178,15 @@
 		// pora dnia: amplituda i szczyt z (sin, cos)
 		const bs = fit.coefs.find((c) => c.name.endsWith('(sin)'))!;
 		const bc = fit.coefs.find((c) => c.name.endsWith('(cos)'))!;
-		const amp = Math.hypot(bs.beta, bc.beta);
-		const peak = ((Math.atan2(bs.beta, bc.beta) / (2 * Math.PI)) * 24 + 24) % 24;
+		// efekt tylko w godzinach, w których faktycznie się uczysz (sinusoida poza danymi to ekstrapolacja)
+		const hourN = new Map<number, number>();
+		for (const a of rows) hourN.set(new Date(a.t).getHours(), (hourN.get(new Date(a.t).getHours()) ?? 0) + 1);
+		const hours = [...hourN].filter(([, n]) => n >= 20).map(([h]) => h);
+		const effect = (h: number) => bs.beta * Math.sin((2 * Math.PI * h) / 24) + bc.beta * Math.cos((2 * Math.PI * h) / 24);
+		const bestH = hours.length ? hours.reduce((a, b) => (effect(b) > effect(a) ? b : a)) : 0;
+		const worstH = hours.length ? hours.reduce((a, b) => (effect(b) < effect(a) ? b : a)) : 0;
+		const amp = effect(bestH) - effect(worstH);
+		const peak = bestH;
 		const iS = cols.findIndex((c) => c.name.endsWith('(sin)'));
 		const iC = cols.findIndex((c) => c.name.endsWith('(cos)'));
 		// test łączny sin+cos (Wald, 2 st. swobody): χ² = bᵀ Σ⁻¹ b
@@ -187,7 +194,7 @@
 		const det = a11 * a22 - a12 * a12;
 		const chi2 = det > 0 ? (a22 * bs.beta ** 2 - 2 * a12 * bs.beta * bc.beta + a11 * bc.beta ** 2) / det : 0;
 		const pCirc = Math.exp(-chi2 / 2); // χ²(2): P(X > x) = e^{-x/2}
-		return { fit, circadian: { amp, peak, p: pCirc }, rows: rows.length };
+		return { fit, circadian: { amp, peak, worst: worstH, p: pCirc, hours: hours.length }, rows: rows.length };
 	});
 	const forest = $derived(regression ? regression.fit.coefs.filter((c) => c.name !== '(intercept)' && !c.name.startsWith('time of day')) : []);
 	const OR_MIN = 0.1;
@@ -212,6 +219,18 @@
 		}
 		const worst = fitRows.filter((r) => r.fit.k !== null && significant(r.fit) && (kReal(r.fit) || epsReal(r.fit))).sort((a, b) => fitR(a.fit, 1, 1, decay) - fitR(b.fit, 1, 1, decay))[0];
 		if (worst) out.push({ tag: 'weakest link', tone: 'warn', text: `${worst.label}: at the planned interval you recall ~${pc(fitR(worst.fit, 1, 1, decay))} instead of 90% (${verdict(worst.fit).text}).` });
+		if (regression) {
+			const c = regression.fit.coefs;
+			const fsrs = c.find((x) => x.name.startsWith('FSRS'));
+			const strongest = c.filter((x) => x.name !== '(intercept)' && !x.name.startsWith('FSRS') && !x.name.startsWith('time of day') && x.p < 0.05)
+				.sort((a, b) => Math.abs(Math.log(b.or)) - Math.abs(Math.log(a.or)))[0];
+			const fatigue = c.find((x) => x.name.startsWith('fatigue'));
+			const parts: string[] = [];
+			if (strongest) parts.push(`strongest adjusted effect: ${strongest.name} (odds ×${strongest.or.toFixed(2)}, CI ${strongest.lo.toFixed(2)}–${strongest.hi.toFixed(2)})`);
+			if (fatigue && fatigue.p >= 0.05) parts.push(`no fatigue effect once other factors are controlled (×${fatigue.or.toFixed(2)} per doubling, p ${pFmt(fatigue.p)})`);
+			if (fsrs) parts.push(`FSRS ranking slope ${fsrs.or.toFixed(2)} (${fsrs.lo > 1 ? 'your recall depends on R more steeply than FSRS assumes' : fsrs.hi < 1 ? 'FSRS is overconfident in its ranking' : 'well calibrated'})`);
+			if (parts.length) out.push({ tag: 'multivariate', tone: 'info', text: parts.join(' · ') + '.' });
+		}
 		if (wrong.length >= 10) {
 			const top = [...ERR].sort((a, b) => errShare[b.key] - errShare[a.key])[0];
 			out.push({ tag: 'error anatomy', tone: 'info', text: `${pc(errShare[top.key])} of your mistakes are “${top.label}” (n = ${wrong.length}). ${errShare.typo > 0.2 ? 'Many are near-misses — knowledge is there, precision is not.' : ''}` });
@@ -400,29 +419,29 @@
 				<p class="mb-3 font-mono text-[11px] text-faint">n = {f.n} answers · AUC {f.auc.toFixed(3)} · McFadden R² {f.mcfadden.toFixed(3)} · ridge 0.5</p>
 				<div class="space-y-1 font-mono text-[11px]">
 					<div class="flex items-center gap-2 text-faint">
-						<span class="w-64 shrink-0"></span>
+						<span class="w-56 shrink-0"></span>
 						<div class="relative h-3 flex-1">
 							{#each [0.1, 0.25, 0.5, 1, 2, 4, 10] as t (t)}
 								<span class="absolute -translate-x-1/2" style="left:{orX(t)}%">{t}</span>
 							{/each}
 						</div>
-						<span class="w-40 shrink-0"></span>
+						<span class="w-60 shrink-0"></span>
 					</div>
 					{#each forest as c (c.name)}
 						<div class="flex items-center gap-2" title="β = {c.beta.toFixed(3)} ± {(1.96 * c.se).toFixed(3)}, p = {pFmt(c.p)}">
-							<span class="w-64 shrink-0 truncate text-muted">{c.name}</span>
+							<span class="w-56 shrink-0 truncate text-muted">{c.name}</span>
 							<div class="relative h-4 flex-1 rounded-sm bg-sunken">
 								<div class="absolute top-0 h-full w-px bg-line" style="left:{orX(1)}%"></div>
 								<div class="absolute top-1/2 h-0.5 -translate-y-1/2 rounded" style="left:{orX(c.lo)}%;width:{Math.max(0.5, orX(c.hi) - orX(c.lo))}%;background:{sig(c) ? (c.or > 1 ? 'var(--viz-pos)' : 'var(--viz-neg)') : 'var(--viz-axis)'}"></div>
 								<div class="absolute top-1/2 h-2.5 w-2.5 -translate-x-1/2 -translate-y-1/2 rounded-full border-2 border-panel" style="left:{orX(c.or)}%;background:{sig(c) ? (c.or > 1 ? 'var(--viz-pos)' : 'var(--viz-neg)') : 'var(--viz-axis)'}"></div>
 							</div>
-							<span class="w-40 shrink-0 {sig(c) ? 'text-ink' : 'text-faint'}">OR {c.or.toFixed(2)} [{c.lo.toFixed(2)}–{c.hi.toFixed(2)}] p {pFmt(c.p)}</span>
+							<span class="w-60 shrink-0 whitespace-nowrap {sig(c) ? 'text-ink' : 'text-faint'}">OR {c.or.toFixed(2)} [{c.lo.toFixed(2)}–{c.hi.toFixed(2)}] p {pFmt(c.p)}</span>
 						</div>
 					{/each}
 					<div class="flex items-center gap-2 pt-1">
-						<span class="w-64 shrink-0 text-muted">time of day (sin+cos, joint)</span>
+						<span class="w-56 shrink-0 text-muted">time of day (sin+cos, joint)</span>
 						<span class="{regression.circadian.p < 0.05 ? 'text-ink' : 'text-faint'}">
-							peak ≈ {Math.round(regression.circadian.peak)}:00 · amplitude ×{Math.exp(regression.circadian.amp).toFixed(2)} odds · joint Wald p {pFmt(regression.circadian.p)}{regression.circadian.p >= 0.05 ? ' — no detectable daily rhythm once other factors are controlled' : ''}
+							best {regression.circadian.peak}:00 vs worst {regression.circadian.worst}:00 (among {regression.circadian.hours} hours you study, ≥20 answers) · odds ×{Math.exp(regression.circadian.amp).toFixed(2)} · joint Wald p {pFmt(regression.circadian.p)}{regression.circadian.p >= 0.05 ? ' — no detectable daily rhythm once other factors are controlled' : ''}
 						</span>
 					</div>
 				</div>

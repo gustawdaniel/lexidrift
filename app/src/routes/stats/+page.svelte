@@ -136,16 +136,9 @@
 			});
 		}
 
-		// 4) Efekt pętli (różnica między 1. próbą a ogólną trafnością lub spadek przy próbie 4+)
-		const att4 = data.byAttempt.find((a) => a.label === '4');
-		const att2 = data.byAttempt.find((a) => a.label === '2');
-		if (att4 && att2 && att4.n >= 15 && att4.accuracy !== null && att2.accuracy !== null && att4.accuracy < att2.accuracy - 0.05) {
-			out.push({
-				tone: 'bad',
-				tag: 'leech loop',
-				text: `Accuracy drops on 4th+ in-session attempts (${pc(att4.accuracy)} vs ${pc(att2.accuracy)} on 2nd) — stubborn cards are causing guessing loops.`
-			});
-		}
+		// (usunięte 2026-12-12) sygnał "leech loop" porównywał trafność 2. i 4. próby między RÓŻNYMI słowami — do 4. próby
+		// dochodzą tylko trudne słowa (efekt selekcji); model wielowymiarowy w Memory science pokazuje, że ta sama
+		// odpowiedź w kolejnej próbie jest częściej poprawna.
 
 		return out;
 	});
@@ -392,7 +385,7 @@
 			</Panel>
 			<Panel
 				title="accuracy by attempt in session"
-				hint="1 = first time the word was asked in that session"
+				hint="1 = first time the word was asked in that session · caution: later attempts contain only the words you missed (selection bias) — for the within-word effect see the multivariate model in Memory science"
 				guide={{
 					why: 'Reveals whether repeating a card in-session actually teaches it or puts you into a guessing loop.',
 					read: 'Healthy shape: climbs from attempt 1 → 2 → 3. A dip at attempt 4+ means stubborn leeches or ambiguous prompts.',

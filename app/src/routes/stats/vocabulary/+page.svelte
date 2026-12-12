@@ -493,7 +493,7 @@
 	<!-- 2. Dynamika wzrostu słownictwa i masy pamięci -->
 	<Panel
 		title="vocabulary growth & memory dynamics"
-		hint="switch between cumulative words acquired, total memory mass ΣS (word-days), daily net stability ΔS, and daily accuracy"
+		hint="expected words recalled now (ΣR) and after 30 days without review (ΣR+30d), both reconstructed from the stability after every review · total memory mass ΣS (word-days) · daily net ΔS · daily accuracy"
 		guide={{
 			why: 'Tracks memory, not input: how many words you would actually recall (ΣR), how many would survive a month without any review (ΣR+30d), and total durable memory (ΣS).',
 			read: 'ΣR goes down between sessions as you forget and up when you review — the honest version of a word count. ΣR+30d rewards depth (each word ≤ 1, unlike ΣS whose few mature words dominate). ΣS should bend upward as intervals compound; daily net ΔS < 0 means lapses outweighed gains.',
