@@ -5,19 +5,12 @@
 	import { stats } from '#lib/stats/state.svelte.js';
 	import Panel from '#lib/ui/stats/Panel.svelte';
 	import VocabGrid, { type GridCell } from '#lib/ui/viz/VocabGrid.svelte';
-	import StackedBars, { type StackItem, type StackSegment } from '#lib/ui/viz/StackedBars.svelte';
+	import { GRADIENT_CSS, LEGEND_TICKS, stabilityColor } from '#lib/stats/colormap.js';
 	import LineChart, { type Series } from '#lib/ui/viz/LineChart.svelte';
 
-	// Mapa słownictwa: każde słowo listy frekwencyjnej jako kwadracik w kolejności rang, kolor = utrwalenie.
-	const STAGES = [
-		{ key: 'fragile', label: 'fragile (<1d)', color: 'var(--stage-fragile)', max: 1 },
-		{ key: 'young', label: 'young (1–3d)', color: 'var(--stage-young)', max: 3 },
-		{ key: 'growing', label: 'growing (3–7d)', color: 'var(--stage-growing)', max: 7 },
-		{ key: 'strong', label: 'strong (7–21d)', color: 'var(--stage-strong)', max: 21 },
-		{ key: 'mature', label: 'mature (21d+)', color: 'var(--stage-mature)', max: Infinity }
-	] as const;
-	const NOT_STARTED = { key: 'none', label: 'not started', color: 'var(--viz-mid)' };
-	const stageOf = (S: number) => STAGES.find((s) => S < s.max) ?? STAGES[STAGES.length - 1];
+	// Mapa słownictwa: każde słowo listy frekwencyjnej jako kwadracik w kolejności rang.
+	// Kolor = stabilność pamięci S na ciągłej skali (viridis, logarytmiczna funkcja ściskająca — colormap.ts).
+	const NOT_STARTED = 'var(--viz-mid)';
 
 	let limit = $state(1000);
 	let lists = $state<Record<string, string[]>>({});
@@ -77,13 +70,12 @@
 			const rank = i + 1;
 			const word = words[i] ?? null;
 			const card = cards.get(rank);
-			if (!card) return { rank, word, color: NOT_STARTED.color, detail: `#${rank} ${word ?? ''} — not started`, href: word ? wordUrl(lang, word) : undefined };
-			const st = stageOf(card.S);
+			if (!card) return { rank, word, color: NOT_STARTED, detail: `#${rank} ${word ?? ''} — not started`, href: word ? wordUrl(lang, word) : undefined };
 			return {
 				rank,
 				word: card.word,
-				color: st.color,
-				detail: `#${rank} ${card.word} — ${st.label} · S ${days(card.S)}${card.R !== null ? ` · recall now ${pc(card.R)}` : ''} · ${card.reps} reps`,
+				color: stabilityColor(card.S),
+				detail: `#${rank} ${card.word} — stability ${days(card.S)}${card.R !== null ? ` · recall now ${pc(card.R)}` : ''} · ${card.reps} reps`,
 				href: wordUrl(lang, card.word)
 			};
 		});
@@ -113,16 +105,13 @@
 		[1001, 3000],
 		[3001, 10000]
 	];
-	const segments: StackSegment[] = [...STAGES.map((s) => ({ key: s.key, label: s.label, color: s.color })), NOT_STARTED];
-	function bandItems(lang: string): StackItem[] {
+	// pasmo = rząd słów posortowanych od najsilniejszej pamięci; każde w kolorze swojej stabilności, nierozpoczęte na końcu
+	function bandStrips(lang: string) {
 		const cards = [...(cardsByLang.get(lang)?.values() ?? [])];
 		return BANDS.filter(([lo]) => lo <= limit).map(([lo, hi]) => {
 			const top = Math.min(hi, limit);
-			const values: Record<string, number> = Object.fromEntries(segments.map((s) => [s.key, 0]));
-			const inBand = cards.filter((c) => c.rank! >= lo && c.rank! <= top);
-			for (const c of inBand) values[stageOf(c.S).key]++;
-			values.none = top - lo + 1 - inBand.length;
-			return { label: `${lo}–${top}`, values, note: `${inBand.length}/${top - lo + 1}` };
+			const inBand = cards.filter((c) => c.rank! >= lo && c.rank! <= top).sort((a, b) => b.S - a.S);
+			return { label: `${lo}–${top}`, total: top - lo + 1, cards: inBand };
 		});
 	}
 </script>
@@ -141,10 +130,14 @@
 		{/each}
 		<span class="text-faint">words of each frequency list (OpenSubtitles — spoken language)</span>
 	</div>
-	<div class="flex flex-wrap gap-x-3 gap-y-1 font-mono text-[11px] text-muted">
-		{#each [...STAGES, NOT_STARTED] as s (s.key)}
-			<span class="inline-flex items-center gap-1"><span class="inline-block h-2.5 w-2.5 rounded-sm" style="background:{s.color}"></span>{s.label}</span>
-		{/each}
+	<div class="max-w-md font-mono text-[10px] text-muted">
+		<div class="mb-1 flex items-center justify-between"><span>memory stability S (log-squashed)</span><span class="inline-flex items-center gap-1"><span class="inline-block h-2.5 w-2.5 rounded-sm" style="background:{NOT_STARTED}"></span>not started</span></div>
+		<div class="h-2.5 rounded-sm" style="background:{GRADIENT_CSS}"></div>
+		<div class="relative h-3">
+			{#each LEGEND_TICKS as t (t.label)}
+				<span class="absolute -translate-x-1/2" style="left:{t.at * 100}%">{t.label}</span>
+			{/each}
+		</div>
 	</div>
 	{#if error}<p class="rounded-md border border-bad/40 bg-bad-soft px-3 py-2 text-sm text-bad">{error}</p>{/if}
 
@@ -184,7 +177,20 @@
 				<p class="mt-4 mb-2 font-mono text-[11px] text-faint">every word of the list, in frequency order</p>
 				<VocabGrid cells={cellsFor(l)} />
 				<p class="mt-4 mb-2 font-mono text-[11px] text-faint">by frequency band (log scale: each band ~3× wider than the previous)</p>
-				<StackedBars items={bandItems(l)} segments={segments} orientation="horizontal" normalized={true} format={(v) => String(Math.round(v))} />
+				<div class="space-y-1.5">
+					{#each bandStrips(l) as b (b.label)}
+						<div class="flex items-center gap-2 font-mono text-[10px] text-faint">
+							<span class="w-20 shrink-0 text-right">{b.label}</span>
+							<svg viewBox="0 0 {b.total} 1" preserveAspectRatio="none" class="h-3 flex-1 overflow-hidden rounded-sm" role="img" aria-label="words {b.label} by stability">
+								<rect x="0" y="0" width={b.total} height="1" fill={NOT_STARTED} />
+								{#each b.cards as c, i (c.wi)}
+									<rect x={i} y="0" width="1.02" height="1" fill={stabilityColor(c.S)}><title>#{c.rank} {c.word} — stability {days(c.S)}</title></rect>
+								{/each}
+							</svg>
+							<span class="w-16 shrink-0">{b.cards.length}/{b.total}</span>
+						</div>
+					{/each}
+				</div>
 			{:else}
 				<div class="h-40 animate-pulse rounded-md bg-sunken"></div>
 			{/if}
