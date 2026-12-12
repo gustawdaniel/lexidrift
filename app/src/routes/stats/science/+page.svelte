@@ -94,7 +94,7 @@
 
 	// ---------- 3. sieć pomyłek ----------
 	const W = 720;
-	const H = 440;
+	const H = 380;
 	const edges = $derived(confusionEdges(answers).slice(0, 40));
 	const graph = $derived.by(() => {
 		const nodes = [...new Set(edges.flatMap((e) => [e.a, e.b]))];

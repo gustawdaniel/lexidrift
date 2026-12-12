@@ -223,10 +223,9 @@ export function forceLayout(nodes: number[], edges: Edge[], aspect = 1.6, iterat
 	});
 	const totalW = Math.max(...placed.map((p) => p.x + p.s));
 	const totalH = y + rowH;
-	// skala zachowująca proporcje płótna
-	const scale = Math.min(1 / totalW, aspect / totalH);
-	const offX = (1 - totalW * scale) / 2;
-	const offY = (1 - (totalH * scale) / aspect) / 2;
+	// każda oś skalowana osobno: graf wypełnia całe płótno (bez pustych pasów nad i pod)
+	const sx = 1 / totalW;
+	const sy = 1 / totalH;
 	const out: NodePos[] = [];
 	for (const p of placed) {
 		const sub = layoutComponent(p.comp, edges.filter((e) => p.comp.includes(e.a)), iterations);
@@ -234,8 +233,8 @@ export function forceLayout(nodes: number[], edges: Edge[], aspect = 1.6, iterat
 		for (const n of sub) {
 			out.push({
 				...n,
-				x: offX + (p.x + p.s * (pad + (1 - 2 * pad) * n.x)) * scale,
-				y: offY + ((p.y + p.s * (pad + (1 - 2 * pad) * n.y)) * scale) / aspect
+				x: 0.03 + 0.94 * (p.x + p.s * (pad + (1 - 2 * pad) * n.x)) * sx,
+				y: 0.06 + 0.9 * (p.y + p.s * (pad + (1 - 2 * pad) * n.y)) * sy
 			});
 		}
 	}
