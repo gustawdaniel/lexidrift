@@ -63,6 +63,11 @@ godziny, tylko gdy coś zostało na dziś. iOS: push działa tylko w zainstalowa
   wywala `pnpm install --frozen-lockfile` w CI.
 - `video` (Rust) potrzebuje `ca-certificates` w obrazie (sentry → reqwest + rustls).
 - Baza: Atlas `cluster0.a938x`, baza **`lexi_drift`**. Baza `lang` na tym klastrze to stary projekt xue — nie lexidrift.
+- Listy frekwencyjne (`words`): OpenSubtitles 2018 (hermitdave/FrequencyWords, 50k/język, CC BY-SA 4.0 — wymaga atrybucji),
+  import `api/scripts/import-frequency-lists.ts`. Niemiecki: pisownia odtworzona (rzeczowniki wielką literą), sie/Sie osobno.
+  Rangi w `definitions` i `srs_cards` muszą się zgadzać z `words` — skrypt je przelicza.
+- Wszystkie odwołania w bazie to ObjectId (także `srs_cards.definitionId` od 2026-12-12) — nie zapisuj ID jako stringów.
+- Skrypty naprawcze danych (`api/scripts/`) zawsze robią kopię do `backup/` przed zmianą.
 - FSRS (ts-fsrs) liczy dni w dół do pełnych dób — R liczymy sami z ułamkowych dni (`api/src/v2/srs.ts`).
 - Wszystkie wyniki AI są cache'owane w `ai_exercises`; nie generuj ćwiczeń bez sprawdzenia cache.
 
