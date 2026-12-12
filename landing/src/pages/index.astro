@@ -7,6 +7,7 @@ import Lines from '../components/viz/Lines.astro';
 import Strips from '../components/viz/Strips.astro';
 import DivBars from '../components/viz/DivBars.astro';
 import Matrix from '../components/viz/Matrix.astro';
+import ScienceSection from '../components/ScienceSection.astro';
 import * as demo from '../lib/demo';
 
 const pct = (v: number) => `${Math.round(v * 100)}%`;
@@ -63,6 +64,8 @@ const faqs = [
 	{ q: 'Do I need a microphone?', a: 'No, typing works everywhere. Voice answers are optional and use the speech recognition built into Chrome and Safari.' },
 	{ q: 'Which algorithm schedules the reviews?', a: 'FSRS (the open-source scheduler also used by Anki) decides on which day a word returns. Within a session a separate position-based spacing decides how many cards later a word comes back.' },
 	{ q: 'What happens to my answers?', a: 'Every answer is stored with your account so the schedule and your statistics can be computed. You can export all of them as CSV or JSON from the stats page.' },
+	{ q: 'How are new words chosen?', a: 'By a Bayesian model of your vocabulary and Information-Directed Sampling: each word is weighed by how useful it is to learn (how often it is spoken × the chance you do not know it yet) against how much its answer tells the model. If you probably know a word already, it arrives as a single quick check instead of a full lesson. Details on the methods page.' },
+	{ q: 'What corpus are the words ranked by?', a: 'OpenSubtitles 2018 — film and TV subtitles, the closest large corpus to everyday spoken language (frequency lists by Hermit Dave, CC BY-SA 4.0).' },
 	{ q: 'Is it open source?', a: 'Yes, the whole project is on GitHub.' }
 ];
 
@@ -138,6 +141,9 @@ const faqs = [
 				</div>
 			</div>
 		</section>
+
+		<!-- co wyróżnia + modele -->
+		<ScienceSection />
 
 		<!-- jak działa sesja -->
 		<section id="how" class="mx-auto max-w-6xl scroll-mt-16 px-5 py-20">

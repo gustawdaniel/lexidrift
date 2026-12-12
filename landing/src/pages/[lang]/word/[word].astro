@@ -35,6 +35,8 @@ const meaning = def.translation.en && lang !== 'en' ? def.translation.en : null;
 const others = LANG_ORDER.filter((l) => l !== lang && def.translation[l]);
 const path = wordPath(lang, def.word);
 const APP = 'https://app.lexidrift.com';
+// historia nauki tego słowa w aplikacji (sesja jest tylko w app.lexidrift.com — tam niezalogowany zobaczy logowanie)
+const historyUrl = `${APP}/stats/word?lang=${encodeURIComponent(lang)}&w=${encodeURIComponent(def.word)}`;
 
 const title = `${def.word} — ${name} word: meaning${meaning ? ` "${meaning}"` : ''}, translations & examples | Lexidrift`;
 // opis w wynikach wyszukiwania: znaczenie + pierwsze zdanie definicji, do ~160 znaków
@@ -82,6 +84,10 @@ const jsonLd = {
 				<p class="font-mono text-xs tracking-wider text-ld-accent uppercase">{LANG_FLAG[lang]} {name}{pos ? ` · ${pos}` : ''} · #{def.rank} most frequent</p>
 				<h1 class="mt-3 text-5xl font-semibold tracking-tight" lang={lang}>{def.word}</h1>
 				{meaning && <p class="mt-3 text-2xl text-ld-muted">{meaning}</p>}
+				<a href={historyUrl} class="mt-5 inline-flex items-center gap-2 rounded-md border border-ld-line bg-ld-panel px-3.5 py-2 text-sm font-medium hover:border-ld-accent" data-umami-event="Word history" data-umami-event-place="word-header">
+					<svg viewBox="0 0 16 16" class="h-4 w-4 text-ld-accent" aria-hidden="true"><path d="M1 13 L5 7 L8 10 L12 3 L15 6" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" /></svg>
+					Your history with this word
+				</a>
 			</header>
 
 			{others.length > 0 && (
@@ -155,6 +161,7 @@ const jsonLd = {
 					Lexidrift teaches the most frequent {name} words in context: you type or say the answer, and spaced repetition brings each word back right before you would forget it. Free.
 				</p>
 				<a href={APP} class="mt-5 inline-block rounded-md bg-ld-accent px-5 py-2.5 font-medium text-ld-on-accent hover:opacity-90" data-umami-event="App" data-umami-event-place="word-page">Learn {name} words</a>
+				<a href={historyUrl} class="mt-5 ml-3 inline-block text-sm font-medium text-ld-muted hover:text-ld-ink" data-umami-event="Word history" data-umami-event-place="word-cta">Already learning? See your memory curve for <span lang={lang}>{def.word}</span> →</a>
 			</section>
 
 			<nav class="mt-10 flex items-center justify-between gap-4 font-mono text-sm" aria-label="Previous and next word">

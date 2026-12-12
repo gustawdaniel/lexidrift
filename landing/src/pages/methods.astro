@@ -1,0 +1,210 @@
+---
+// Metody: pełny opis modeli używanych w aplikacji (dla ciekawych i dla recenzentów). Wzory zgodne z kodem w api/ i app/.
+import Layout from '../layouts/Layout.astro';
+import SiteHeader from '../components/SiteHeader.astro';
+import SiteFooter from '../components/SiteFooter.astro';
+
+const GITHUB = 'https://github.com/gustawdaniel/lexidrift';
+const APP = 'https://app.lexidrift.com';
+
+const toc = [
+	['corpus', 'What to learn: spoken-language frequency'],
+	['grading', 'Grading without self-assessment'],
+	['scheduling', 'Scheduling: FSRS-6, two time scales'],
+	['vocabulary', 'Estimating what you already know'],
+	['ids', 'Choosing the next word: Information-Directed Sampling'],
+	['forgetting', 'Your personal forgetting law'],
+	['word', 'Per-word difficulty with shrinkage'],
+	['multivariate', 'What drives recall: a multivariate model'],
+	['progress', 'Measuring progress honestly'],
+	['ai', 'AI exercises that are checked, not trusted'],
+	['principles', 'Principles']
+];
+---
+
+<Layout title="Methods — the models behind Lexidrift" description="How Lexidrift decides what you learn and measures your memory: FSRS-6 spaced repetition, automatic grading, a Bayesian vocabulary model, Information-Directed Sampling, personal forgetting laws, multivariate recall models." path="/methods/">
+	<div class="min-h-screen bg-ld-bg font-sans text-ld-ink antialiased">
+		<SiteHeader />
+		<main class="mx-auto max-w-3xl px-5 py-14">
+			<p class="font-mono text-[11px] tracking-wider text-ld-accent uppercase">methods</p>
+			<h1 class="mt-3 text-4xl font-semibold tracking-tight sm:text-5xl">The models behind Lexidrift</h1>
+			<p class="mt-5 text-lg text-ld-muted">
+				Lexidrift treats learning vocabulary as a measurement problem. Each answer is data; each decision — which word, which exercise, which day — comes from a probability model of your memory, and every statistic is shown with its uncertainty. This page describes those models. The implementation is open source, so every formula here can be checked against <a href={GITHUB} class="text-ld-accent hover:underline">the code</a>.
+			</p>
+
+			<nav class="mt-10 rounded-xl border border-ld-line bg-ld-panel p-5" aria-label="Contents">
+				<ol class="grid gap-1.5 font-mono text-sm sm:grid-cols-2">
+					{toc.map(([id, t], i) => <li><a href={`#${id}`} class="text-ld-muted hover:text-ld-accent"><span class="text-ld-faint">{String(i + 1).padStart(2, '0')}</span> {t}</a></li>)}
+				</ol>
+			</nav>
+
+			<article class="methods mt-14 space-y-16">
+				<section id="corpus">
+					<h2>1 · What to learn: spoken-language frequency</h2>
+					<p>
+						Words are ranked by how often they occur in film and TV subtitles (OpenSubtitles 2018, 50,000 words per language). Subtitles are the closest large corpus to everyday speech, and the aim is to speak and to understand people — not to read newspapers. Frequency follows Zipf's law, roughly <span class="math">f(r) ∝ 1/r</span>: the top 1,000 words cover most of what you hear, so the order in which you meet words matters a great deal.
+					</p>
+					<p>German capitalisation is restored (nouns are capitalised; a verb/noun pair like essen/Essen is learned once), English contractions are rebuilt from tokenisation fragments.</p>
+				</section>
+
+				<section id="grading">
+					<h2>2 · Grading without self-assessment</h2>
+					<p>
+						Self-grading (“Again / Hard / Good / Easy”) is noisy and biased: people are poor judges of how well they know something. Lexidrift never asks. You type or say the answer and the score is computed:
+					</p>
+					<pre>score = correct × (1 − 0.7 · hints) × speed(t / t̃)</pre>
+					<p>
+						where <span class="math">t̃</span> is <em>your own</em> median time for that exercise type, per character of the answer — so a long Russian word is not penalised against a short English one, and a slow typist is compared only with themselves. The score maps to an FSRS rating. Wrong answers are classified automatically: blank, typo (edit distance), wrong form of the right word, confusion with another word you are learning, a different word, or a wrong meaning.
+					</p>
+				</section>
+
+				<section id="scheduling">
+					<h2>3 · Scheduling: FSRS-6, two time scales</h2>
+					<p>Across days, reviews are scheduled by FSRS-6, the open-source scheduler also used by Anki. Each word has a stability <span class="math">S</span> (days until recall falls to 90%) and a difficulty <span class="math">D</span>. Recall decays as a power law:</p>
+					<pre>R(t, S) = (1 + f · t / S)^(−d),   f = 0.9^(−1/d) − 1</pre>
+					<p>
+						A power law, not an exponential: it is what you get when many memories with different exponential rates are averaged — and it matches real data better. Elapsed time is counted in fractional days (the reference implementation rounds down to whole days, which matters for words reviewed several times within one day).
+					</p>
+					<p>
+						Within a session a second, position-based scheduler takes over: a missed word returns two cards later, then further, until it sticks. Those in-session answers are practice — they do not move the long-term schedule, and every statistic keeps them apart from scheduled reviews.
+					</p>
+				</section>
+
+				<section id="vocabulary">
+					<h2>4 · Estimating what you already know</h2>
+					<p>An adult learner already knows some words. Lexidrift models the probability that you know the word at frequency rank <span class="math">r</span> as logistic in log-rank:</p>
+					<pre>P(know | r) = 1 / (1 + exp(β · (ln r − ln θ)))</pre>
+					<p>
+						<span class="math">θ</span> is the rank at which you know half the words (the size of your vocabulary), <span class="math">β</span> how sharp the edge is. The posterior over <span class="math">(θ, β)</span> is computed exactly on a grid. Evidence enters through an explicit measurement model — what we observe is not knowledge itself but an answer that depends on it:
+					</p>
+					<pre>P(correct | knew) = a,   P(correct | did not know) = b
+quick check:            a = 0.95, b = 0.05   (strong evidence)
+first review after ≥1d: a = 0.88, b = 0.50   (weak evidence — learned words are often recalled anyway)</pre>
+					<p>The app shows what was observed and what is modelled separately, with credible intervals, and says where the evidence ends and extrapolation begins.</p>
+				</section>
+
+				<section id="ids">
+					<h2>5 · Choosing the next word: Information-Directed Sampling</h2>
+					<p>
+						Picking new words is an explore/exploit problem — the same structure as dynamic pricing or clinical trials. Teaching a word you already know wastes time; testing too much wastes time too. Lexidrift uses <em>Information-Directed Sampling</em> (Russo &amp; Van Roy, 2014). For each candidate word:
+					</p>
+					<pre>value    v_θ(r) = (1 − P_θ(know r)) / r          (Zipf: frequency × chance it is new)
+regret   Δ(r)   = E_θ[ max v_θ − v_θ(r) ]
+info     g(r)   = I(answer; θ)                    (expected entropy reduction)
+pick     argmin Δ(r)² / g(r)</pre>
+					<p>
+						An uncertain model picks informative words; a confident one almost only teaches. Within a batch, each pick is followed by a “fantasy” posterior update so the batch does not measure the same thing twice. A word becomes a quick check only when <span class="math">P(know) × learn cost &gt; 1</span>, where the learn cost is the number of answers a new word costs <em>you</em>, from your history. A failed check is pure evidence: the word stays in the pool and is taught in its normal order, so it never jumps ahead of easier words.
+					</p>
+				</section>
+
+				<section id="forgetting">
+					<h2>6 · Your personal forgetting law</h2>
+					<p>FSRS uses population parameters. Lexidrift fits two personal ones by maximum likelihood over all your scheduled reviews:</p>
+					<pre>P(recall) = (1 − ε) · R(t, k · S)</pre>
+					<p>
+						<span class="math">k</span> — how long your memories last relative to the scheduler's prediction; <span class="math">ε</span> — the share of errors that do not depend on time at all (interference, ambiguous prompts, slips). Without ε every slip would be misread as faster forgetting. Confidence intervals come from the profile likelihood (2·ΔLL ≤ 3.84); improvement over FSRS is reported as a likelihood ratio and a Brier score.
+					</p>
+				</section>
+
+				<section id="word">
+					<h2>7 · Per-word difficulty with shrinkage</h2>
+					<p>Each word gets its own stability multiplier with a prior centred on the scheduler:</p>
+					<pre>P(recall) = (1 − ε) · R(t, k_w · S),   ln k_w ~ N(0, 0.8²)</pre>
+					<p>
+						This is partial pooling: with three reviews the posterior stays near 1 and wide; only repeated surprises move it. The word page shows the full posterior, its 90% credible interval, <span class="math">P(k_w &lt; 1)</span>, and where the word ranks among all your words — next to its memory trajectory, its confusions and every answer you have given.
+					</p>
+				</section>
+
+				<section id="multivariate">
+					<h2>8 · What drives recall: a multivariate model</h2>
+					<p>
+						Single-factor charts are confounded. Accuracy “improves” on a fourth attempt — but only hard words get that far. Late sessions look worse — but they are also longer. Lexidrift fits one logistic regression to all scheduled reviews:
+					</p>
+					<pre>logit P(correct) = β₀ + β₁·logit R_FSRS + β·exercise + β·language + β·hint
+                 + β·log₂(position in block) + β·log₂(attempt) + β·log₂(gap)
+                 + β·sin(2π·h/24) + β·cos(2π·h/24)</pre>
+					<p>
+						Fitted by iteratively reweighted least squares with a small ridge penalty; reported as odds ratios with Wald 95% intervals, AUC and McFadden R². <span class="math">β₁</span> doubles as a calibration test: 1 means FSRS's predictions are right; above 1 means your recall depends on R more steeply than the scheduler assumes. Time of day is tested jointly (Wald χ² with 2 degrees of freedom) and interpreted only over hours you actually study.
+					</p>
+				</section>
+
+				<section id="progress">
+					<h2>9 · Measuring progress honestly</h2>
+					<p>
+						“Words learned” only ever goes up, so it cannot tell you anything. Lexidrift reports <span class="math">ΣR</span> — the expected number of words you would recall right now, reconstructed from each word's stability after every review — and <span class="math">ΣR₊₃₀</span>, what would survive a month without practice. Each word contributes at most 1, so a handful of very old words cannot dominate the way total stability <span class="math">ΣS</span> does. Calibration (predicted vs observed recall, reliability diagrams, cumulative surprise against a ±2σ chance band) checks that these numbers mean what they claim.
+					</p>
+				</section>
+
+				<section id="ai">
+					<h2>10 · AI exercises that are checked, not trusted</h2>
+					<p>
+						Example sentences, fill-the-gap exercises and phrase chunks are generated by a language model. Every fill-the-gap exercise is then verified by a stronger model — is the expected answer really the one that fits? — before you see it, and every generated translation is checked for leaks (an untranslated word, or the answer itself, appearing in the prompt). Free-text answers are judged cheap-first: a small model decides the clear cases and escalates uncertain ones. Everything is cached, so each exercise is generated and verified once. If something is still wrong, “report a problem” takes it out of your statistics.
+					</p>
+				</section>
+
+				<section id="principles">
+					<h2>11 · Principles</h2>
+					<ul>
+						<li><strong>Facts, not priors.</strong> What is observed and what is modelled are always shown separately.</li>
+						<li><strong>Uncertainty everywhere.</strong> No number without an interval once the data are thin.</li>
+						<li><strong>Adjust for confounding.</strong> One factor at a time only when nothing else could explain it.</li>
+						<li><strong>Continuous scales.</strong> Memory is not five categories; stability is coloured on a perceptually uniform, colour-blind-safe scale (viridis).</li>
+						<li><strong>Your data are yours.</strong> Every answer can be exported as CSV or JSON for your own analysis.</li>
+					</ul>
+				</section>
+			</article>
+
+			<div class="mt-16 rounded-2xl border border-ld-line bg-ld-panel p-6 md:p-8">
+				<h2 class="text-xl font-semibold">See it on your own memory</h2>
+				<p class="mt-2 text-ld-muted">Every chart above is computed from your own answers in the app. Free, open source.</p>
+				<a href={APP} class="mt-5 inline-block rounded-md bg-ld-accent px-5 py-2.5 font-medium text-ld-on-accent hover:opacity-90" data-umami-event="App" data-umami-event-place="methods">Open the app</a>
+			</div>
+		</main>
+		<SiteFooter />
+	</div>
+</Layout>
+
+<style>
+	.methods h2 {
+		font-size: 1.5rem;
+		font-weight: 600;
+		letter-spacing: -0.01em;
+		scroll-margin-top: 5rem;
+	}
+	.methods section {
+		scroll-margin-top: 5rem;
+	}
+	.methods p,
+	.methods ul {
+		margin-top: 1rem;
+		line-height: 1.7;
+		color: var(--ld-muted);
+	}
+	.methods ul {
+		list-style: disc;
+		padding-left: 1.25rem;
+	}
+	.methods li + li {
+		margin-top: 0.4rem;
+	}
+	.methods strong {
+		color: var(--ld-ink);
+	}
+	.methods pre {
+		margin-top: 1rem;
+		overflow-x: auto;
+		border: 1px solid var(--ld-line);
+		border-radius: 0.75rem;
+		background: var(--ld-panel);
+		padding: 1rem 1.1rem;
+		font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+		font-size: 0.82rem;
+		line-height: 1.65;
+		color: var(--ld-ink);
+	}
+	.methods .math {
+		font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+		font-size: 0.92em;
+		color: var(--ld-ink);
+	}
+</style>

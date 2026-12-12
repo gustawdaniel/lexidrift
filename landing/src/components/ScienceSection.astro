@@ -1,0 +1,203 @@
+---
+// Sekcja "nauka" na stronie głównej: co wyróżnia metodę + przykładowe wykresy z aplikacji (dane przykładowe, te same wzory).
+import Lines from './viz/Lines.astro';
+import WordGrid from './viz/WordGrid.astro';
+import Forest from './viz/Forest.astro';
+import Network from './viz/Network.astro';
+import * as s from '../lib/science-demo';
+
+const pct = (v: number) => `${Math.round(v * 100)}%`;
+const rankTicks: [number, string][] = [[1, '1'], [10, '10'], [100, '100'], [1000, '1k'], [10000, '10k'], [50000, '50k']];
+
+const different = [
+	['Grading', 'You press Again / Hard / Good / Easy — and guess', 'Measured: correctness × hints × your speed relative to your own median'],
+	['Which word next', 'Fixed course order, or a deck you build yourself', 'Chosen by a Bayesian model of your vocabulary — teaches and measures in one stream'],
+	['Words you already know', 'A placement test, or clicking “I know this” hundreds of times', 'A single quick check — only when the model expects it to save you more than it costs'],
+	['Corpus', 'Textbook or written-text frequency', 'OpenSubtitles: how people actually speak — the words you will hear'],
+	['Progress', 'Streaks, XP, “words learned”', 'Expected words recalled now (ΣR) and after 30 days with no practice'],
+	['Statistics', 'A few totals', 'Calibration, a personal forgetting law, multivariate models with confidence intervals'],
+	['AI', 'Generates content, nobody checks it', 'Fill-the-gap exercises are verified by a second model; every generated translation is checked for leaked answers']
+];
+---
+
+<section id="different" class="mx-auto max-w-6xl scroll-mt-16 px-5 py-20">
+	<p class="font-mono text-[11px] tracking-wider text-ld-accent uppercase">what makes it different</p>
+	<h2 class="mt-3 max-w-3xl text-3xl font-semibold tracking-tight sm:text-4xl">Not another flashcard app. A measuring instrument for your memory.</h2>
+	<p class="mt-4 max-w-3xl text-ld-muted">
+		Most learning apps optimise for the feeling of progress. Lexidrift is built to find out what is actually true about how you learn — and to use that truth to decide what you see next.
+	</p>
+	<div class="mt-10 overflow-x-auto rounded-xl border border-ld-line">
+		<table class="w-full min-w-[640px] text-sm">
+			<thead class="bg-ld-sunken text-left font-mono text-[11px] tracking-wider text-ld-faint uppercase">
+				<tr><th class="px-4 py-3"></th><th class="px-4 py-3">typical app</th><th class="px-4 py-3 text-ld-accent">lexidrift</th></tr>
+			</thead>
+			<tbody>
+				{different.map(([k, a, b]) => (
+					<tr class="border-t border-ld-line">
+						<td class="px-4 py-3 font-medium whitespace-nowrap">{k}</td>
+						<td class="px-4 py-3 text-ld-faint">{a}</td>
+						<td class="px-4 py-3">{b}</td>
+					</tr>
+				))}
+			</tbody>
+		</table>
+	</div>
+</section>
+
+<section id="science" class="scroll-mt-16 border-y border-ld-line bg-ld-panel">
+	<div class="mx-auto max-w-6xl px-5 py-20">
+		<p class="font-mono text-[11px] tracking-wider text-ld-accent uppercase">the science inside</p>
+		<h2 class="mt-3 max-w-3xl text-3xl font-semibold tracking-tight sm:text-4xl">Probability models where other apps have rules of thumb</h2>
+		<p class="mt-4 max-w-3xl text-ld-muted">
+			Every number in Lexidrift comes from an explicit model with explicit uncertainty. Below: what the app shows you, drawn with the same formulas. <a href="/methods/" class="text-ld-accent hover:underline">Read the full methods →</a>
+		</p>
+		<p class="mt-2 font-mono text-[11px] text-ld-faint">illustrations with sample data — in the app every chart is drawn from your own answers</p>
+
+		<!-- A. wybór słów -->
+		<h3 class="mt-16 text-xl font-semibold">A · One stream that learns and measures</h3>
+		<p class="mt-2 max-w-3xl text-ld-muted">
+			Lexidrift keeps a Bayesian estimate of how many words you already know. Each new word is picked by <em>Information-Directed Sampling</em> — the explore/exploit algorithm family behind dynamic pricing and modern bandits. It balances the value of teaching a word (how often you will hear it × the chance you do not know it) against how much its answer would teach the model. No placement test, no pseudo-words, and a missed check never pushes harder words ahead of easier ones.
+		</p>
+		<div class="mt-6 grid gap-4 lg:grid-cols-2">
+			<figure class="rounded-xl border border-ld-line bg-ld-bg p-5 lg:col-span-2">
+				<figcaption class="mb-3"><span class="font-medium">Your vocabulary, word by word</span><span class="block text-sm text-ld-faint">The 1,000 most frequent spoken words in order (each column = 10 ranks). Colour = memory stability on a continuous scale; grey = not started.</span></figcaption>
+				<WordGrid cells={s.wordGrid} />
+				<div class="mt-3 max-w-sm font-mono text-[10px] text-ld-muted">
+					<div class="h-2.5 rounded-sm" style={`background:${s.gradientCss}`}></div>
+					<div class="relative h-3">{s.legendTicks.map((t) => <span class="absolute -translate-x-1/2" style={`left:${t.at * 100}%`}>{t.label}</span>)}</div>
+				</div>
+			</figure>
+			<figure class="rounded-xl border border-ld-line bg-ld-bg p-5">
+				<figcaption class="mb-2"><span class="font-medium">P(you know a word) by frequency rank</span><span class="block text-sm text-ld-faint">Logistic in log-rank, posterior on a grid; band = credible interval. Dots: quick checks (top = known, bottom = new).</span></figcaption>
+				<Lines
+					series={[
+						{ key: 'm', label: 'model', color: 'var(--viz-pos)', points: s.vocabCurve, band: s.vocabBand },
+						{ key: 'k', label: 'check: known', color: 'var(--viz-ru)', points: s.probesKnown, dots: true },
+						{ key: 'n', label: 'check: new', color: 'var(--viz-neg)', points: s.probesNew, dots: true }
+					]}
+					x={[1, 50000]}
+					y={[0, 1]}
+					xLog
+					xTicks={rankTicks}
+					yTicks={[[0, '0%'], [0.5, '50%'], [1, '100%']]}
+					endLabels={false}
+					xLabel="frequency rank (log)"
+					fmtX={(v) => `#${Math.round(v)}`}
+					fmtY={pct}
+				/>
+			</figure>
+			<figure class="rounded-xl border border-ld-line bg-ld-bg p-5">
+				<figcaption class="mb-2"><span class="font-medium">Measuring fades out by itself</span><span class="block text-sm text-ld-faint">Share of new words shown as a quick check, session by session. An uncertain model measures; a confident one teaches.</span></figcaption>
+				<Lines
+					series={[
+						{ key: 'a', label: 'advanced learner', color: 'var(--viz-es)', points: s.idsAdvanced },
+						{ key: 'b', label: 'beginner', color: 'var(--viz-en)', points: s.idsBeginner }
+					]}
+					x={[1, 20]}
+					y={[0, 0.7]}
+					xTicks={[[1, '1'], [5, '5'], [10, '10'], [15, '15'], [20, '20 sessions']]}
+					yTicks={[[0, '0%'], [0.25, '25%'], [0.5, '50%']]}
+					fmtX={(v) => `session ${v}`}
+					fmtY={pct}
+				/>
+			</figure>
+		</div>
+
+		<!-- B. biografia słowa -->
+		<h3 class="mt-16 text-xl font-semibold">B · Every word has a biography</h3>
+		<p class="mt-2 max-w-3xl text-ld-muted">
+			Open any word and see its whole life in your memory: each decay curve between reviews, every answer, how much harder it is for you than the scheduler assumes — with honest uncertainty — and which words it gets tangled with.
+		</p>
+		<div class="mt-6 grid gap-4 lg:grid-cols-2">
+			<figure class="rounded-xl border border-ld-line bg-ld-bg p-5 lg:col-span-2">
+				<figcaption class="mb-2"><span class="font-medium">Memory trajectory of one word</span><span class="block text-sm text-ld-faint">Recall probability between reviews (FSRS-6 power-law forgetting) and the same curve corrected for this word and your personal error rate. Dots: answers, placed at the recall probability predicted just before them.</span></figcaption>
+				<Lines
+					series={[
+						{ key: 'f', label: 'FSRS', color: 'var(--viz-axis)', points: s.trajectoryFsrs },
+						{ key: 'w', label: 'this word', color: 'var(--viz-pos)', points: s.trajectoryWord, dashed: true },
+						{ key: 'ok', label: 'recalled', color: 'var(--viz-ru)', points: s.trajectoryOk, dots: true },
+						{ key: 'no', label: 'failed', color: 'var(--viz-neg)', points: s.trajectoryFail, dots: true }
+					]}
+					x={[0, 60]}
+					y={[0.7, 1]}
+					xTicks={[[0, 'day 0'], [15, '15'], [30, '30'], [45, '45'], [60, '60']]}
+					yTicks={[[0.7, '70%'], [0.8, '80%'], [0.9, '90%'], [1, '100%']]}
+					endLabels={false}
+					height={230}
+					width={960}
+					fmtX={(v) => `day ${v.toFixed(1)}`}
+					fmtY={pct}
+				/>
+			</figure>
+			<figure class="rounded-xl border border-ld-line bg-ld-bg p-5">
+				<figcaption class="mb-2"><span class="font-medium">Is this word harder than the scheduler thinks?</span><span class="block text-sm text-ld-faint">Posterior of the word's stability multiplier k<sub>w</sub>, shrunk towards FSRS so one unlucky miss does not label a word “hard”.</span></figcaption>
+				<Lines
+					series={[{ key: 'p', label: 'posterior', color: 'var(--viz-pos)', points: s.kPosterior }]}
+					x={[0.05, 8]}
+					y={[0, 1.05]}
+					xLog
+					xTicks={[[0.1, '×0.1'], [0.25, '×0.25'], [0.5, '×0.5'], [1, '×1'], [2, '×2'], [4, '×4']]}
+					yTicks={[[0, '0']]}
+					ref={undefined}
+					endLabels={false}
+					xLabel="memory lasts × as long as FSRS predicts"
+					height={180}
+				/>
+			</figure>
+			<figure class="rounded-xl border border-ld-line bg-ld-bg p-5">
+				<figcaption class="mb-2"><span class="font-medium">Interference network</span><span class="block text-sm text-ld-faint">Words you typed in place of each other. Edge = how often. The classic cause of forgetting that has nothing to do with time.</span></figcaption>
+				<Network nodes={s.network.nodes} edges={s.network.edges} />
+			</figure>
+		</div>
+
+		<!-- C. prawda zamiast metryk próżności -->
+		<h3 class="mt-16 text-xl font-semibold">C · Truth over vanity metrics</h3>
+		<p class="mt-2 max-w-3xl text-ld-muted">
+			Single-factor charts lie: hard words only reach a fourth attempt, late sessions are also long sessions. Lexidrift fits a multivariate logistic model to all your reviews so every effect is adjusted for the others — with odds ratios, confidence intervals, AUC and a calibration slope against FSRS.
+		</p>
+		<div class="mt-6 grid gap-4 lg:grid-cols-2">
+			<figure class="rounded-xl border border-ld-line bg-ld-bg p-5 lg:col-span-2">
+				<figcaption class="mb-2"><span class="font-medium">What actually drives your recall</span><span class="block text-sm text-ld-faint">Odds ratios with 95% intervals, all factors at once. Blue = helps, red = hurts, grey = no detectable effect. Here: the exercise format matters far more than fatigue.</span></figcaption>
+				<Forest rows={s.forest} />
+			</figure>
+			<figure class="rounded-xl border border-ld-line bg-ld-bg p-5">
+				<figcaption class="mb-2"><span class="font-medium">Your personal forgetting law</span><span class="block text-sm text-ld-faint">Recall vs time/stability, fitted by maximum likelihood: k = how fast you forget relative to FSRS, ε = errors that do not depend on time at all.</span></figcaption>
+				<Lines
+					series={[
+						{ key: 'f', label: 'FSRS', color: 'var(--viz-axis)', points: s.forgetFsrs, dashed: true },
+						{ key: 'm', label: 'you (k, ε)', color: 'var(--viz-pos)', points: s.forgetFit },
+						{ key: 'o', label: 'observed', color: 'var(--viz-es)', points: s.forgetObs.map((o) => [o.x, o.p] as [number, number]), errors: s.forgetObs.map((o) => [o.x, o.lo, o.hi] as [number, number, number]), dots: true }
+					]}
+					x={[0, 4.8]}
+					y={[0.5, 1]}
+					xTicks={[[0, '0'], [1, 't = S'], [2, '2S'], [3, '3S'], [4, '4S']]}
+					yTicks={[[0.5, '50%'], [0.75, '75%'], [1, '100%']]}
+					endLabels={false}
+					fmtX={(v) => `${v.toFixed(2)}·S`}
+					fmtY={pct}
+				/>
+			</figure>
+			<figure class="rounded-xl border border-ld-line bg-ld-bg p-5">
+				<figcaption class="mb-2"><span class="font-medium">Words you know vs words you have seen</span><span class="block text-sm text-ld-faint">“Words started” only grows. ΣR — the expected number recalled right now — drops when you skip days. ΣR+30d: what survives a month without practice.</span></figcaption>
+				<Lines
+					series={[
+						{ key: 's', label: 'started', color: 'var(--viz-axis)', points: s.growthStarted, dashed: true },
+						{ key: 'r', label: 'ΣR now', color: 'var(--viz-pos)', points: s.growthRecall },
+						{ key: 'r30', label: 'ΣR +30d', color: 'var(--viz-ru)', points: s.growthRecall30 }
+					]}
+					x={[0, 60]}
+					y={[0, Math.ceil(s.growthStarted[s.growthStarted.length - 1][1] / 100) * 100]}
+					xTicks={[[0, 'day 0'], [20, '20'], [40, '40'], [60, '60']]}
+					yTicks={[[0, '0'], [200, '200'], [400, '400']]}
+					endLabels={false}
+					fmtX={(v) => `day ${v}`}
+					fmtY={(v) => v.toFixed(0)}
+				/>
+			</figure>
+		</div>
+		<div class="mt-12 flex flex-wrap items-center gap-4">
+			<a href="/methods/" class="rounded-md border border-ld-line bg-ld-bg px-4 py-2.5 text-sm font-medium hover:border-ld-accent">The methods, with the maths →</a>
+			<span class="font-mono text-xs text-ld-faint">all code is open source — every formula can be checked</span>
+		</div>
+	</div>
+</section>

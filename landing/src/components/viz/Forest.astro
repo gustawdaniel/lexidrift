@@ -1,0 +1,43 @@
+---
+// Forest plot: ilorazy szans z 95% przedziałami na osi logarytmicznej; 1 = brak efektu.
+interface Row {
+	name: string;
+	group: string;
+	or: number;
+	lo: number;
+	hi: number;
+}
+interface Props {
+	rows: Row[];
+	domain?: [number, number];
+}
+const { rows, domain = [0.15, 5] } = Astro.props;
+const W = 760, L = 230, R = 60, ROW = 26, T = 6;
+const H = T + rows.length * ROW + 38;
+const PW = W - L - R;
+const sx = (v: number) => L + ((Math.log(Math.min(domain[1], Math.max(domain[0], v))) - Math.log(domain[0])) / (Math.log(domain[1]) - Math.log(domain[0]))) * PW;
+const ticks = [0.25, 0.5, 1, 2, 4].filter((t) => t >= domain[0] && t <= domain[1]);
+const sig = (r: Row) => r.lo > 1 || r.hi < 1;
+---
+
+<svg viewBox={`0 0 ${W} ${H}`} class="w-full" role="img" aria-label="Odds ratios with 95% confidence intervals">
+	{ticks.map((t) => (
+		<g>
+			<line x1={sx(t)} x2={sx(t)} y1={T} y2={T + rows.length * ROW} stroke={t === 1 ? 'var(--viz-axis)' : 'var(--viz-grid)'} stroke-width={t === 1 ? 1.5 : 1} stroke-dasharray={t === 1 ? undefined : '3 3'} />
+			<text x={sx(t)} y={T + rows.length * ROW + 15} text-anchor="middle" font-size="11" class="fill-ld-faint font-mono">×{t}</text>
+		</g>
+	))}
+	{rows.map((r, i) => {
+		const y = T + i * ROW + ROW / 2;
+		const c = !sig(r) ? 'var(--viz-axis)' : r.or > 1 ? 'var(--viz-pos)' : 'var(--viz-neg)';
+		return (
+			<g>
+				<text x={L - 10} y={y} dy="0.32em" text-anchor="end" font-size="11.5" class="fill-ld-muted">{r.name}</text>
+				<line x1={sx(r.lo)} x2={sx(r.hi)} y1={y} y2={y} stroke={c} stroke-width="2.5" stroke-linecap="round" />
+				<rect x={sx(r.or) - 5} y={y - 5} width="10" height="10" rx="2" fill={c} stroke="var(--ld-panel)" stroke-width="1.5"><title>{`${r.name}: ×${r.or} (95% CI ${r.lo}–${r.hi})`}</title></rect>
+				<text x={W - 4} y={y} dy="0.32em" text-anchor="end" font-size="11" class="fill-ld-faint font-mono">×{r.or.toFixed(2)}</text>
+			</g>
+		);
+	})}
+	<text x={L + PW / 2} y={H - 2} text-anchor="middle" font-size="11" class="fill-ld-faint font-mono">odds ratio of a correct answer (log) · 1 = no effect</text>
+</svg>

@@ -1,0 +1,32 @@
+---
+// Sieć pomyłek: węzeł = słowo, krawędź = ile razy jedno wpisano zamiast drugiego.
+interface Props {
+	nodes: { id: string; lang: string; x: number; y: number }[];
+	edges: [string, string, number][];
+}
+const { nodes, edges } = Astro.props;
+const W = 480, H = 230, P = 24;
+const pos = new Map(nodes.map((n) => [n.id, { x: P + n.x * (W - 2 * P), y: P + n.y * (H - 2 * P) }]));
+const max = Math.max(...edges.map((e) => e[2]));
+const deg = new Map<string, number>();
+for (const [a, b, n] of edges) {
+	deg.set(a, (deg.get(a) ?? 0) + n);
+	deg.set(b, (deg.get(b) ?? 0) + n);
+}
+---
+
+<svg viewBox={`0 0 ${W} ${H}`} class="w-full" role="img" aria-label="Network of words confused with each other">
+	{edges.map(([a, b, n]) => (
+		<line x1={pos.get(a)!.x} y1={pos.get(a)!.y} x2={pos.get(b)!.x} y2={pos.get(b)!.y} stroke="var(--viz-neg)" stroke-width={1 + (4 * n) / max} stroke-linecap="round" opacity="0.5"><title>{`${a} ↔ ${b}: ${n}×`}</title></line>
+	))}
+	{nodes.map((n) => {
+		const p = pos.get(n.id)!;
+		const r = 5 + Math.sqrt(deg.get(n.id) ?? 1) * 2.2;
+		return (
+			<g>
+				<circle cx={p.x} cy={p.y} r={r} fill={`var(--viz-${n.lang})`} stroke="var(--ld-panel)" stroke-width="2" />
+				<text x={p.x} y={p.y - r - 4} text-anchor="middle" font-size="12" class="fill-ld-ink font-mono">{n.id}</text>
+			</g>
+		);
+	})}
+</svg>

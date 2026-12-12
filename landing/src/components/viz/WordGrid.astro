@@ -1,0 +1,21 @@
+---
+// Mapa słów w stylu kalendarza GitHuba: kwadracik = słowo listy frekwencyjnej, kolumna = 10 rang, kolor = stabilność (viridis).
+import { squash, viridis } from '../../lib/science-demo';
+interface Props {
+	cells: (number | null)[]; // S w dniach albo null = nierozpoczęte
+	perColumn?: number;
+}
+const { cells, perColumn = 10 } = Astro.props;
+const SIZE = 9, GAP = 2, STEP = SIZE + GAP;
+const cols = Math.ceil(cells.length / perColumn);
+const W = cols * STEP, H = perColumn * STEP;
+const fmt = (S: number) => (S < 1 ? `${(S * 24).toFixed(0)}h` : S < 60 ? `${S.toFixed(0)}d` : `${(S / 30).toFixed(0)}mo`);
+---
+
+<svg viewBox={`0 0 ${W} ${H}`} class="w-full" role="img" aria-label="Vocabulary map: every word of the frequency list coloured by memory stability">
+	{cells.map((S, i) => (
+		<rect x={Math.floor(i / perColumn) * STEP} y={(i % perColumn) * STEP} width={SIZE} height={SIZE} rx="2" fill={S === null ? 'var(--viz-mid)' : viridis(squash(S))}>
+			<title>{`#${i + 1} — ${S === null ? 'not started' : `stability ${fmt(S)}`}`}</title>
+		</rect>
+	))}
+</svg>
