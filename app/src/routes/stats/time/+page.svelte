@@ -438,7 +438,7 @@
 								{#if b.predicted !== null}<div class="absolute top-0 h-full w-0.5 bg-warn" style="left:{b.predicted * 100}%" title="FSRS predicted {pc(b.predicted)}"></div>{/if}
 							{/if}
 						</div>
-						<span class="w-32 shrink-0 text-muted">{b.acc !== null ? `${pc(b.acc)} · FSRS ${pc(b.predicted)}` : '—'} · n {b.n}</span>
+						<span class="w-44 shrink-0 whitespace-nowrap text-muted">{b.acc !== null ? `${pc(b.acc)} · FSRS ${pc(b.predicted)}` : '—'} · n {b.n}</span>
 					</div>
 				{/each}
 			</div>
