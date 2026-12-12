@@ -12,7 +12,7 @@ import {
 } from './srs';
 import {detailedStats, statsLog} from './stats';
 import {type PushSubscriptionDoc, type Reminder, parseTime, pushConfigured, sendToUser} from './reminders';
-import {chooseRanks, FIRST_REVIEW, PROBE, posterior, summarize, type Evidence} from './vocab';
+import {chooseIDS, FIRST_REVIEW, PROBE, posterior, summarize, type Evidence} from './vocab';
 import {type Chunk, cutGap, validGap, generateChunks, generateCloze, judgeAnswer, verifyGapped, judgeMeaning, normalize, quickMatch, transcribe} from './ai';
 import {reportApiError} from '../sentry';
 
@@ -197,6 +197,16 @@ async function vocabEvidence(database: Db, uid: ObjectId, lang: string): Promise
     return out;
 }
 
+// Ile odpowiedzi kosztuje nauka nowego słowa w tym języku (z historii; od pierwszej odpowiedzi do zapisania do FSRS).
+// Porównywane z kosztem pytania (1): sprawdzenie przed nauką opłaca się, gdy P(znasz) · koszt > 1.
+async function learnCostFor(database: Db, uid: ObjectId, lang: string): Promise<number> {
+    const rows = await database.collection('srs_reviews')
+        .find({userId: uid, lang, stateBefore: 0, practice: {$ne: true}, probe: {$ne: true}, correct: {$in: [true, false]}}, {projection: {definitionId: 1}})
+        .toArray();
+    const words = new Set(rows.map((r) => String(r.definitionId))).size;
+    return words >= 5 ? rows.length / words : 4;
+}
+
 // Następne nowe słowa wg modelu znajomości słownictwa (vocab.ts): rozkład a posteriori z prób, losowanie Thompsona,
 // największa oczekiwana korzyść. `probe` = pokaż najpierw jako pytanie. Brakujące definicje dorabia lexify.
 async function nextNewDefinitions(database: Db, uid: ObjectId, lang: Lang, count: number, budget: { lexifyCalls: number }, excludedIds: string[] = []): Promise<{def: DefinitionDoc; probe: boolean}[]> {
@@ -213,10 +223,15 @@ async function nextNewDefinitions(database: Db, uid: ObjectId, lang: Lang, count
     const candidates = list.filter((w) => !started.has(w.word)).map((w) => w.rank);
     const evidence = await vocabEvidence(database, uid, lang);
     const post = posterior(evidence);
-    const probed = new Set(evidence.filter((e) => e.kind === 'probe').map((e) => e.word)); // drugi raz nic nowego nie powie
+    // oblane sprawdzenie = obserwacja "nie znasz" dla tego słowa (P ≈ b), zostaje w puli i czeka na swoją kolej
+    const rankOfWord = new Map(list.map((w) => [w.word, w.rank]));
+    const probes = evidence.filter((e) => e.kind === 'probe');
+    const observed = new Map(probes.filter((e) => !e.ok).map((e) => [e.rank, PROBE.b]));
+    const noProbe = new Set(probes.map((e) => rankOfWord.get(e.word) ?? e.rank));
+    const learnCost = await learnCostFor(database, uid, lang);
     const result: {def: DefinitionDoc; probe: boolean}[] = [];
     // z zapasem: część słów może nie mieć definicji (lexify odrzuci słowo albo skończy się budżet)
-    for (const pick of chooseRanks(post, candidates, count * 2)) {
+    for (const pick of chooseIDS(post, candidates, count * 2, {learnCost, observed, noProbe})) {
         if (result.length >= count) break;
         const word = wordAt.get(pick.rank)!;
         let def = await database.collection<DefinitionDoc>('definitions').findOne({lang, style: 'wordup', word});
@@ -227,7 +242,7 @@ async function nextNewDefinitions(database: Db, uid: ObjectId, lang: Lang, count
             def = await database.collection<DefinitionDoc>('definitions').findOne({lang, style: 'wordup', word});
             if (!def) continue;
         }
-        result.push({def, probe: pick.probe && !probed.has(word)});
+        result.push({def, probe: pick.probe});
     }
     return result;
 }
@@ -409,7 +424,8 @@ async function getSession(req: FastifyRequest) {
     const freeSlots = Math.max(0, limit - dueCards.length);
     const perLangSlots = Math.max(1, Math.ceil(Math.max(freeSlots, Math.ceil(limit * 0.3)) / activeLangs.length));
     for (const lang of activeLangs) {
-        const introducedToday = await cards.countDocuments({userId: uid, lang, createdAt: {$gte: today}});
+        const introducedToday = await cards.countDocuments({userId: uid, lang, createdAt: {$gte: today}})
+            + await database.collection('srs_reviews').countDocuments({userId: uid, lang, probe: true, correct: false, reviewedAt: {$gte: today}});
         const langLimit = newPerDayByLang[lang] ?? newPerDay;
         const allowance = Math.floor(Math.max(0, langLimit - introducedToday - (pendingNew[lang] ?? 0)) * throttle);
         newLeft[lang] = allowance;

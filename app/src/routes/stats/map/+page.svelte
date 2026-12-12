@@ -154,7 +154,7 @@
 			guide={{
 				why: 'Shows your vocabulary against the frequency list of spoken language, and the model that picks your next new words.',
 				read: 'Curve: Bayesian estimate of P(you know a word) by rank — logistic in log-rank, fitted to your quick checks (band = 10–90% credible interval). Squares: each word in frequency order (column = 10 ranks, row-block = 1000 words), colour = memory stage, grey = not started.',
-				action: 'New words are chosen by Thompson sampling from this model: maximising (P(unknown) + P(known)·P(unknown)) / rank — frequent unknown words first, uncertain ones get a quick check.'
+				action: 'New words are chosen in one stream by Information-Directed Sampling: each pick minimises (expected learning regret)² / (information about your vocabulary). An uncertain model measures more, a confident one mostly teaches. A word starts as a quick check only when P(known) × (answers a new word costs you) > 1.'
 			}}
 		>
 			{#if models[l]}

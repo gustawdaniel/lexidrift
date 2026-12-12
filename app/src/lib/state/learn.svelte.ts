@@ -491,13 +491,10 @@ class LearnState {
 		const rest = this.take(entry);
 
 		if (entry.isProbe) {
-			if (knownOnProbe) {
-				this.queue = rest;
-				this.finishedThisSession++;
-			} else {
-				// nie znasz — teraz karta nauki, potem normalna ścieżka nowego słowa
-				this.reinsert(rest, { ...entry, isProbe: false, mode: 'learn', attempts, streak: 0, errors: 0, gap: FIRST_GAP }, 0);
-			}
+			// znane → już w FSRS (Easy); nieznane → tylko dowód dla modelu: słowo wraca do puli i zostanie nauczone,
+			// gdy przyjdzie jego kolej wg wartości (nie wypycha łatwiejszych nieznanych słów)
+			this.queue = rest;
+			if (knownOnProbe) this.finishedThisSession++;
 			this.afterChange();
 			return res;
 		}

@@ -107,17 +107,27 @@ describe('session queue', () => {
         const {id, auth} = await seedUser(db, {newPerDay: 3});
         // nieudane próby na rzadszych słowach = dowód, że to początkujący
         await db.collection('srs_reviews').insertMany(['casa', 'perro', 'agua', 'libro'].map((word) => ({
-            userId: id, definitionId: defs.get(word)!, lang: LANG, word, mode: 'recognize', event: 'answer', correct: false, hintLevel: 0, probe: true, reviewedAt: new Date(),
+            userId: id, definitionId: defs.get(word)!, lang: LANG, word, mode: 'recognize', event: 'answer', correct: false, hintLevel: 0, probe: true, reviewedAt: new Date(Date.now() - 86_400_000),
         })));
         const res = await app.inject({method: 'GET', url: '/v2/session?limit=20', headers: auth});
         const items = res.json().items;
         // model jest losowy (Thompson sampling): kolejność w obrębie najczęstszych może się zmieniać, zbiór nie
         expect(items.map((i: {definition: {word: string}}) => i.definition.word).sort()).toEqual(['casa', 'perro', 'que']);
-        // słów już oblanych w próbie nie sprawdzamy drugi raz
+        // oblane sprawdzenie = obserwacja "nie znasz": słowo uczone w kolejności wartości, bez ponownego sprawdzania
         expect(items.filter((i: {probe: boolean; definition: {word: string}}) => i.probe && i.definition.word !== 'que')).toHaveLength(0);
         const model = await app.inject({method: 'GET', url: `/v2/stats/vocab-model?lang=${LANG}`, headers: auth});
         expect(model.json()).toMatchObject({lang: LANG, n: 4, evidenceSummary: {probe: {n: 4, ok: 0}}});
         expect(model.json().theta.median).toBeLessThan(5);
+    });
+
+    it('failed quick checks today count against the daily new-word budget', async () => {
+        const app = await testApp();
+        const {id, auth} = await seedUser(db, {newPerDay: 3});
+        await db.collection('srs_reviews').insertMany(['agua', 'libro'].map((word) => ({
+            userId: id, definitionId: defs.get(word)!, lang: LANG, word, mode: 'recognize', event: 'answer', correct: false, hintLevel: 0, probe: true, reviewedAt: new Date(),
+        })));
+        const items = (await app.inject({method: 'GET', url: '/v2/session?limit=20', headers: auth})).json().items;
+        expect(items).toHaveLength(1);
     });
 
     it('counts words introduced today and pending ones against the daily limit', async () => {

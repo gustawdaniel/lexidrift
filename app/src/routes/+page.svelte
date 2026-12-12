@@ -109,7 +109,7 @@
 	</div>
 {:else if entry}
 	{#if entry.isProbe}
-		<p class="mb-2 font-mono text-[11px] text-accent-ink" title="A new word shown as a question first. Answer right without hints and it goes straight to your known words; otherwise you learn it now. Your answers tune the vocabulary model (Stats → Word map).">
+		<p class="mb-2 font-mono text-[11px] text-accent-ink" title="A new word shown as a question first. Right without hints → it goes straight to your known words. Wrong → nothing to learn now: it stays in the pool and comes back when it is the most useful word to learn. Every answer tunes the vocabulary model (Stats → Word map).">
 			quick check · do you already know this word?
 		</p>
 	{/if}
