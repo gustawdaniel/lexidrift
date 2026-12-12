@@ -38,47 +38,67 @@ export interface DecayRow {
 export interface Fit {
 	n: number;
 	k: number | null; // mnożnik stabilności: 1 = jak FSRS, 0.5 = pamięć trwa o połowę krócej
-	lo: number | null; // 95% przedział (test ilorazu wiarygodności)
+	lo: number | null; // 95% przedział k (profil wiarygodności)
 	hi: number | null;
-	llGain: number | null; // poprawa log-likelihood względem k=1 (>1.92 ⇒ istotnie różne od FSRS)
+	eps: number | null; // błędy niezależne od czasu (pomyłki, niejednoznaczne zadania): R_obs = (1 − ε)·R
+	epsLo: number | null;
+	epsHi: number | null;
+	llGain: number | null; // poprawa log-likelihood względem FSRS (k=1, ε=0); > 3.0 ⇒ istotne przy 2 st. swobody
 	brierFsrs: number | null;
 	brierFit: number | null;
 }
 
-const K_GRID = Array.from({ length: 241 }, (_, i) => Math.exp(Math.log(0.05) + (i / 240) * (Math.log(8) - Math.log(0.05))));
+const K_GRID = Array.from({ length: 121 }, (_, i) => Math.exp(Math.log(0.05) + (i / 120) * (Math.log(8) - Math.log(0.05))));
+const E_GRID = Array.from({ length: 51 }, (_, i) => i * 0.01);
 
-function logLik(rows: DecayRow[], k: number, d: number): number {
+function prob(r: DecayRow, k: number, eps: number, d: number): number {
+	return Math.min(1 - 1e-6, Math.max(1e-6, (1 - eps) * fsrsR(r.t, k * r.S, d)));
+}
+
+function logLik(rows: DecayRow[], k: number, eps: number, d: number): number {
 	let ll = 0;
 	for (const r of rows) {
-		const p = Math.min(1 - 1e-6, Math.max(1e-6, fsrsR(r.t, k * r.S, d)));
+		const p = prob(r, k, eps, d);
 		ll += r.ok ? Math.log(p) : Math.log(1 - p);
 	}
 	return ll;
 }
 
-function brier(rows: DecayRow[], k: number, d: number): number {
-	return rows.reduce((s, r) => s + (fsrsR(r.t, k * r.S, d) - (r.ok ? 1 : 0)) ** 2, 0) / rows.length;
+function brier(rows: DecayRow[], k: number, eps: number, d: number): number {
+	return rows.reduce((s, r) => s + (prob(r, k, eps, d) - (r.ok ? 1 : 0)) ** 2, 0) / rows.length;
 }
 
-// Największa wiarygodność po k na siatce logarytmicznej; przedział = k, dla których 2·ΔLL ≤ 3.84 (χ², 1 st. swobody).
+// Dwa parametry (największa wiarygodność na siatce): k — tempo zapominania względem FSRS,
+// ε — stały odsetek błędów niezależny od czasu (interferencja, niejednoznaczne zadania, nieuwaga).
+// Bez ε model tłumaczyłby każdy taki błąd "szybszym zapominaniem". Przedziały: profil wiarygodności, 2·ΔLL ≤ 3.84.
 export function fitDecay(rows: DecayRow[], d: number): Fit {
 	const n = rows.length;
-	if (n < 15) return { n, k: null, lo: null, hi: null, llGain: null, brierFsrs: null, brierFit: null };
-	const lls = K_GRID.map((k) => logLik(rows, k, d));
-	let best = 0;
-	for (let i = 1; i < lls.length; i++) if (lls[i] > lls[best]) best = i;
-	const inside = K_GRID.filter((_, i) => lls[best] - lls[i] <= 1.92);
-	const k = K_GRID[best];
+	const none = { n, k: null, lo: null, hi: null, eps: null, epsLo: null, epsHi: null, llGain: null, brierFsrs: null, brierFit: null };
+	if (n < 15) return none;
+	const ll = K_GRID.map((k) => E_GRID.map((e) => logLik(rows, k, e, d)));
+	let bi = 0;
+	let bj = 0;
+	for (let i = 0; i < K_GRID.length; i++) for (let j = 0; j < E_GRID.length; j++) if (ll[i][j] > ll[bi][bj]) [bi, bj] = [i, j];
+	const best = ll[bi][bj];
+	const kIn = K_GRID.filter((_, i) => best - Math.max(...ll[i]) <= 1.92);
+	const eIn = E_GRID.filter((_, j) => best - Math.max(...ll.map((row) => row[j])) <= 1.92);
+	const k = K_GRID[bi];
+	const eps = E_GRID[bj];
 	return {
 		n,
 		k,
-		lo: inside[0],
-		hi: inside[inside.length - 1],
-		llGain: lls[best] - logLik(rows, 1, d),
-		brierFsrs: brier(rows, 1, d),
-		brierFit: brier(rows, k, d)
+		lo: kIn[0],
+		hi: kIn[kIn.length - 1],
+		eps,
+		epsLo: eIn[0],
+		epsHi: eIn[eIn.length - 1],
+		llGain: best - logLik(rows, 1, 0, d),
+		brierFsrs: brier(rows, 1, 0, d),
+		brierFit: brier(rows, k, eps, d)
 	};
 }
+
+export const fitR = (f: Fit, t: number, S: number, d: number) => (1 - (f.eps ?? 0)) * fsrsR(t, (f.k ?? 1) * S, d);
 
 export function decayRows(answers: Answer[]): DecayRow[] {
 	return answers

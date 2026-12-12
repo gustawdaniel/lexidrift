@@ -1,7 +1,7 @@
 <script lang="ts">
 	import { LANG_FLAG, wordUrl, type Lang } from '#lib/langs.js';
 	import { days, groupBy, num, pc, wilson, type Answer, type ErrorClass } from '#lib/stats/log.js';
-	import { confusionEdges, decayRows, estimateDecay, fitDecay, forceLayout, fsrsR, type DecayRow, type Fit } from '#lib/stats/science.js';
+	import { confusionEdges, decayRows, estimateDecay, fitDecay, fitR, forceLayout, fsrsR, type DecayRow, type Fit } from '#lib/stats/science.js';
 	import { stats, vizColor } from '#lib/stats/state.svelte.js';
 	import Panel from '#lib/ui/stats/Panel.svelte';
 	import LineChart, { type Series } from '#lib/ui/viz/LineChart.svelte';
@@ -29,13 +29,18 @@
 			.map((m) => ({ key: `mode:${m}`, label: m, fit: fitDecay(decayRows(answers.filter((a) => a.mode === m)), decay) }))
 	]);
 
+	// istotność względem FSRS (k=1, ε=0): 2 parametry → próg ΔLL > 3.0 (χ² 5.99 / 2)
+	const significant = (f: Fit) => (f.llGain ?? 0) > 3;
+	const kReal = (f: Fit) => f.hi !== null && f.lo !== null && (f.hi < 1 || f.lo > 1);
+	const epsReal = (f: Fit) => (f.epsLo ?? 0) > 0;
 	function verdict(f: Fit): { text: string; cls: string } {
 		if (f.k === null) return { text: 'too few reviews', cls: 'text-faint' };
-		const significant = (f.llGain ?? 0) > 1.92;
-		if (!significant) return { text: 'consistent with FSRS', cls: 'text-muted' };
-		return f.k < 1
-			? { text: `forgets ${num(1 / f.k, 1)}× faster`, cls: 'text-bad' }
-			: { text: `retains ${num(f.k, 1)}× longer`, cls: 'text-ok' };
+		if (!significant(f)) return { text: 'consistent with FSRS', cls: 'text-muted' };
+		const parts: string[] = [];
+		if (kReal(f)) parts.push(f.k < 1 ? `decays ${num(1 / f.k, 1)}× faster` : `holds ${num(f.k, 1)}× longer`);
+		if (epsReal(f)) parts.push(`${pc(f.eps)} time-independent misses`);
+		if (!parts.length) parts.push('differs, cause unclear');
+		return { text: parts.join(' · '), cls: kReal(f) && f.k < 1 ? 'text-bad' : 'text-warn' };
 	}
 
 	// wykres: obserwowane przypomnienie vs t/S (log-kosze) + krzywa FSRS (k=1) i Twoja (k̂)
@@ -58,17 +63,11 @@
 			});
 		const xs = Array.from({ length: 60 }, (_, i) => Math.exp(Math.log(0.03) + (i / 59) * (Math.log(40) - Math.log(0.03))));
 		return [
-			{ key: 'fsrs', label: 'FSRS model (k = 1)', color: 'var(--viz-axis)', dashed: true, points: xs.map((x) => ({ x, y: fsrsR(x, 1, decay) })) },
-			{ key: 'you', label: `your curve (k = ${num(fitAll.k, 2)})`, color: 'var(--viz-neg)', points: xs.map((x) => ({ x, y: fsrsR(x, fitAll.k!, decay) })) },
-			{ key: 'obs', label: 'observed recall (95% CI)', color: 'var(--viz-pos)', points: obs }
+			{ key: 'fsrs', label: 'FSRS model', color: 'var(--viz-axis)', dashed: true, markers: false, points: xs.map((x) => ({ x, y: fsrsR(x, 1, decay) })) },
+			{ key: 'you', label: `your fit (k ${num(fitAll.k, 2)}, ε ${pc(fitAll.eps)})`, color: 'var(--viz-neg)', markers: false, points: xs.map((x) => ({ x, y: fitR(fitAll, x, 1, decay) })) },
+			{ key: 'obs', label: 'observed (95% CI)', color: 'var(--viz-pos)', line: false, points: obs }
 		];
 	});
-	const halfLife = (k: number) => {
-		// t/S, przy którym R = 50% (półokres pamięci w jednostkach stabilności)
-		const f = Math.pow(0.9, -1 / decay) - 1;
-		return (k * (Math.pow(0.5, -1 / decay) - 1)) / f;
-	};
-
 	// ---------- 2. anatomia błędów ----------
 	const ERR: { key: ErrorClass; label: string; color: string }[] = [
 		{ key: 'typo', label: 'near miss / typo', color: 'var(--stage-mature)' },
@@ -142,17 +141,18 @@
 	const insights = $derived.by(() => {
 		const out: { tag: string; text: string; tone: string }[] = [];
 		const v = verdict(fitAll);
-		if (fitAll.k !== null)
-			out.push({
-				tag: 'memory law',
-				tone: (fitAll.llGain ?? 0) > 1.92 ? (fitAll.k < 1 ? 'bad' : 'ok') : 'info',
-				text:
-					(fitAll.llGain ?? 0) > 1.92
-						? `Your memory ${fitAll.k < 1 ? 'decays' : 'holds'} ${fitAll.k < 1 ? num(1 / fitAll.k, 1) + '× faster' : num(fitAll.k, 1) + '× longer'} than FSRS assumes (k = ${num(fitAll.k, 2)}, 95% CI ${num(fitAll.lo, 2)}–${num(fitAll.hi, 2)}, n = ${fitAll.n}). To hit 90% recall, intervals should be ×${num(fitAll.k, 2)}.`
-						: `Your forgetting matches the FSRS model (k = ${num(fitAll.k, 2)}, CI ${num(fitAll.lo, 2)}–${num(fitAll.hi, 2)} includes 1). ${v.text}.`
-			});
-		const worst = fitRows.filter((r) => r.fit.k !== null && (r.fit.llGain ?? 0) > 1.92).sort((a, b) => a.fit.k! - b.fit.k!)[0];
-		if (worst && worst.fit.k! < 1) out.push({ tag: 'weakest link', tone: 'warn', text: `${worst.label} forgets fastest: k = ${num(worst.fit.k, 2)} — memories last ~${pc(worst.fit.k)} of what the scheduler plans.` });
+		if (fitAll.k !== null) {
+			const f = fitAll;
+			const decayTxt = kReal(f)
+				? `time-based forgetting is ${f.k! < 1 ? num(1 / f.k!, 1) + '× faster' : num(f.k, 1) + '× slower'} than FSRS assumes (k ${num(f.k, 2)}, CI ${num(f.lo, 2)}–${num(f.hi, 2)})`
+				: `time-based forgetting is compatible with FSRS (k ${num(f.k, 2)}, CI ${num(f.lo, 2)}–${num(f.hi, 2)})`;
+			const epsTxt = epsReal(f)
+				? `, but ~${pc(f.eps)} of reviews fail regardless of the interval (ε CI ${pc(f.epsLo)}–${pc(f.epsHi)}) — interference / ambiguous exercises, not forgetting`
+				: '';
+			out.push({ tag: 'memory law', tone: significant(f) ? 'warn' : 'info', text: `${v.text === 'consistent with FSRS' ? 'Your memory behaves as FSRS predicts' : 'Two-factor fit'}: ${decayTxt}${epsTxt} (n = ${f.n}).` });
+		}
+		const worst = fitRows.filter((r) => r.fit.k !== null && significant(r.fit) && (kReal(r.fit) || epsReal(r.fit))).sort((a, b) => fitR(a.fit, 1, 1, decay) - fitR(b.fit, 1, 1, decay))[0];
+		if (worst) out.push({ tag: 'weakest link', tone: 'warn', text: `${worst.label}: at the planned interval you recall ~${pc(fitR(worst.fit, 1, 1, decay))} instead of 90% (${verdict(worst.fit).text}).` });
 		if (wrong.length >= 10) {
 			const top = [...ERR].sort((a, b) => errShare[b.key] - errShare[a.key])[0];
 			out.push({ tag: 'error anatomy', tone: 'info', text: `${pc(errShare[top.key])} of your mistakes are “${top.label}” (n = ${wrong.length}). ${errShare.typo > 0.2 ? 'Many are near-misses — knowledge is there, precision is not.' : ''}` });
@@ -200,11 +200,11 @@
 
 		<Panel
 			title="your personal forgetting law"
-			hint="maximum-likelihood fit of a stability multiplier k to every first-try review: R(t) = (1 + f·t / (k·S))^−d · k = 1 is exactly what FSRS assumes"
+			hint="two-parameter maximum-likelihood fit to every first-try review: R(t) = (1 − ε)·(1 + f·t / (k·S))^−d · k = speed of forgetting vs FSRS, ε = misses that happen at any interval · FSRS = k 1, ε 0"
 			guide={{
 				why: 'FSRS uses population-default parameters. This measures how YOUR memory actually decays relative to that model, per language and per exercise type.',
-				read: 'k < 1 = you forget faster than planned (intervals too long), k > 1 = slower (intervals could be longer). The CI comes from a likelihood-ratio test; if it contains 1, the difference may be chance.',
-				action: 'A reliably low k (CI fully below 1) is the signal to optimize FSRS parameters on your data or raise desired retention for that language / exercise type.'
+				read: 'k < 1 = memories fade faster than planned; ε > 0 = a floor of misses that no interval fixes (interference, ambiguous gaps, attention). CIs are profile-likelihood 95% intervals; with few long intervals k and ε trade off, so CIs widen.',
+				action: 'Low k → optimise FSRS parameters / raise desired retention. High ε → fix exercises and contrast confused words (see error anatomy & network) — shorter intervals will not help.'
 			}}
 		>
 			<LineChart
@@ -230,7 +230,9 @@
 							<th class="py-1 pr-3 text-right font-normal">n</th>
 							<th class="py-1 pr-3 text-right font-normal">k̂</th>
 							<th class="py-1 pr-3 text-right font-normal">95% CI</th>
-							<th class="py-1 pr-3 text-right font-normal" title="R falls to 50% after this many × S">half-life</th>
+							<th class="py-1 pr-3 text-right font-normal" title="share of reviews failed regardless of the interval">ε̂</th>
+							<th class="py-1 pr-3 text-right font-normal">ε 95% CI</th>
+							<th class="py-1 pr-3 text-right font-normal" title="predicted recall at the moment FSRS schedules the review (target 90%)">R at due</th>
 							<th class="py-1 pr-3 text-right font-normal" title="Brier score: FSRS → your fit (lower is better)">Brier</th>
 							<th class="py-1 font-normal">verdict</th>
 						</tr>
@@ -243,7 +245,9 @@
 								<td class="py-1 pr-3 text-right">{r.fit.n}</td>
 								<td class="py-1 pr-3 text-right">{num(r.fit.k, 2)}</td>
 								<td class="py-1 pr-3 text-right text-faint">{r.fit.k === null ? '—' : `${num(r.fit.lo, 2)}–${num(r.fit.hi, 2)}`}</td>
-								<td class="py-1 pr-3 text-right">{r.fit.k === null ? '—' : `${num(halfLife(r.fit.k), 1)}·S`}</td>
+								<td class="py-1 pr-3 text-right">{pc(r.fit.eps)}</td>
+								<td class="py-1 pr-3 text-right text-faint">{r.fit.k === null ? '—' : `${pc(r.fit.epsLo)}–${pc(r.fit.epsHi)}`}</td>
+								<td class="py-1 pr-3 text-right">{r.fit.k === null ? '—' : pc(fitR(r.fit, 1, 1, decay))}</td>
 								<td class="py-1 pr-3 text-right text-faint">{r.fit.k === null ? '—' : `${num(r.fit.brierFsrs, 3)} → ${num(r.fit.brierFit, 3)}`}</td>
 								<td class="py-1 {v.cls}">{v.text}</td>
 							</tr>
@@ -346,6 +350,7 @@
 				yLabel="minutes spent"
 				height={280}
 				empty="not enough answers yet"
+				legend="tap or hover any word · red ring = >3× median time and still S < 3d · dot size = answers"
 			/>
 			<div class="mt-4 table-scroll">
 				<table class="w-full font-mono text-[12px]">

@@ -12,6 +12,8 @@
 		color: string;
 		points: Pt[];
 		dashed?: boolean;
+		markers?: boolean; // false = sama linia (np. gładka krzywa modelu przy kind="linepoints")
+		line?: boolean; // false = same punkty (np. obserwacje z przedziałami)
 	}
 </script>
 
@@ -227,10 +229,10 @@
 				{#if band && lines && visible.length <= 2}
 					<path d={bandOf(s)} fill={s.color} opacity="0.14" />
 				{/if}
-				{#if lines}
+				{#if lines && s.line !== false}
 					<path d={pathOf(s)} fill="none" stroke={s.color} stroke-width="2" stroke-linejoin="round" stroke-linecap="round" stroke-dasharray={s.dashed ? '5 4' : undefined} />
 				{/if}
-				{#if kind === 'points' || kind === 'linepoints'}
+				{#if (kind === 'points' || kind === 'linepoints') && s.markers !== false}
 					{#each s.points as p, i (i)}
 						{#if band && typeof p.lo === 'number' && typeof p.hi === 'number'}
 							<line x1={sx(p.x)} x2={sx(p.x)} y1={sy(p.lo)} y2={sy(p.hi)} stroke={s.color} stroke-width="1.5" opacity="0.7" />

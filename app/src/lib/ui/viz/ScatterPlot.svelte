@@ -35,7 +35,8 @@
 		xLabel = 'stability S (log)',
 		yLabel = 'difficulty D (1–10)',
 		height = 280,
-		empty = 'not enough cards yet'
+		empty = 'not enough cards yet',
+		legend = 'tap or hover any word · red ring = leech (lapses ≥ 2) · dot size = reps'
 	}: {
 		points: ScatterPoint[];
 		xScale?: 'linear' | 'log';
@@ -52,6 +53,7 @@
 		yLabel?: string;
 		height?: number;
 		empty?: string;
+		legend?: string;
 	} = $props();
 
 	let width = $state(320);
@@ -176,7 +178,7 @@
 					<span class="text-muted">{picked.detail}</span>
 				</div>
 			{:else}
-				<span class="text-[10px]">tap or hover any word · red ring = leech (lapses ≥ 2) · dot size = reps</span>
+				<span class="text-[10px]">{legend}</span>
 			{/if}
 		</div>
 	{/if}
