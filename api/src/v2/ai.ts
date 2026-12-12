@@ -255,14 +255,9 @@ Return JSON: {"chunks": [...]}.`,
 // Zwraca true/false dla każdego elementu (w tej samej kolejności). Błąd AI = odrzucamy wszystko (lepiej wygenerować ponownie).
 export async function verifyGapped(lang: string, items: { gapped: string; answer: string; translation: string }[]): Promise<boolean[]> {
     if (!items.length) return [];
-    // tani model sprawdza wszystko; mocniejszy tylko to, co tani odrzucił albo czego nie jest pewny
-    const cheap = await verifyWith(config.AI_MODEL, lang, items);
-    const doubtful = items.map((_, i) => i).filter((i) => !cheap[i].ok || !cheap[i].sure);
-    if (!doubtful.length || config.CHECK_MODEL === config.AI_MODEL) return cheap.map((r) => r.ok);
-    const strong = await verifyWith(config.CHECK_MODEL, lang, doubtful.map((i) => items[i]));
-    const result = cheap.map((r) => r.ok);
-    doubtful.forEach((idx, k) => (result[idx] = strong[k].ok));
-    return result;
+    // od razu mocniejszy model: kontrola jest jednorazowa na ćwiczenie (cache wspólny dla wszystkich), a tani model
+    // przepuszczał pewnie błędne zdania (test 2026-12-12: mini z eskalacją 25/28, gpt-4o 28/28; "Ich danke dich" → ok)
+    return (await verifyWith(config.CHECK_MODEL, lang, items)).map((r) => r.ok);
 }
 
 async function verifyWith(model: string, lang: string, items: { gapped: string; answer: string; translation: string }[]): Promise<{ ok: boolean; sure: boolean }[]> {
