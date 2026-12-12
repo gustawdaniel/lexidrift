@@ -1,12 +1,70 @@
 ---
+// Współpraca: twórcy, nauczyciele, kontrybutorzy i badacze.
 import Layout from '../layouts/Layout.astro';
-import PartnersComponent from '../components/Partners.vue';
-import Navigation from '../components/Navigation.vue';
-import Footer from '../components/Footer.vue';
+import SiteHeader from '../components/SiteHeader.astro';
+import SiteFooter from '../components/SiteFooter.astro';
+
+const GITHUB = 'https://github.com/gustawdaniel/lexidrift';
+
+const ways = [
+	{
+		tag: 'creators',
+		title: 'Learn in public',
+		body: 'Use Lexidrift on your channel or at your events: set a public vocabulary goal, show your memory curves and forgetting law as you go. Creators get promoted on our social media — and we are open to paid collaborations.'
+	},
+	{
+		tag: 'teachers',
+		title: 'Classes and tutoring',
+		body: 'One daily session per student, with statistics that show which words leak, which they confuse and which exercise formats are hard for them — measured, not self-reported.'
+	},
+	{
+		tag: 'researchers',
+		title: 'Memory and language-learning research',
+		body: 'Every model is documented on the methods page and every answer can be exported. If you study spaced repetition, retrieval practice or vocabulary acquisition, let’s talk about studies and data.'
+	},
+	{
+		tag: 'open source',
+		title: 'Contribute',
+		body: 'The whole project is on GitHub: a SvelteKit app, a Fastify API, and services for definitions, speech and images. Issues, ideas and pull requests are welcome — so are translations and new languages.'
+	}
+];
 ---
 
-<Layout>
-    <Navigation client:load/>
-    <PartnersComponent client:load/>
-    <Footer client:load/>
+<Layout title="Partners & collaboration | Lexidrift" description="Creators, teachers, researchers and contributors: ways to work with Lexidrift." path="/partners/">
+	<div class="min-h-screen bg-ld-bg font-sans text-ld-ink antialiased">
+		<SiteHeader />
+		<main class="mx-auto max-w-5xl px-5 py-14">
+			<p class="font-mono text-[11px] tracking-wider text-ld-accent uppercase">partners &amp; collaboration</p>
+			<h1 class="mt-3 max-w-3xl text-4xl font-semibold tracking-tight sm:text-5xl">Learn in public. Teach with data. Build it with us.</h1>
+			<p class="mt-5 max-w-2xl text-lg text-ld-muted">Lexidrift is free and open source. If you would like to use it with an audience, a class or a study, there is probably a way to do it together.</p>
+
+			<div class="mt-12 grid gap-px overflow-hidden rounded-xl border border-ld-line bg-ld-line sm:grid-cols-2">
+				{ways.map((w) => (
+					<div class="bg-ld-panel p-6">
+						<p class="font-mono text-[11px] tracking-wider text-ld-accent uppercase">{w.tag}</p>
+						<h2 class="mt-3 text-lg font-semibold">{w.title}</h2>
+						<p class="mt-2 text-sm leading-relaxed text-ld-muted">{w.body}</p>
+					</div>
+				))}
+			</div>
+
+			<section class="mt-12 rounded-2xl border border-ld-line bg-ld-panel p-6 md:p-8">
+				<h2 class="text-xl font-semibold">Get in touch</h2>
+				<p class="mt-2 text-ld-muted">Write a few words about who you are and what you have in mind: <a data-contact class="font-medium text-ld-accent hover:underline">—</a></p>
+				<div class="mt-5 flex flex-wrap gap-3">
+					<a href="/methods/" class="rounded-md border border-ld-line px-4 py-2 text-sm font-medium hover:border-ld-accent">Read the methods</a>
+					<a href={GITHUB} class="rounded-md border border-ld-line px-4 py-2 text-sm font-medium hover:border-ld-accent" data-umami-event="SM:Github" data-umami-event-place="partners">GitHub</a>
+				</div>
+			</section>
+		</main>
+		<SiteFooter />
+	</div>
 </Layout>
+
+<script is:inline>
+	for (const a of document.querySelectorAll('[data-contact]')) {
+		const e = ['gustaw.daniel', 'gmail.com'].join('@');
+		a.textContent = e;
+		a.href = 'mailto:' + e;
+	}
+</script>

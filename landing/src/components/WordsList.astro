@@ -37,7 +37,7 @@ const name = LANG_NAME[lang];
 
         <h1 class="mt-8 text-4xl font-semibold tracking-tight">Most frequent {name} words</h1>
         <p class="mt-3 max-w-2xl text-ld-muted">
-            Words {page.start + 1}–{page.end + 1} of {page.total.toLocaleString('en')}, ordered by how often they appear in real text.
+            Words {page.start + 1}–{page.end + 1} of {page.total.toLocaleString('en')}, ordered by how often they are spoken in film and TV subtitles (OpenSubtitles 2018).
             {withPage > 0 && <> The {withPage} highlighted words on this page have their own page with translations, definitions and example sentences.</>}
         </p>
 

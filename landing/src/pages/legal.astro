@@ -1,12 +1,107 @@
 ---
+// Polityka prywatności i informacje prawne — zgodne z tym, co aplikacja faktycznie zbiera i komu przekazuje (stan 2026-12).
 import Layout from '../layouts/Layout.astro';
-import LegalComponent from '../components/Legal.vue';
-import Navigation from '../components/Navigation.vue';
-import Footer from '../components/Footer.vue';
+import SiteHeader from '../components/SiteHeader.astro';
+import SiteFooter from '../components/SiteFooter.astro';
+
+const UPDATED = '12 December 2026';
+
+const stored = [
+	['Account', 'Your e-mail address, name and profile picture from Google sign-in. Used to identify you; nothing else is read from your Google account.'],
+	['Settings', 'The languages you learn, the language explanations come through, new words per day, daily time goal, reminder time and time zone.'],
+	['Learning history', 'Every answer: the word, the exercise, what you typed or said (as text), whether it was right, how long it took, hints used, and the scheduler’s state. This is what the schedule and the statistics are computed from.'],
+	['Reports', 'Exercises you report as wrong, with your optional comment.'],
+	['Push subscription', 'If you turn on reminders: the browser’s push endpoint, so a reminder can be delivered.']
+];
+
+const processors = [
+	['MongoDB Atlas (AWS, Frankfurt, EU)', 'database — all data listed above'],
+	['Google', 'sign-in (Google Identity Services)'],
+	['OpenAI', 'checking free-text answers and generating exercises: the expected word, the exercise and your typed answer — never your name or e-mail. Voice answers in browsers without built-in speech recognition are sent as audio for transcription.'],
+	['Your browser vendor', 'built-in speech recognition (Chrome, Safari) when you answer by voice, and push delivery (e.g. Google, Apple, Mozilla) when reminders are on'],
+	['Bugsink', 'error reports from the app: the error and the page, with an internal user id only — no e-mail, cookies, headers or URL parameters'],
+	['Umami Cloud', 'privacy-friendly, cookie-less visit statistics on this website (lexidrift.com), no personal data']
+];
 ---
 
-<Layout>
-    <Navigation client:load/>
-    <LegalComponent client:load/>
-    <Footer client:load/>
+<Layout title="Legal & privacy | Lexidrift" description="What data Lexidrift stores, why, who processes it, and how to export or delete it." path="/legal/">
+	<div class="min-h-screen bg-ld-bg font-sans text-ld-ink antialiased">
+		<SiteHeader />
+		<main class="mx-auto max-w-3xl px-5 py-14">
+			<p class="font-mono text-[11px] tracking-wider text-ld-accent uppercase">legal &amp; policies</p>
+			<h1 class="mt-3 text-4xl font-semibold tracking-tight sm:text-5xl">Privacy, plainly</h1>
+			<p class="mt-5 text-lg text-ld-muted">
+				Lexidrift is a free, open-source personal project. It stores only what it needs to schedule your reviews and show your statistics, and you can take all of it with you. Last updated {UPDATED}.
+			</p>
+
+			<section class="mt-14">
+				<h2 class="text-2xl font-semibold">What is stored</h2>
+				<dl class="mt-6 divide-y divide-ld-line overflow-hidden rounded-xl border border-ld-line bg-ld-panel">
+					{stored.map(([k, v]) => (
+						<div class="grid gap-1 p-4 sm:grid-cols-[10rem_1fr] sm:gap-4">
+							<dt class="font-medium">{k}</dt>
+							<dd class="text-ld-muted">{v}</dd>
+						</div>
+					))}
+				</dl>
+				<p class="mt-4 text-sm text-ld-muted">
+					The app keeps your session and preferences in your browser’s local storage; it sets no advertising or tracking cookies. Nothing is sold or shared for marketing.
+				</p>
+			</section>
+
+			<section class="mt-14">
+				<h2 class="text-2xl font-semibold">Who processes it</h2>
+				<div class="mt-6 overflow-x-auto rounded-xl border border-ld-line">
+					<table class="w-full text-sm">
+						<tbody>
+							{processors.map(([k, v]) => (
+								<tr class="border-t border-ld-line first:border-0">
+									<td class="w-56 px-4 py-3 align-top font-medium">{k}</td>
+									<td class="px-4 py-3 text-ld-muted">{v}</td>
+								</tr>
+							))}
+						</tbody>
+					</table>
+				</div>
+				<p class="mt-4 text-sm text-ld-muted">Generated sentences, images and audio are made from dictionary words only and cached for everyone — they contain no data about you.</p>
+			</section>
+
+			<section class="mt-14">
+				<h2 class="text-2xl font-semibold">Your rights</h2>
+				<ul class="mt-4 list-disc space-y-2 pl-5 text-ld-muted">
+					<li><strong class="text-ld-ink">Export</strong> — every answer you have given can be downloaded as CSV or JSON from the Stats page, at any time.</li>
+					<li><strong class="text-ld-ink">Deletion and correction</strong> — write to the address below and your account and learning history will be deleted, or corrected.</li>
+					<li><strong class="text-ld-ink">Objection</strong> — you can stop using the app at any time; reminders can be switched off in Settings.</li>
+				</ul>
+				<p class="mt-4 text-ld-muted">The legal basis is the performance of the service you sign up for (GDPR Art. 6(1)(b)). Data are kept while your account exists.</p>
+			</section>
+
+			<section class="mt-14">
+				<h2 class="text-2xl font-semibold">Operator &amp; contact</h2>
+				<div class="mt-4 rounded-xl border border-ld-line bg-ld-panel p-5 text-ld-muted">
+					<p><strong class="text-ld-ink">Individual Entrepreneur Daniel Kamil Gustaw</strong>, registered 23/03/2022 in Georgia, tax identification number 305517072.</p>
+					<p class="mt-1">Tbilisi, 0179, Vake district, Zakaria Paliashvili street, N 41, entrance 1, basement floor.</p>
+					<p class="mt-3">E-mail: <a data-contact class="font-medium text-ld-accent hover:underline">—</a></p>
+				</div>
+				<p class="mt-4 text-sm text-ld-muted">Lexidrift has no paid plans. The source code is public on <a href="https://github.com/gustawdaniel/lexidrift" class="text-ld-accent hover:underline">GitHub</a>.</p>
+			</section>
+
+			<section class="mt-14">
+				<h2 class="text-2xl font-semibold">Data sources</h2>
+				<p class="mt-4 text-ld-muted">
+					Word frequencies come from <a href="https://github.com/hermitdave/FrequencyWords" class="text-ld-accent hover:underline">FrequencyWords</a> by Hermit Dave, built from OpenSubtitles 2018 (<a href="https://opus.nlpl.eu/OpenSubtitles2018.php" class="text-ld-accent hover:underline">OPUS</a>), licensed <a href="https://creativecommons.org/licenses/by-sa/4.0/" class="text-ld-accent hover:underline">CC BY-SA 4.0</a>.
+				</p>
+			</section>
+		</main>
+		<SiteFooter />
+	</div>
 </Layout>
+
+<!-- adres składany w przeglądarce, żeby nie trafiał do prostych zbieraczy e-maili -->
+<script is:inline>
+	for (const a of document.querySelectorAll('[data-contact]')) {
+		const e = ['gustaw.daniel', 'gmail.com'].join('@');
+		a.textContent = e;
+		a.href = 'mailto:' + e;
+	}
+</script>
