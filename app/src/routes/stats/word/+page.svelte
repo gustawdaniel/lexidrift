@@ -79,7 +79,12 @@
 			? [{ key: 'S', label: 'stability S', color: 'var(--viz-pos)', points: committed.map((a) => ({ x: a.t, y: Math.log10(a.Sa!), note: `${a.ok ? 'recalled' : 'failed'} · rating ${a.rating ?? '—'}` })) }]
 			: []
 	);
-	const S_TICKS = [1 / 24, 1, 7, 30, 180, 365].map((s) => Math.log10(s));
+	// oś log: zakres z danych (z marginesem), podziałka tylko w zakresie
+	const sDomain = $derived.by((): [number, number] => {
+		const v = committed.map((a) => Math.log10(a.Sa!));
+		return v.length ? [Math.min(-1.5, Math.min(...v) - 0.2), Math.max(1, Math.max(...v) + 0.2)] : [-1.5, 1];
+	});
+	const S_TICKS = $derived([1 / 24, 1, 7, 30, 180, 365, 1825].map((s) => Math.log10(s)).filter((v) => v >= sDomain[0] && v <= sDomain[1]));
 
 	// ---- rozkład a posteriori k_w (gęstość na osi log) ----
 	const kSeries = $derived.by((): Series[] => {
@@ -213,7 +218,7 @@
 			</Panel>
 
 			<Panel title="stability ladder" hint="Stability S after each scheduled review (log scale). Each successful review should multiply it; a lapse resets it.">
-				<LineChart series={ladder} kind="step" xScale="time" xFormat={dateFmt} yTicks={S_TICKS} yFormat={(v) => days(10 ** v)} yLabel="S (log)" height={190} empty="no scheduled reviews yet" />
+				<LineChart series={ladder} kind="step" xScale="time" xFormat={dateFmt} yDomain={sDomain} yTicks={S_TICKS} yFormat={(v) => days(10 ** v)} yLabel="S (log)" height={190} empty="no scheduled reviews yet" />
 			</Panel>
 		</div>
 
@@ -266,7 +271,7 @@
 			<div class="table-scroll">
 				<table class="w-full font-mono text-xs whitespace-nowrap">
 					<thead class="text-faint">
-						<tr><th class="py-1 text-left">when</th><th class="text-left">format</th><th class="text-left">kind</th><th class="text-right">result</th><th class="text-right">time</th><th class="text-right" title="FSRS recall probability before the answer">R</th><th class="text-right" title="days since previous review">gap</th><th class="text-right">S before → after</th><th class="text-left">note</th></tr>
+						<tr><th class="py-1 text-left">when</th><th class="text-left">format</th><th class="text-left">kind</th><th class="text-right">result</th><th class="text-right">time</th><th class="text-right" title="FSRS recall probability before the answer">R</th><th class="text-right" title="days since previous review">gap</th><th class="pr-3 text-right">S before → after</th><th class="pl-3 text-left">note</th></tr>
 					</thead>
 					<tbody>
 						{#each answers as a, i (i)}
@@ -278,8 +283,8 @@
 								<td class="text-right">{secs(a.ms)}</td>
 								<td class="text-right">{pc(a.R)}</td>
 								<td class="text-right text-faint">{a.elapsed !== null ? days(a.elapsed) : ''}</td>
-								<td class="text-right">{a.committed && a.Sa !== null ? `${days(a.S)} → ${days(a.Sa)}` : ''}</td>
-								<td class="pl-2 text-muted">{a.err ?? ''}{a.cw !== null && log.words[a.cw] ? ` → ${log.words[a.cw].word}` : ''}</td>
+								<td class="pr-3 text-right">{a.committed && a.Sa !== null ? `${days(a.S)} → ${days(a.Sa)}` : ''}</td>
+								<td class="pl-3 text-muted">{a.err ?? ''}{a.cw !== null && log.words[a.cw] ? ` → ${log.words[a.cw].word}` : ''}</td>
 							</tr>
 						{/each}
 					</tbody>
