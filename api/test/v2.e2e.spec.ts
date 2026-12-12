@@ -111,7 +111,8 @@ describe('session queue', () => {
         })));
         const res = await app.inject({method: 'GET', url: '/v2/session?limit=20', headers: auth});
         const items = res.json().items;
-        expect(items.map((i: {definition: {word: string}}) => i.definition.word)).toEqual(['que', 'casa', 'perro']);
+        // model jest losowy (Thompson sampling): kolejność w obrębie najczęstszych może się zmieniać, zbiór nie
+        expect(items.map((i: {definition: {word: string}}) => i.definition.word).sort()).toEqual(['casa', 'perro', 'que']);
         // słów już oblanych w próbie nie sprawdzamy drugi raz
         expect(items.filter((i: {probe: boolean; definition: {word: string}}) => i.probe && i.definition.word !== 'que')).toHaveLength(0);
         const model = await app.inject({method: 'GET', url: `/v2/stats/vocab-model?lang=${LANG}`, headers: auth});
