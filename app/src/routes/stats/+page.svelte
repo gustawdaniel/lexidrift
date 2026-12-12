@@ -4,6 +4,7 @@
 	import { sortRows } from '#lib/stats/log.js';
 	import LangBadge from '#lib/ui/LangBadge.svelte';
 	import Bars from '#lib/ui/stats/Bars.svelte';
+	import ActivityChart from '#lib/ui/viz/ActivityChart.svelte';
 	import Panel from '#lib/ui/stats/Panel.svelte';
 
 	// Kokpit główny (/stats): tylko sygnały wysokowartościowe i wzorce behawioralne.
@@ -295,10 +296,10 @@
 
 		<Panel
 			title="activity · {activityRange === 'auto' ? `last ${visibleDaily.length} days` : `last ${activityRange} days`}"
-			hint="answers vs correct per day; tap or hover any bar for exact numbers · see Vocabulary & dynamics for normal vs drill split"
+			hint="one column per day: correct answers at the bottom, mistakes on top, accuracy above · minutes and new words in the strips below · tap or hover a day"
 			guide={{
 				why: 'Tracks daily consistency, volume spikes, and how tightly total answers track correct answers.',
-				read: 'A wide gap between answers and correct bars means heavy relearning/friction that day. Compare against new words added below.',
+				read: 'Column height = all answers; the red cap is mistakes, so a tall cap means friction or relearning that day. The dashed line is the 7-day mean. Strip “min”: minutes on a continuous colour scale (brighter = longer). Strip “new”: circle area ∝ new words. Shaded columns are weekends.',
 				action: 'Aim for steady daily minutes rather than boom-and-bust spikes — big new-word bursts create a review wave 2–4 days later.'
 			}}
 		>
@@ -311,17 +312,7 @@
 					>
 				{/each}
 			</div>
-			<Bars items={visibleDaily.map((d) => ({ label: d.day.slice(5), value: d.answers, value2: d.correct, note: d.answers ? `${pc(d.correct / d.answers)} ok · ${d.minutes} min` : undefined }))} series={['answers', 'correct']} labelEvery={visibleDaily.length > 20 ? 5 : 1} />
-			<div class="mt-4 grid gap-4 sm:grid-cols-2">
-				<div class="min-w-0">
-					<p class="mb-1 font-mono text-[11px] text-faint">minutes per day</p>
-					<Bars items={visibleDaily.map((d) => ({ label: d.day.slice(5), value: d.minutes }))} height={76} format={(v) => `${Math.round(v)}m`} labelEvery={visibleDaily.length > 16 ? 5 : 1} />
-				</div>
-				<div class="min-w-0">
-					<p class="mb-1 font-mono text-[11px] text-faint">new words per day</p>
-					<Bars items={visibleDaily.map((d) => ({ label: d.day.slice(5), value: d.newWords }))} height={76} format={(v) => String(v)} labelEvery={visibleDaily.length > 16 ? 5 : 1} color="bg-test" />
-				</div>
-			</div>
+			<ActivityChart days={visibleDaily} />
 		</Panel>
 
 		<div class="grid gap-4 lg:grid-cols-2">
