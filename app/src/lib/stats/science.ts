@@ -151,7 +151,7 @@ function layoutComponent(nodes: number[], edges: Edge[], iterations: number): No
 		pos.forEach((p, i) => ((p.x = N === 1 ? 0.5 : i === 0 ? 0.15 : 0.85), (p.y = 0.5)));
 		return pos;
 	}
-	const k = Math.sqrt(1 / N);
+	const k = 1.4 * Math.sqrt(1 / N);
 	let temp = 0.1;
 	for (let it = 0; it < iterations; it++) {
 		const disp = pos.map(() => ({ x: 0, y: 0 }));
@@ -188,10 +188,10 @@ function layoutComponent(nodes: number[], edges: Edge[], iterations: number): No
 	const xs = pos.map((p) => p.x);
 	const ys = pos.map((p) => p.y);
 	const [x0, x1, y0, y1] = [Math.min(...xs), Math.max(...xs), Math.min(...ys), Math.max(...ys)];
-	const span = Math.max(x1 - x0, y1 - y0, 1e-6);
+	// każda oś osobno: składowa wypełnia całą komórkę (wydłużone łańcuchy nie zostają płaskim paskiem)
 	for (const p of pos) {
-		p.x = 0.5 + (p.x - (x0 + x1) / 2) / span;
-		p.y = 0.5 + (p.y - (y0 + y1) / 2) / span;
+		p.x = x1 > x0 ? (p.x - x0) / (x1 - x0) : 0.5;
+		p.y = y1 > y0 ? (p.y - y0) / (y1 - y0) : 0.5;
 	}
 	return pos;
 }
@@ -204,7 +204,7 @@ export function forceLayout(nodes: number[], edges: Edge[], aspect = 1.6, iterat
 	const find = (x: number): number => (parent.get(x) === x ? x : (parent.set(x, find(parent.get(x)!)), parent.get(x)!));
 	for (const e of edges) parent.set(find(e.a), find(e.b));
 	const comps = [...groupBy(nodes, find).values()].sort((a, b) => b.length - a.length);
-	const sizes = comps.map((c) => Math.sqrt(c.length));
+	const sizes = comps.map((c) => Math.pow(c.length, 0.6));
 	const rowMax = aspect * Math.sqrt(sizes.reduce((s, x) => s + x * x, 0)) * 1.1;
 	const placed: { comp: number[]; x: number; y: number; s: number }[] = [];
 	let x = 0;
@@ -230,7 +230,7 @@ export function forceLayout(nodes: number[], edges: Edge[], aspect = 1.6, iterat
 	const out: NodePos[] = [];
 	for (const p of placed) {
 		const sub = layoutComponent(p.comp, edges.filter((e) => p.comp.includes(e.a)), iterations);
-		const pad = 0.18;
+		const pad = p.comp.length > 2 ? 0.1 : 0.22;
 		for (const n of sub) {
 			out.push({
 				...n,
