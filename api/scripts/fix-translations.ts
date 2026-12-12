@@ -5,6 +5,7 @@
 import 'dotenv/config';
 import {mkdirSync, readFileSync, writeFileSync} from 'node:fs';
 import {MongoClient, ObjectId} from 'mongodb';
+import {findLeaks} from '../src/v2/leak';
 
 const LANGS = ['en', 'de', 'es', 'pl', 'ru'];
 const NAMES: Record<string, string> = {en: 'English', de: 'German', es: 'Spanish', pl: 'Polish', ru: 'Russian'};
@@ -74,6 +75,10 @@ async function apply(db: ReturnType<MongoClient['db']>, planFile: string) {
     mkdirSync('../backup', {recursive: true});
     const backup: unknown[] = [];
     let changed = 0;
+    let rejected = 0;
+    const known = async (lang: string, w: string) => Boolean(await db.collection('words').findOne(
+        {lang, word: w, ...(lang === 'en' ? {rank: {$lte: 30_000}} : {})}, {projection: {_id: 1}},
+    ));
     for (const d of plan.docs) {
         const _id = new ObjectId(d.id);
         const doc = await db.collection(d.col).findOne({_id});
@@ -82,7 +87,15 @@ async function apply(db: ReturnType<MongoClient['db']>, planFile: string) {
         for (const f of d.fixes ?? []) {
             // klucz: "ex<i>" (przykład definicji), "ch<i>" (zwrot), "cz" (zdanie z luką)
             const m = f.key.match(/^(ex|ch)(\d+)$/);
+            f.target = f.target?.match(/\b(en|de|es|pl|ru)\b/)?.[1] ?? f.target; // "Polish (pl)" → "pl"
             if (!f.fixed?.trim() || !LANGS.includes(f.target)) continue;
+            // poprawka nie może sama wprowadzać przecieku ("Miss García ist…" w niemieckim)
+            const item = d.items.find((it) => it.key === f.key && (it.target === f.target || d.col === 'ai_exercises'));
+            if (item && (await findLeaks({source: item.source, sourceLang: item.sourceLang, translation: f.fixed, targetLang: f.target, word: d.word, known})).length) {
+                rejected++;
+                console.error(`rejected (leak) ${d.word} ${f.key}:${f.target}: ${f.fixed}`);
+                continue;
+            }
             const current = d.col === 'definitions' ? doc.examples?.[Number(m?.[2])]?.[f.target]
                 : f.key === 'cz' ? doc.exercise?.translation : doc.exercise?.chunks?.[Number(m?.[2])]?.translation;
             if (current?.trim() === f.fixed.trim()) continue; // "poprawka" identyczna z oryginałem
@@ -97,7 +110,7 @@ async function apply(db: ReturnType<MongoClient['db']>, planFile: string) {
     }
     const file = `../backup/translations-before-fix-${new Date().toISOString().slice(0, 19).replace(/:/g, '')}.json`;
     writeFileSync(file, JSON.stringify(backup));
-    console.error(`applied ${changed} field fixes in ${backup.length} docs; originals saved to ${file}`);
+    console.error(`applied ${changed} field fixes in ${backup.length} docs, rejected ${rejected}; originals saved to ${file}`);
 }
 
 (async () => {
