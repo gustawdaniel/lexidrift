@@ -8,6 +8,7 @@
 	import Kbd from './Kbd.svelte';
 	import Mic from './Mic.svelte';
 	import RussianKeyboard from './RussianKeyboard.svelte';
+	import ReportDialog, { type ReportAction } from './ReportDialog.svelte';
 	import { applyInsertedText, convertAsciiBeforeCursor, deleteBeforeCursor, insertAtCursor } from '../russianKeyboard';
 	import { ActiveTimer, type TimingSnapshot } from '../timer';
 	import { autoSpeak, stopSpeaking } from '../media';
@@ -255,19 +256,39 @@
 		return undefined;
 	}
 
-	let reporting = $state(false);
-	async function reportBroken() {
-		const ex = shownExercise();
-		if (!ex || reporting) return;
-		reporting = true;
+	// zgłoszenie problemu: okno z kategorią, komentarzem i wyborem (tylko raport / nie licz / usuń ćwiczenie)
+	let reportOpen = $state(false);
+	function openReport() {
 		stopSpeaking();
-		try {
-			await api('/v2/exercise/report', { method: 'POST', body: { definitionId: definition.id, ...ex } });
-		} catch {
-			// zgłoszenie nieudane — i tak nie liczymy tej odpowiedzi
-		}
-		onvoid();
+		timer.pause('blur'); // czas w oknie zgłoszenia nie jest czasem odpowiedzi
+		reportOpen = true;
 	}
+	function closeReport() {
+		reportOpen = false;
+		if (!document.hidden && document.hasFocus()) timer.resume();
+		if (!verdict) input?.focus();
+	}
+	function reported(action: ReportAction) {
+		if (action !== 'report') onvoid();
+	}
+	const reportContext = $derived({
+		definitionId: definition.id,
+		mode,
+		exercise: shownExercise(),
+		shown: {
+			word: definition.word,
+			prompt: promptText,
+			expected,
+			sentence: fullSentence,
+			translation: sentenceTranslation,
+			imagePrompt: definition.functionWord ? undefined : example?.image_prompt,
+			answer: answer || undefined,
+			verdictCorrect: verdict ? verdict.correct : undefined,
+			correctForm: verdict?.correctForm,
+			feedback: verdict?.feedback || undefined,
+			hints: String(hints)
+		}
+	});
 
 	async function submit(correct: boolean) {
 		if (sending) return;
@@ -577,11 +598,12 @@
 		</div>
 	{/if}
 
-	{#if (mode === 'chunk' || mode === 'cloze') && ready && !verdict?.exerciseBroken}
+	{#if !verdict?.exerciseBroken}
 		<div class="flex justify-end">
-			<button class="text-[11px] text-faint hover:text-bad" onclick={reportBroken} disabled={reporting} title="The exercise itself is wrong — remove it, this answer won't count">
-				{reporting ? 'reporting…' : 'exercise is wrong?'}
-			</button>
+			<button class="text-[11px] text-faint hover:text-bad" onclick={openReport} title="Report a problem with this card (grammar, translation, image…)">report a problem</button>
 		</div>
+	{/if}
+	{#if reportOpen}
+		<ReportDialog context={reportContext} canVoid onclose={closeReport} ondone={reported} />
 	{/if}
 </article>

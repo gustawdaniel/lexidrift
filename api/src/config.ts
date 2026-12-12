@@ -25,6 +25,8 @@ export const serverVariables = z.object({
     // v2 (app.lexidrift.com): ćwiczenia i ocena odpowiedzi przez AI
     OPENAI_API_KEY: z.string().default(''),
     AI_MODEL: z.string().default('gpt-4o-mini'),
+    // mocniejszy model do kontroli gramatyki ćwiczeń i oceny odpowiedzi w lukach (mini myli np. der/den)
+    CHECK_MODEL: z.string().default('gpt-4o'),
     TRANSCRIBE_MODEL: z.string().default('gpt-4o-mini-transcribe'),
     LEXIFY_URL: z.string().default('https://lexify.lexidrift.com'),
     // token usługowy dla wywołań API → lexify/vocalize (ten sam SERVICE_TOKEN w ich .env)

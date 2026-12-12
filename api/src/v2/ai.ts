@@ -9,14 +9,14 @@ export function langName(code: string): string {
     return LANG_NAMES[code] ?? code;
 }
 
-async function chatJson<T>(system: string, user: string): Promise<T> {
+async function chatJson<T>(system: string, user: string, opts: { model?: string; temperature?: number } = {}): Promise<T> {
     if (!config.OPENAI_API_KEY) throw new Error('OPENAI_API_KEY is not configured on the API');
     const res = await fetch('https://api.openai.com/v1/chat/completions', {
         method: 'POST',
         headers: {'Content-Type': 'application/json', Authorization: `Bearer ${config.OPENAI_API_KEY}`},
         body: JSON.stringify({
-            model: config.AI_MODEL,
-            temperature: 0.7,
+            model: opts.model ?? config.AI_MODEL,
+            temperature: opts.temperature ?? 0.7,
             response_format: {type: 'json_object'},
             messages: [{role: 'system', content: system}, {role: 'user', content: user}],
         }),
@@ -47,7 +47,9 @@ export async function generateCloze(word: string, lang: string, nativeLang: stri
         const full = ex.sentence?.replace('___', ex.answer ?? '');
         // formy nieregularne (ser → fue, быть → был): akceptujemy, gdy AI podaje słowo jako formę słownikową
         const lemmaOk = Boolean(ex.lemma) && normalize(ex.lemma!) === normalize(word);
-        if (validGap(full, ex.sentence, ex.answer, lemmaOk ? ex.answer : word)) return ex;
+        if (!validGap(full, ex.sentence, ex.answer, lemmaOk ? ex.answer : word)) continue;
+        const [ok] = await verifyGapped(lang, [{gapped: ex.sentence, answer: ex.answer, translation: ex.translation}]);
+        if (ok) return ex;
     }
     throw new Error(`AI produced an invalid exercise for "${word}"`);
 }
@@ -79,10 +81,11 @@ export async function judgeAnswer(params: {
         'You are a precise but kind language tutor. Reply with JSON only.',
         `The learner studies ${langName(params.lang)}. Task shown to them: "${params.prompt}".
 Expected answer: "${params.expected}". Learner answered: "${params.answer}".
-First check the exercise itself: if the expected answer does not actually fit the task (e.g. it is only part of another word, the gap does not match it, or the sentence with the expected answer is wrong), set "exerciseBroken": true.
+First check the exercise itself, independently — do NOT assume the expected answer is right: put it into the gap and ask whether a native speaker would say that sentence (grammar, case, gender, agreement) with the shown meaning. If not (e.g. German "Wo ist den Hund?" — "sein" takes the nominative, so it must be "der"), or the expected answer is only part of another word, set "exerciseBroken": true and give the truly correct form in "correctForm". Never invent grammar rules to justify the expected answer.
 The learner may answer by voice (speech-to-text): if the answer repeats the whole sentence or part of it with the correct word in the gap, it is correct — ignore punctuation, case, and spacing/spelling variants produced by dictation (e.g. "не важно" vs "неважно").
 Accept the answer if it is a correct ${langName(params.lang)} word or form with the same meaning in this context (ignore case and minor accent mistakes). Reject other words, wrong forms that change meaning, or different languages.
 Return JSON: {"exerciseBroken": true|false, "correct": true|false, "feedback": "<max 2 short sentences in ${langName(params.nativeLang)}; if wrong explain the difference or give a memory hook>", "correctForm": "<best correct answer>"}.`,
+        {model: config.CHECK_MODEL, temperature: 0},
     );
 }
 
@@ -212,6 +215,7 @@ async function generateChunksOnce(word: string, lang: string, nativeLang: string
 Give 4 very common, short ${langName(lang)} chunks or mini-sentences (2–7 words) that use "${word}" (each showing a different typical use).
 Prefer the exact spelling "${word}" when natural; if the word normally inflects or expands in real speech (e.g. Russian pronouns/prepositions like мой/моя, этот/эта, в/во, ё/е; Spanish haber→he/ha, ud→usted, accented forms like quién/cuánto/cuál; German der/dem/zu/zum), use the natural form and put that exact form in "answer".
 Do not confuse distinct words (e.g. Spanish "que" vs "qué" when "${word}" is "que").
+Every chunk must be fully grammatical as a native speaker would say it. Never force "${word}" into a slot where grammar requires another form (e.g. German "Wo ist den Hund?" is wrong — "sein" takes the nominative "der"; use "den" only where the accusative is required, like "Ich sehe den Hund").
 For each: {"text": "<chunk>", "answer": "<exact word form of '${word}' as it appears in the chunk>", "translation": "<${translationTask(lang, nativeLang, 'the chunk')}>"}.
 Return JSON: {"chunks": [...]}.`,
     );
@@ -226,8 +230,31 @@ Return JSON: {"chunks": [...]}.`,
         return ok ? [{text: c.text, gapped: gap.gapped, answer: gap.answer, translation: c.translation}] : [];
     });
     // jeśli co najmniej 2 zwroty mają dokładnie to słowo (que ≠ qué), preferujemy je; inaczej zostawiamy też odmiany/akcenty
-    const exact = valid.filter((c) => c.answer.toLowerCase() === word.toLowerCase());
-    return exact.length >= 2 ? exact : valid;
+    // gramatykę sprawdza osobno mocniejszy model (gpt-4o-mini potrafi wstawić "den" tam, gdzie musi być "der")
+    const verdicts = await verifyGapped(lang, valid);
+    const correct = valid.filter((_, i) => verdicts[i]);
+    const exact = correct.filter((c) => c.answer.toLowerCase() === word.toLowerCase());
+    return exact.length >= 2 ? exact : correct;
+}
+
+// Kontrola ćwiczeń z luką: czy zdanie z odpowiedzią jest poprawne i czy odpowiedź jest jedyną naturalną formą w luce.
+// Zwraca true/false dla każdego elementu (w tej samej kolejności). Błąd AI = odrzucamy wszystko (lepiej wygenerować ponownie).
+export async function verifyGapped(lang: string, items: { gapped: string; answer: string; translation: string }[]): Promise<boolean[]> {
+    if (!items.length) return [];
+    const list = items.map((it, i) => `${i}. "${it.gapped}" — answer: "${it.answer}" — meaning: "${it.translation}"`).join('\n');
+    const res = await chatJson<{ results: { i: number; ok: boolean; reason?: string }[] }>(
+        'You are a strict native-speaker proofreader and grammar teacher. Reply with JSON only.',
+        `Check these ${langName(lang)} gap-fill exercises. For each, put the answer into "___" and decide:
+- is the resulting sentence fully grammatical and natural (case, gender, number, agreement, word order)?
+- does it mean what the given meaning says?
+- is the answer the form a native speaker would put there (not a different case/gender of the same word)?
+ok = true only if all three hold. Be strict about grammar; do not rationalize errors.
+${list}
+Return JSON: {"results": [{"i": <index>, "ok": true|false, "reason": "<short, only if not ok>"}]}.`,
+        {model: config.CHECK_MODEL, temperature: 0},
+    );
+    const byIndex = new Map((res.results ?? []).map((r) => [r.i, r.ok === true]));
+    return items.map((_, i) => byIndex.get(i) ?? false);
 }
 
 const SPEECH_LANG: Record<string, string> = {en: 'en', de: 'de', es: 'es', pl: 'pl', ru: 'ru'};

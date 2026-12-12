@@ -195,6 +195,60 @@ describe('answer check (without AI)', () => {
     });
 });
 
+describe('exercise reports', () => {
+    async function seedChunks(definitionId: ObjectId) {
+        const chunks = ['a', 'b', 'c'].map((x) => ({text: `${x} uno`, gapped: `${x} ___`, answer: 'uno', translation: x}));
+        await db.collection('ai_exercises').insertOne({definitionId, nativeLang: 'pl', kind: 'chunks', exercise: {chunks}, verified: true});
+        await db.collection('ai_exercises').insertOne({definitionId, nativeLang: 'pl', kind: 'verdict', exercise: {correct: false}});
+    }
+
+    it('"report" only stores an open report with context and leaves the exercise alone', async () => {
+        const app = await testApp();
+        const {auth} = await seedUser(db);
+        const definitionId = [...defs.values()][0];
+        await seedChunks(definitionId);
+        const res = await app.inject({
+            method: 'POST', url: '/v2/exercise/report', headers: auth,
+            payload: {
+                definitionId: String(definitionId), mode: 'chunk', action: 'report', categories: ['translation', 'image'],
+                comment: 'translation should be "x"', exercise: {kind: 'chunk', text: 'a uno'}, shown: {prompt: 'a ___', verdictCorrect: false},
+            },
+        });
+        expect(res.statusCode).toBe(200);
+        const report = await db.collection('exercise_reports').findOne({definitionId});
+        expect(report).toMatchObject({action: 'report', status: 'open', categories: ['translation', 'image'], comment: 'translation should be "x"', shown: {prompt: 'a ___', verdictCorrect: false}});
+        const doc = await db.collection('ai_exercises').findOne({definitionId, kind: 'chunks'});
+        expect(doc?.exercise.chunks).toHaveLength(3);
+        expect(await db.collection('ai_exercises').countDocuments({definitionId, kind: 'verdict'})).toBe(1);
+    });
+
+    it('"remove" drops that chunk and its cached verdicts; old clients ({kind, text}) still remove', async () => {
+        const app = await testApp();
+        const {auth} = await seedUser(db);
+        const definitionId = [...defs.values()][0];
+        await seedChunks(definitionId);
+        const res = await app.inject({
+            method: 'POST', url: '/v2/exercise/report', headers: auth,
+            payload: {definitionId: String(definitionId), action: 'remove', exercise: {kind: 'chunk', text: 'a uno'}},
+        });
+        expect(res.statusCode).toBe(200);
+        const doc = await db.collection('ai_exercises').findOne({definitionId, kind: 'chunks'});
+        expect(doc?.exercise.chunks.map((c: {text: string}) => c.text)).toEqual(['b uno', 'c uno']);
+        expect(await db.collection('ai_exercises').countDocuments({definitionId, kind: 'verdict'})).toBe(0);
+
+        const legacy = await app.inject({method: 'POST', url: '/v2/exercise/report', headers: auth, payload: {definitionId: String(definitionId), kind: 'chunk', text: 'b uno'}});
+        expect(legacy.json()).toMatchObject({action: 'remove'});
+        expect(await db.collection('ai_exercises').countDocuments({definitionId, kind: 'chunks'})).toBe(0); // zostałby 1 < 2 → cały zestaw
+    });
+
+    it('"remove" without an exercise is a 400', async () => {
+        const app = await testApp();
+        const {auth} = await seedUser(db);
+        const res = await app.inject({method: 'POST', url: '/v2/exercise/report', headers: auth, payload: {definitionId: String([...defs.values()][0]), action: 'remove'}});
+        expect(res.statusCode).toBe(400);
+    });
+});
+
 describe('stats log', () => {
     it('returns every answer as a compact row with the word table', async () => {
         const app = await testApp();

@@ -5,6 +5,7 @@
 	import Speak from './Speak.svelte';
 	import WordImage from './WordImage.svelte';
 	import Kbd from './Kbd.svelte';
+	import ReportDialog from './ReportDialog.svelte';
 	import { autoSpeak, stopSpeaking } from '../media';
 	import { prefs } from '../state/prefs.svelte';
 
@@ -47,6 +48,9 @@
 		return () => stopSpeaking();
 	});
 
+	// zgłoszenie problemu z kartą nowego słowa: tylko zapis do przeglądu
+	let reportOpen = $state(false);
+
 	function done(alreadyKnown: boolean) {
 		if (busy) return;
 		busy = true;
@@ -62,7 +66,7 @@
 	}
 
 	function onkey(e: KeyboardEvent) {
-		if (e.target instanceof HTMLInputElement) return;
+		if (reportOpen || e.target instanceof HTMLInputElement) return;
 		if (e.altKey && e.code === 'KeyR') {
 			e.preventDefault();
 			replayAudio();
@@ -128,4 +132,25 @@
 		<button class="btn-primary flex-1" onclick={() => done(false)} disabled={busy}>Got it <Kbd k="⏎" /></button>
 		<button class="btn flex-1" onclick={() => done(true)} disabled={busy}>Already know it <Kbd k="2" /></button>
 	</div>
+	<div class="flex justify-end">
+		<button class="text-[11px] text-faint hover:text-bad" onclick={() => { stopSpeaking(); reportOpen = true; }}>report a problem</button>
+	</div>
+	{#if reportOpen}
+		<ReportDialog
+			context={{
+				definitionId: definition.id,
+				mode: 'learn',
+				shown: {
+					word: definition.word,
+					translation: definition.translation[native],
+					definition: definition.definition[mono || !bridge ? definition.lang : native],
+					sentence: definition.functionWord ? chunks?.chunks.map((c) => c.text).join(' | ') : example?.[definition.lang],
+					sentenceTranslation: definition.functionWord ? chunks?.chunks.map((c) => c.translation).join(' | ') : example?.[native],
+					imagePrompt: definition.functionWord ? undefined : example?.image_prompt
+				}
+			}}
+			onclose={() => (reportOpen = false)}
+			ondone={() => undefined}
+		/>
+	{/if}
 </article>
