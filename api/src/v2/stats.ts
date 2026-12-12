@@ -97,8 +97,9 @@ export async function detailedStats(database: Db, uid: ObjectId, langs: string[]
 
     // ---- prognoza powtórek (30 dni) ----
     const forecast = Array.from({length: 30}, (_, i) => ({day: dayKey(new Date(now.getTime() + i * DAY), tzOffsetMin), due: 0}));
+    // dni kalendarzowe użytkownika (jak "due today"), nie okna 24 h od teraz — inaczej "now" łapało też jutrzejszy ranek
     for (const c of cards) {
-        const i = Math.max(0, Math.floor((c.due.getTime() - now.getTime()) / DAY));
+        const i = Math.max(0, Math.ceil((c.due.getTime() - dayEnd.getTime() + 1) / DAY));
         if (i < 30) forecast[i].due++;
     }
 

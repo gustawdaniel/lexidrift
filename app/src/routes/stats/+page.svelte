@@ -94,12 +94,15 @@
 		if (!data) return [];
 		const out: { tone: 'ok' | 'warn' | 'bad' | 'info'; tag: string; text: string }[] = [];
 
-		// 1) Najlepsza i najsłabsza godzina (z próbą ≥ 15 odpowiedzi)
-		const solidHours = data.hours.filter((h) => h.n >= 15 && h.accuracy !== null);
+		// 1) Najlepsza i najsłabsza godzina — tylko gdy różnica jest statystycznie istotna (test dwóch proporcji, |z| ≥ 2),
+		// inaczej sygnał skakał między godzinami po kilku nowych odpowiedziach
+		const solidHours = data.hours.filter((h) => h.n >= 30 && h.accuracy !== null);
 		if (solidHours.length >= 2) {
 			const best = [...solidHours].sort((a, b) => b.accuracy! - a.accuracy!)[0];
 			const worst = [...solidHours].sort((a, b) => a.accuracy! - b.accuracy!)[0];
-			if (best.accuracy! - worst.accuracy! >= 0.08) {
+			const pool = (best.accuracy! * best.n + worst.accuracy! * worst.n) / (best.n + worst.n);
+			const se = Math.sqrt(pool * (1 - pool) * (1 / best.n + 1 / worst.n));
+			if (best.accuracy! - worst.accuracy! >= 0.08 && se > 0 && (best.accuracy! - worst.accuracy!) / se >= 2) {
 				out.push({
 					tone: 'info',
 					tag: 'circadian',
