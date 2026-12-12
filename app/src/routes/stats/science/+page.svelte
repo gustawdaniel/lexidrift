@@ -93,16 +93,16 @@
 	const errShare = $derived(Object.fromEntries(ERR.map((e) => [e.key, wrong.length ? wrong.filter((a) => a.err === e.key).length / wrong.length : 0])));
 
 	// ---------- 3. sieć pomyłek ----------
+	const W = 720;
+	const H = 440;
 	const edges = $derived(confusionEdges(answers).slice(0, 40));
 	const graph = $derived.by(() => {
 		const nodes = [...new Set(edges.flatMap((e) => [e.a, e.b]))];
-		const pos = forceLayout(nodes, edges);
+		const pos = forceLayout(nodes, edges, W / H);
 		return { pos, byId: new Map(pos.map((p) => [p.id, p])) };
 	});
 	const maxEdge = $derived(Math.max(1, ...edges.map((e) => e.n)));
 	let hoverNode = $state<number | null>(null);
-	const W = 720;
-	const H = 440;
 
 	// ---------- 4. pochłaniacze czasu ----------
 	const cardByWi = $derived(new Map((stats.log?.cards ?? []).map((c) => [c.wi, c])));

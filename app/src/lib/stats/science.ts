@@ -1,5 +1,5 @@
 // Analizy "Memory science": osobiste prawo zapominania (MLE), anatomia błędów, sieć pomyłek, pochłaniacze czasu.
-import type { Answer } from './log.js';
+import { groupBy, type Answer } from './log.js';
 
 // ---------- krzywa zapominania FSRS-6: R(t, S) = (1 + f·t/S)^(−d), f = 0.9^(−1/d) − 1 ----------
 
@@ -135,20 +135,23 @@ export interface NodePos {
 	deg: number;
 }
 
-// Prosty, deterministyczny układ siłowy (Fruchterman–Reingold) w kwadracie [0,1]².
-export function forceLayout(nodes: number[], edges: Edge[], iterations = 300): NodePos[] {
+// Układ siłowy Fruchtermana–Reingolda dla jednej spójnej składowej, wynik w [0,1]².
+function layoutComponent(nodes: number[], edges: Edge[], iterations: number): NodePos[] {
 	const N = nodes.length;
-	if (!N) return [];
 	const idx = new Map(nodes.map((id, i) => [id, i]));
 	const pos = nodes.map((id, i) => {
 		const a = (2 * Math.PI * i) / N;
-		return { id, x: 0.5 + 0.35 * Math.cos(a), y: 0.5 + 0.35 * Math.sin(a), deg: 0 };
+		return { id, x: 0.5 + 0.4 * Math.cos(a), y: 0.5 + 0.4 * Math.sin(a), deg: 0 };
 	});
 	for (const e of edges) {
 		pos[idx.get(e.a)!].deg += e.n;
 		pos[idx.get(e.b)!].deg += e.n;
 	}
-	const k = Math.sqrt(1 / N) * 0.8;
+	if (N <= 2) {
+		pos.forEach((p, i) => ((p.x = N === 1 ? 0.5 : i === 0 ? 0.15 : 0.85), (p.y = 0.5)));
+		return pos;
+	}
+	const k = Math.sqrt(1 / N);
 	let temp = 0.1;
 	for (let it = 0; it < iterations; it++) {
 		const disp = pos.map(() => ({ x: 0, y: 0 }));
@@ -169,29 +172,72 @@ export function forceLayout(nodes: number[], edges: Edge[], iterations = 300): N
 			const dx = pos[i].x - pos[j].x;
 			const dy = pos[i].y - pos[j].y;
 			const dist = Math.max(1e-3, Math.hypot(dx, dy));
-			const f = ((dist * dist) / k) * Math.min(3, 1 + Math.log(e.n));
+			const f = (dist * dist) / k;
 			disp[i].x -= (dx / dist) * f;
 			disp[i].y -= (dy / dist) * f;
 			disp[j].x += (dx / dist) * f;
 			disp[j].y += (dy / dist) * f;
 		}
 		for (let i = 0; i < N; i++) {
-			// lekkie przyciąganie do środka, żeby osobne składowe nie odpływały
-			disp[i].x += (0.5 - pos[i].x) * 0.05;
-			disp[i].y += (0.5 - pos[i].y) * 0.05;
 			const len = Math.max(1e-6, Math.hypot(disp[i].x, disp[i].y));
 			pos[i].x += (disp[i].x / len) * Math.min(len, temp);
 			pos[i].y += (disp[i].y / len) * Math.min(len, temp);
 		}
 		temp = Math.max(0.002, temp * 0.98);
 	}
-	// bez przycinania do ramki w trakcie (węzły kleiły się do krawędzi) — na końcu skalujemy cały układ do [0.07, 0.93]
 	const xs = pos.map((p) => p.x);
 	const ys = pos.map((p) => p.y);
 	const [x0, x1, y0, y1] = [Math.min(...xs), Math.max(...xs), Math.min(...ys), Math.max(...ys)];
+	const span = Math.max(x1 - x0, y1 - y0, 1e-6);
 	for (const p of pos) {
-		p.x = x1 > x0 ? 0.07 + (0.86 * (p.x - x0)) / (x1 - x0) : 0.5;
-		p.y = y1 > y0 ? 0.1 + (0.82 * (p.y - y0)) / (y1 - y0) : 0.5;
+		p.x = 0.5 + (p.x - (x0 + x1) / 2) / span;
+		p.y = 0.5 + (p.y - (y0 + y1) / 2) / span;
 	}
 	return pos;
+}
+
+// Graf pomyłek: każda spójna składowa układana osobno (inaczej odpychają się i zapadają w kłębki),
+// potem składowe pakowane w rzędy, komórka proporcjonalna do √(liczby węzłów). Wynik w [0,1]² dla płótna o proporcjach `aspect`.
+export function forceLayout(nodes: number[], edges: Edge[], aspect = 1.6, iterations = 300): NodePos[] {
+	if (!nodes.length) return [];
+	const parent = new Map(nodes.map((n) => [n, n]));
+	const find = (x: number): number => (parent.get(x) === x ? x : (parent.set(x, find(parent.get(x)!)), parent.get(x)!));
+	for (const e of edges) parent.set(find(e.a), find(e.b));
+	const comps = [...groupBy(nodes, find).values()].sort((a, b) => b.length - a.length);
+	const sizes = comps.map((c) => Math.sqrt(c.length));
+	const rowMax = aspect * Math.sqrt(sizes.reduce((s, x) => s + x * x, 0)) * 1.1;
+	const placed: { comp: number[]; x: number; y: number; s: number }[] = [];
+	let x = 0;
+	let y = 0;
+	let rowH = 0;
+	comps.forEach((comp, i) => {
+		const s = sizes[i];
+		if (x > 0 && x + s > rowMax) {
+			x = 0;
+			y += rowH;
+			rowH = 0;
+		}
+		placed.push({ comp, x, y, s });
+		x += s;
+		rowH = Math.max(rowH, s);
+	});
+	const totalW = Math.max(...placed.map((p) => p.x + p.s));
+	const totalH = y + rowH;
+	// skala zachowująca proporcje płótna
+	const scale = Math.min(1 / totalW, aspect / totalH);
+	const offX = (1 - totalW * scale) / 2;
+	const offY = (1 - (totalH * scale) / aspect) / 2;
+	const out: NodePos[] = [];
+	for (const p of placed) {
+		const sub = layoutComponent(p.comp, edges.filter((e) => p.comp.includes(e.a)), iterations);
+		const pad = 0.18;
+		for (const n of sub) {
+			out.push({
+				...n,
+				x: offX + (p.x + p.s * (pad + (1 - 2 * pad) * n.x)) * scale,
+				y: offY + ((p.y + p.s * (pad + (1 - 2 * pad) * n.y)) * scale) / aspect
+			});
+		}
+	}
+	return out;
 }
