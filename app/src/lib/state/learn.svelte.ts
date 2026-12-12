@@ -1,7 +1,7 @@
 import { load, save } from './storage';
 import { session } from './session.svelte';
 import type { Lang } from '../langs';
-import { api, type AnswerMode, type AnswerPayload, type Mode, type ReviewResult, type SessionItem, type SessionResponse, type Stats } from './api';
+import { api, ApiError, type AnswerMode, type AnswerPayload, type Mode, type ReviewResult, type SessionItem, type SessionResponse, type Stats } from './api';
 
 // ---------------------------------------------------------------------------
 // Sesja nauki: dwa poziomy planowania.
@@ -395,12 +395,22 @@ class LearnState {
 	}
 
 	// Karta "nowe słowo": "Got it" = zaczynamy ćwiczyć, "Already know it" = od razu do FSRS jako Easy
+	// Zapis odpowiedzi. 404 = definicji już nie ma (np. scalony duplikat "Das" → "das") — karta z zapisanej kolejki
+	// znika zamiast blokować sesję; kanoniczna karta przyjdzie z serwera przy następnym pobraniu.
+	private async reviewOrDrop(entry: Entry, body: Record<string, unknown>): Promise<ReviewResult | null> {
+		try {
+			return await api<ReviewResult>('/v2/review', { method: 'POST', body });
+		} catch (e) {
+			if (!(e instanceof ApiError && e.status === 404)) throw e;
+			this.queue = this.take(entry);
+			this.afterChange();
+			return null;
+		}
+	}
+
 	async learned(entry: Entry, alreadyKnown: boolean): Promise<void> {
 		if (alreadyKnown) {
-			await api<ReviewResult>('/v2/review', {
-				method: 'POST',
-				body: { definitionId: entry.item.definition.id, mode: 'learn', commit: true, rating: 4, sessionId: this.sessionId, attempt: 0 }
-			});
+			if (!(await this.reviewOrDrop(entry, { definitionId: entry.item.definition.id, mode: 'learn', commit: true, rating: 4, sessionId: this.sessionId, attempt: 0 }))) return;
 			this.queue = this.take(entry);
 			this.finishedThisSession++;
 			this.today.finished++;
@@ -433,9 +443,7 @@ class LearnState {
 		const rawGapMs = entry.shownAt === null ? undefined : Date.now() - entry.shownAt;
 		const gapMs = rawGapMs !== undefined && rawGapMs >= 0 && rawGapMs <= MAX_GAP_MS ? rawGapMs : undefined;
 
-		const res = await api<ReviewResult>('/v2/review', {
-			method: 'POST',
-			body: {
+		const res = await this.reviewOrDrop(entry, {
 				definitionId: entry.item.definition.id,
 				mode: entry.mode,
 				correct: p.correct,
@@ -456,8 +464,8 @@ class LearnState {
 				gapCards: entry.shownAtIndex === null ? undefined : this.shownCount - entry.shownAtIndex,
 				gapMs,
 				variant: VARIANT
-			}
 		});
+		if (!res) return { score: null, rating: 0, committed: false, card: null };
 
 		this.reviewedThisSession++;
 		this.today.answers++;
