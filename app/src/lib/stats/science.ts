@@ -180,10 +180,18 @@ export function forceLayout(nodes: number[], edges: Edge[], iterations = 300): N
 			disp[i].x += (0.5 - pos[i].x) * 0.05;
 			disp[i].y += (0.5 - pos[i].y) * 0.05;
 			const len = Math.max(1e-6, Math.hypot(disp[i].x, disp[i].y));
-			pos[i].x = Math.min(0.95, Math.max(0.05, pos[i].x + (disp[i].x / len) * Math.min(len, temp)));
-			pos[i].y = Math.min(0.92, Math.max(0.08, pos[i].y + (disp[i].y / len) * Math.min(len, temp)));
+			pos[i].x += (disp[i].x / len) * Math.min(len, temp);
+			pos[i].y += (disp[i].y / len) * Math.min(len, temp);
 		}
 		temp = Math.max(0.002, temp * 0.98);
+	}
+	// bez przycinania do ramki w trakcie (węzły kleiły się do krawędzi) — na końcu skalujemy cały układ do [0.07, 0.93]
+	const xs = pos.map((p) => p.x);
+	const ys = pos.map((p) => p.y);
+	const [x0, x1, y0, y1] = [Math.min(...xs), Math.max(...xs), Math.min(...ys), Math.max(...ys)];
+	for (const p of pos) {
+		p.x = x1 > x0 ? 0.07 + (0.86 * (p.x - x0)) / (x1 - x0) : 0.5;
+		p.y = y1 > y0 ? 0.1 + (0.82 * (p.y - y0)) / (y1 - y0) : 0.5;
 	}
 	return pos;
 }

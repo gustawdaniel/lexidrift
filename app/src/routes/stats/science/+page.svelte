@@ -31,6 +31,7 @@
 
 	// istotność względem FSRS (k=1, ε=0): 2 parametry → próg ΔLL > 3.0 (χ² 5.99 / 2)
 	const significant = (f: Fit) => (f.llGain ?? 0) > 3;
+	const kIdentified = (f: Fit) => f.k !== null && f.lo !== null && f.hi !== null && f.hi / f.lo < 20 && f.lo > 0.051 && f.hi < 7.9;
 	const kReal = (f: Fit) => f.hi !== null && f.lo !== null && (f.hi < 1 || f.lo > 1);
 	const epsReal = (f: Fit) => (f.epsLo ?? 0) > 0;
 	function verdict(f: Fit): { text: string; cls: string } {
@@ -100,8 +101,8 @@
 	});
 	const maxEdge = $derived(Math.max(1, ...edges.map((e) => e.n)));
 	let hoverNode = $state<number | null>(null);
-	const W = 640;
-	const H = 360;
+	const W = 720;
+	const H = 440;
 
 	// ---------- 4. pochłaniacze czasu ----------
 	const cardByWi = $derived(new Map((stats.log?.cards ?? []).map((c) => [c.wi, c])));
@@ -243,8 +244,8 @@
 							<tr class="border-t border-line-soft {r.key === 'all' ? 'font-medium' : ''}">
 								<td class="py-1 pr-3">{r.label}</td>
 								<td class="py-1 pr-3 text-right">{r.fit.n}</td>
-								<td class="py-1 pr-3 text-right">{num(r.fit.k, 2)}</td>
-								<td class="py-1 pr-3 text-right text-faint">{r.fit.k === null ? '—' : `${num(r.fit.lo, 2)}–${num(r.fit.hi, 2)}`}</td>
+								<td class="py-1 pr-3 text-right" title={r.fit.k !== null && !kIdentified(r.fit) ? 'not identifiable yet: too few long intervals to separate decay speed from time-independent misses' : undefined}>{r.fit.k === null ? '—' : kIdentified(r.fit) ? num(r.fit.k, 2) : 'n/i'}</td>
+								<td class="py-1 pr-3 text-right text-faint">{r.fit.k === null || !kIdentified(r.fit) ? '—' : `${num(r.fit.lo, 2)}–${num(r.fit.hi, 2)}`}</td>
 								<td class="py-1 pr-3 text-right">{pc(r.fit.eps)}</td>
 								<td class="py-1 pr-3 text-right text-faint">{r.fit.k === null ? '—' : `${pc(r.fit.epsLo)}–${pc(r.fit.epsHi)}`}</td>
 								<td class="py-1 pr-3 text-right">{r.fit.k === null ? '—' : pc(fitR(r.fit, 1, 1, decay))}</td>
@@ -255,7 +256,7 @@
 					</tbody>
 				</table>
 			</div>
-			<p class="mt-2 font-mono text-[10px] text-faint">curve exponent d = {num(decay, 3)} (read from the scheduler's own predictions)</p>
+			<p class="mt-2 font-mono text-[10px] text-faint">curve exponent d = {num(decay, 3)} (read from the scheduler's own predictions) · n/i = not identifiable yet: too few long intervals to separate decay speed (k) from time-independent misses (ε)</p>
 		</Panel>
 
 		<Panel
