@@ -93,10 +93,18 @@ async function judgeEscalating(system: string, user: string): Promise<AnswerVerd
     return {...strong, model: config.CHECK_MODEL};
 }
 
+// Sędzia bywa sprzeczny: "zadanie zepsute", a jako poprawną formę podaje właśnie oczekiwaną odpowiedź
+// (np. "___ me gusta mucho." → oczekiwane "Esto", werdykt broken z correctForm "Esto"). Wtedy zadanie jest dobre:
+// nie kasujemy go, a odpowiedź oceniamy zwyczajnie.
+export function resolveContradiction(verdict: AnswerVerdict, expected: string, answer: string): AnswerVerdict {
+    if (!verdict.exerciseBroken || !quickMatch(verdict.correctForm ?? '', expected)) return verdict;
+    return {...verdict, exerciseBroken: false, correct: quickMatch(answer, expected) || verdict.correct, correctForm: expected};
+}
+
 export async function judgeAnswer(params: {
     lang: string; nativeLang: string; expected: string; answer: string; prompt: string;
 }): Promise<AnswerVerdict> {
-    return judgeEscalating(
+    const verdict = await judgeEscalating(
         'You are a precise but kind language tutor. Reply with JSON only.',
         `The learner studies ${langName(params.lang)}. Task shown to them: "${params.prompt}".
 Expected answer: "${params.expected}". Learner answered: "${params.answer}".
@@ -106,6 +114,7 @@ Accept the answer if it is a correct ${langName(params.lang)} word or form with 
 Return JSON: {"exerciseBroken": true|false, "correct": true|false, "confident": true|false, "feedback": "<max 2 short sentences in ${langName(params.nativeLang)}; if wrong explain the difference or give a memory hook>", "correctForm": "<best correct answer>"}.
 Set "confident": false if you are not sure about the grammar or the verdict.`,
     );
+    return resolveContradiction(verdict, params.expected, params.answer);
 }
 
 // ---- walidacja ćwiczeń od AI (bez AI): luka musi być w miejscu osobnego słowa ----

@@ -97,3 +97,17 @@ describe('answer matching and gaps', () => {
         expect(cutGap('Это моя книга.', ['мой', 'моя'])).toEqual({gapped: 'Это ___ книга.', answer: 'моя'});
     });
 });
+
+describe('resolveContradiction', () => {
+    it('keeps the exercise when the judge calls it broken but confirms the expected answer', async () => {
+        const {resolveContradiction} = await import('./ai');
+        const v = resolveContradiction({exerciseBroken: true, correct: false, feedback: 'The correct form is Esto.', correctForm: 'Esto'}, 'Esto', 'lo');
+        expect(v.exerciseBroken).toBe(false);
+        expect(v.correct).toBe(false);
+    });
+    it('leaves a genuinely broken exercise alone', async () => {
+        const {resolveContradiction} = await import('./ai');
+        const v = resolveContradiction({exerciseBroken: true, correct: true, feedback: '', correctForm: 'der'}, 'den', 'der');
+        expect(v.exerciseBroken).toBe(true);
+    });
+});
