@@ -154,7 +154,7 @@ async function lexifyDefine(word: string, lang: Lang): Promise<boolean> {
 
 // Lista frekwencyjna języka w pamięci (50k słów) — odświeżana co 10 minut
 const wordListCache = new Map<string, {at: number; words: {word: string; rank: number}[]}>();
-async function wordList(database: Db, lang: string) {
+export async function wordList(database: Db, lang: string) {
     const hit = wordListCache.get(lang);
     if (hit && Date.now() - hit.at < 600_000) return hit.words;
     const words = await database.collection<{word: string; rank: number}>('words')
@@ -166,7 +166,7 @@ async function wordList(database: Db, lang: string) {
 // Dowody o znajomości słów z historii użytkownika (z aktualnymi rangami):
 // - quick check: pierwsze zetknięcie ze słowem jako pytanie (mocny dowód),
 // - pierwsza zaplanowana powtórka ≥ 1 dzień po nauce nowego słowa (słaby dowód: znane wcześniej słowa przeżywają ją częściej).
-async function vocabEvidence(database: Db, uid: ObjectId, lang: string): Promise<(Evidence & {word: string})[]> {
+export async function vocabEvidence(database: Db, uid: ObjectId, lang: string): Promise<(Evidence & {word: string})[]> {
     const rows = await database.collection('srs_reviews')
         .find({userId: uid, lang, correct: {$in: [true, false]}},
             {projection: {definitionId: 1, word: 1, correct: 1, hintLevel: 1, committed: 1, stateBefore: 1, practice: 1, probe: 1, elapsedDaysBefore: 1}})
@@ -199,7 +199,7 @@ async function vocabEvidence(database: Db, uid: ObjectId, lang: string): Promise
 
 // Ile odpowiedzi kosztuje nauka nowego słowa w tym języku (z historii; od pierwszej odpowiedzi do zapisania do FSRS).
 // Porównywane z kosztem pytania (1): sprawdzenie przed nauką opłaca się, gdy P(znasz) · koszt > 1.
-async function learnCostFor(database: Db, uid: ObjectId, lang: string): Promise<number> {
+export async function learnCostFor(database: Db, uid: ObjectId, lang: string): Promise<number> {
     const rows = await database.collection('srs_reviews')
         .find({userId: uid, lang, stateBefore: 0, practice: {$ne: true}, probe: {$ne: true}, correct: {$in: [true, false]}}, {projection: {definitionId: 1}})
         .toArray();

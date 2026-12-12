@@ -2,6 +2,7 @@
 	import { LANG_FLAG, wordUrl, type Lang } from '#lib/langs.js';
 	import { binOf, dayKey, days, groupBy, makeBins, median, num, pc, quantiles, signed, sortRows, type Answer, type AnswerSource, type CardRow } from '#lib/stats/log.js';
 	import { stats, vizColor } from '#lib/stats/state.svelte.js';
+	import { estimateDecay, recallHistory } from '#lib/stats/science.js';
 	import Panel from '#lib/ui/stats/Panel.svelte';
 	import LineChart, { type Series } from '#lib/ui/viz/LineChart.svelte';
 	import StackedBars, { type StackItem, type StackSegment } from '#lib/ui/viz/StackedBars.svelte';
@@ -18,7 +19,7 @@
 
 	let effortMetric = $state<'answers' | 'minutes'>('answers');
 	let effortNormalized = $state(false);
-	let growthMetric = $state<'words' | 'mass' | 'delta' | 'accuracy'>('words');
+	let growthMetric = $state<'recall' | 'recall30' | 'mass' | 'delta' | 'accuracy'>('recall');
 
 	const CAP_MS = 120_000;
 	const activeLangSet = $derived(new Set(stats.activeLangs));
@@ -163,22 +164,19 @@
 		const allDays = [...allDaysSet].sort();
 		if (!allDays.length) return [];
 
-		if (growthMetric === 'words') {
-			return langs.map((l) => {
-				const lc = byLangCard.get(l) ?? [];
-				let cum = lc.filter((c) => c.created < stats.since).length;
-				const addedByDay = groupBy(lc.filter((c) => c.created >= stats.since), (c) => dayKey(c.created));
-				return {
-					key: l,
-					label: `${LANG_FLAG[l]} ${l}`,
-					color: vizColor(l),
-					points: allDays.map((d) => {
-						const added = addedByDay.get(d)?.length ?? 0;
-						cum += added;
-						return { x: new Date(`${d}T12:00:00`).getTime(), y: cum, note: `+${added} new` };
-					})
-				};
-			});
+		if (growthMetric === 'recall' || growthMetric === 'recall30') {
+			// ΣR: ile słów oczekiwanie pamiętasz (teraz albo za 30 dni bez powtórek) — odtworzone z S po każdej powtórce
+			const all = (stats.log?.answers ?? []).filter((a) => activeLangSet.has(a.lang));
+			const decay = estimateDecay(all.filter((a) => a.committed && a.R !== null && a.S && a.elapsed).map((a) => ({ R: a.R!, t: a.elapsed!, S: a.S! })));
+			const now = Date.now();
+			const times = allDays.map((d) => Math.min(now, new Date(`${d}T23:59:59`).getTime()));
+			const hist = recallHistory(all, times, decay, growthMetric === 'recall30' ? 30 : 0);
+			return langs.map((l) => ({
+				key: l,
+				label: `${LANG_FLAG[l]} ${l}`,
+				color: vizColor(l),
+				points: times.map((t, i) => ({ x: t, y: Math.round((hist.get(l)?.[i] ?? 0) * 10) / 10 }))
+			}));
 		}
 
 		if (growthMetric === 'mass') {
@@ -497,13 +495,13 @@
 		title="vocabulary growth & memory dynamics"
 		hint="switch between cumulative words acquired, total memory mass ΣS (word-days), daily net stability ΔS, and daily accuracy"
 		guide={{
-			why: 'Tracks whether you are merely adding cards or genuinely growing durable long-term memory (ΣS).',
-			read: 'Memory mass (ΣS) should bend upward faster than word count as intervals compound; daily net ΔS below zero means lapses outweighed gains that day.',
+			why: 'Tracks memory, not input: how many words you would actually recall (ΣR), how many would survive a month without any review (ΣR+30d), and total durable memory (ΣS).',
+			read: 'ΣR goes down between sessions as you forget and up when you review — the honest version of a word count. ΣR+30d rewards depth (each word ≤ 1, unlike ΣS whose few mature words dominate). ΣS should bend upward as intervals compound; daily net ΔS < 0 means lapses outweighed gains.',
 			action: 'Use daily accuracy to verify that a struggling language is trending upward over consecutive days.'
 		}}
 	>
 		<div class="mb-3 flex flex-wrap gap-1.5 font-mono text-[11px]">
-			{#each [['words', 'cumulative words'], ['mass', 'memory mass (ΣS)'], ['delta', 'daily net ΔS'], ['accuracy', 'daily accuracy']] as [v, lbl] (v)}
+			{#each [['recall', 'recalled now (ΣR)'], ['recall30', 'survives 30 days (ΣR+30d)'], ['mass', 'memory mass (ΣS)'], ['delta', 'daily net ΔS'], ['accuracy', 'daily accuracy']] as [v, lbl] (v)}
 				<button
 					type="button"
 					class="rounded-full border px-2.5 py-0.5 {growthMetric === v ? 'border-accent bg-accent-soft text-accent-ink' : 'border-line text-muted hover:text-ink'}"
@@ -517,8 +515,8 @@
 			xScale="time"
 			xFormat={dateFmt}
 			yDomain={growthMetric === 'accuracy' ? [0.4, 1] : undefined}
-			yFormat={(v) => (growthMetric === 'words' ? String(Math.round(v)) : growthMetric === 'accuracy' ? pc(v) : growthMetric === 'delta' ? `${signed(v, 0)}d` : `${Math.round(v)}d`)}
-			yLabel={growthMetric === 'words' ? 'words in FSRS' : growthMetric === 'mass' ? 'Σ stability (word-days)' : growthMetric === 'accuracy' ? 'daily accuracy' : 'net ΔS per day (days)'}
+			yFormat={(v) => (growthMetric === 'recall' || growthMetric === 'recall30' ? String(Math.round(v)) : growthMetric === 'accuracy' ? pc(v) : growthMetric === 'delta' ? `${signed(v, 0)}d` : `${Math.round(v)}d`)}
+			yLabel={growthMetric === 'recall' ? 'expected words recalled (Σ R)' : growthMetric === 'recall30' ? 'expected recalled after 30 days without review' : growthMetric === 'mass' ? 'Σ stability (word-days)' : growthMetric === 'accuracy' ? 'daily accuracy' : 'net ΔS per day (days)'}
 			ref={growthMetric === 'delta' ? { type: 'y', value: 0 } : growthMetric === 'accuracy' ? { type: 'y', value: 0.9, label: '90% target' } : undefined}
 			band={false}
 			height={250}

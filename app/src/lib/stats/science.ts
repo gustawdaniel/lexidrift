@@ -240,3 +240,141 @@ export function forceLayout(nodes: number[], edges: Edge[], aspect = 1.6, iterat
 	}
 	return out;
 }
+
+// ---------- regresja logistyczna (IRLS z łagodnym ridge) ----------
+// Wszystkie czynniki naraz: efekt każdego jest oczyszczony z pozostałych (pora dnia ≠ zmęczenie ≠ typ ćwiczenia).
+
+export interface Coef {
+	name: string;
+	beta: number;
+	se: number;
+	or: number;
+	lo: number;
+	hi: number;
+	p: number;
+}
+
+export interface LogitFit {
+	n: number;
+	coefs: Coef[];
+	ll: number;
+	ll0: number;
+	mcfadden: number;
+	auc: number;
+	cov: number[][];
+}
+
+function solve(A: number[][], b: number[]): number[] {
+	const n = b.length;
+	const M = A.map((row, i) => [...row, b[i]]);
+	for (let c = 0; c < n; c++) {
+		let piv = c;
+		for (let r = c + 1; r < n; r++) if (Math.abs(M[r][c]) > Math.abs(M[piv][c])) piv = r;
+		[M[c], M[piv]] = [M[piv], M[c]];
+		const d = M[c][c] || 1e-12;
+		for (let r = 0; r < n; r++) {
+			if (r === c) continue;
+			const f = M[r][c] / d;
+			for (let k = c; k <= n; k++) M[r][k] -= f * M[c][k];
+		}
+	}
+	return M.map((row, i) => row[n] / (row[i] || 1e-12));
+}
+
+function invert(A: number[][]): number[][] {
+	const n = A.length;
+	const cols = Array.from({ length: n }, (_, j) => solve(A, Array.from({ length: n }, (_, i) => (i === j ? 1 : 0))));
+	return Array.from({ length: n }, (_, i) => cols.map((col) => col[i]));
+}
+
+// rozkład normalny: dwustronne p z |z|
+function pValue(z: number): number {
+	const t = 1 / (1 + 0.2316419 * Math.abs(z));
+	const d = 0.3989423 * Math.exp((-z * z) / 2);
+	const tail = d * t * (0.3193815 + t * (-0.3565638 + t * (1.781478 + t * (-1.821256 + t * 1.330274))));
+	return Math.min(1, 2 * tail);
+}
+
+export function logistic(X: number[][], y: number[], names: string[], ridge = 0.5): LogitFit {
+	const n = X.length;
+	const p = names.length;
+	let beta = new Array(p).fill(0);
+	let H: number[][] = [];
+	for (let it = 0; it < 30; it++) {
+		const g = new Array(p).fill(0);
+		H = Array.from({ length: p }, () => new Array(p).fill(0));
+		for (let i = 0; i < n; i++) {
+			const eta = X[i].reduce((s, x, j) => s + x * beta[j], 0);
+			const mu = 1 / (1 + Math.exp(-eta));
+			const w = Math.max(1e-6, mu * (1 - mu));
+			for (let j = 0; j < p; j++) {
+				g[j] += X[i][j] * (y[i] - mu);
+				for (let k = j; k < p; k++) H[j][k] += w * X[i][j] * X[i][k];
+			}
+		}
+		for (let j = 0; j < p; j++) for (let k = 0; k < j; k++) H[j][k] = H[k][j];
+		// ridge bez wyrazu wolnego (kolumna 0)
+		for (let j = 1; j < p; j++) {
+			H[j][j] += ridge;
+			g[j] -= ridge * beta[j];
+		}
+		const step = solve(H, g);
+		beta = beta.map((b, j) => b + step[j]);
+		if (Math.max(...step.map(Math.abs)) < 1e-7) break;
+	}
+	const cov = invert(H);
+	let ll = 0;
+	const scores: { s: number; y: number }[] = [];
+	for (let i = 0; i < n; i++) {
+		const eta = X[i].reduce((s, x, j) => s + x * beta[j], 0);
+		const mu = Math.min(1 - 1e-9, Math.max(1e-9, 1 / (1 + Math.exp(-eta))));
+		ll += y[i] ? Math.log(mu) : Math.log(1 - mu);
+		scores.push({ s: eta, y: y[i] });
+	}
+	const base = y.reduce((a, b) => a + b, 0) / n;
+	const ll0 = y.reduce((s, v) => s + (v ? Math.log(base) : Math.log(1 - base)), 0);
+	// AUC (Mann–Whitney)
+	scores.sort((a, b) => a.s - b.s);
+	let rankSum = 0;
+	let pos = 0;
+	scores.forEach((x, i) => {
+		if (x.y) {
+			rankSum += i + 1;
+			pos++;
+		}
+	});
+	const neg = n - pos;
+	const auc = pos && neg ? (rankSum - (pos * (pos + 1)) / 2) / (pos * neg) : 0.5;
+	const coefs = names.map((name, j) => {
+		const se = Math.sqrt(Math.max(0, cov[j][j]));
+		return { name, beta: beta[j], se, or: Math.exp(beta[j]), lo: Math.exp(beta[j] - 1.96 * se), hi: Math.exp(beta[j] + 1.96 * se), p: pValue(beta[j] / (se || 1e-12)) };
+	});
+	return { n, coefs, ll, ll0, mcfadden: 1 - ll / ll0, auc, cov };
+}
+
+// ---------- historia ΣR: ile słów oczekiwanie pamiętasz w danej chwili ----------
+// Dla każdego słowa: zapisane do FSRS powtórki (chwila, S po powtórce). R(T) = krzywa zapominania od ostatniej powtórki przed T.
+export function recallHistory(answers: Answer[], days: number[], decay: number, horizonDays = 0): Map<string, number[]> {
+	const byWord = new Map<number, { t: number; S: number; lang: string }[]>();
+	for (const a of answers) {
+		if (!a.committed || a.Sa === null || a.Sa <= 0) continue;
+		if (!byWord.has(a.wi)) byWord.set(a.wi, []);
+		byWord.get(a.wi)!.push({ t: a.t, S: a.Sa, lang: a.lang });
+	}
+	const out = new Map<string, number[]>();
+	for (const events of byWord.values()) {
+		events.sort((a, b) => a.t - b.t);
+		const lang = events[0].lang;
+		if (!out.has(lang)) out.set(lang, new Array(days.length).fill(0));
+		const series = out.get(lang)!;
+		let k = -1;
+		days.forEach((T, di) => {
+			while (k + 1 < events.length && events[k + 1].t <= T) k++;
+			if (k < 0) return;
+			const e = events[k];
+			const elapsed = (T - e.t) / 86_400_000 + horizonDays;
+			series[di] += fsrsR(Math.max(0, elapsed), e.S, decay);
+		});
+	}
+	return out;
+}
