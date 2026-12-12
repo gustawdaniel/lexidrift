@@ -91,14 +91,32 @@ describe('settings', () => {
 });
 
 describe('session queue', () => {
-    it('serves new words in frequency order, limited by newPerDay', async () => {
+    it('limits new words by newPerDay', async () => {
         const app = await testApp();
         const {auth} = await seedUser(db, {newPerDay: 3});
         const res = await app.inject({method: 'GET', url: '/v2/session?limit=20', headers: auth});
         expect(res.statusCode).toBe(200);
         const items = res.json().items;
+        expect(items).toHaveLength(3);
+        expect(new Set(items.map((i: {definition: {word: string}}) => i.definition.word)).size).toBe(3);
+        expect(items.every((i: {kind: string; mode: string; probe: boolean}) => i.kind === 'new' && i.mode === 'learn' && typeof i.probe === 'boolean')).toBe(true);
+    });
+
+    it('serves a beginner (failed probes) new words in frequency order, without probing', async () => {
+        const app = await testApp();
+        const {id, auth} = await seedUser(db, {newPerDay: 3});
+        // nieudane próby na rzadszych słowach = dowód, że to początkujący
+        await db.collection('srs_reviews').insertMany(['casa', 'perro', 'agua', 'libro'].map((word) => ({
+            userId: id, definitionId: defs.get(word)!, lang: LANG, word, mode: 'recognize', event: 'answer', correct: false, hintLevel: 0, probe: true, reviewedAt: new Date(),
+        })));
+        const res = await app.inject({method: 'GET', url: '/v2/session?limit=20', headers: auth});
+        const items = res.json().items;
         expect(items.map((i: {definition: {word: string}}) => i.definition.word)).toEqual(['que', 'casa', 'perro']);
-        expect(items.every((i: {kind: string; mode: string}) => i.kind === 'new' && i.mode === 'learn')).toBe(true);
+        // słów już oblanych w próbie nie sprawdzamy drugi raz
+        expect(items.filter((i: {probe: boolean; definition: {word: string}}) => i.probe && i.definition.word !== 'que')).toHaveLength(0);
+        const model = await app.inject({method: 'GET', url: `/v2/stats/vocab-model?lang=${LANG}`, headers: auth});
+        expect(model.json()).toMatchObject({lang: LANG, n: 4});
+        expect(model.json().theta.median).toBeLessThan(5);
     });
 
     it('counts words introduced today and pending ones against the daily limit', async () => {

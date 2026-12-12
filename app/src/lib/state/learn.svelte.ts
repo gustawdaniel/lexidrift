@@ -44,6 +44,7 @@ export interface Entry {
 	mode: Mode;
 	isNew: boolean;
 	isPractice: boolean; // dogrywka: bez wpływu na FSRS
+	isProbe?: boolean; // nowe słowo jako pytanie przed nauką (dobrze bez podpowiedzi → znane, od razu do FSRS)
 	committed: boolean; // FSRS już dziś zaktualizowany
 	streak: number;
 	attempts: number;
@@ -340,8 +341,9 @@ class LearnState {
 		return {
 			key: `${item.definition.id}:${this.seq++}`,
 			item,
-			mode: item.mode,
+			mode: item.kind === 'new' && item.probe ? (item.definition.functionWord ? 'chunk' : 'recognize') : item.mode,
 			isNew: item.kind === 'new',
+			isProbe: item.kind === 'new' && Boolean(item.probe),
 			isPractice: item.kind === 'practice',
 			committed: false,
 			streak: 0,
@@ -438,6 +440,12 @@ class LearnState {
 			commit = true;
 			rating = errors === 0 ? 3 : errors === 1 ? 2 : 1;
 		}
+		// próba: znasz słowo (dobrze, bez podpowiedzi) → od razu do FSRS jako Easy; nie → zwykła nauka
+		const knownOnProbe = Boolean(entry.isProbe) && p.correct && p.hintLevel === 0;
+		if (entry.isProbe) {
+			commit = knownOnProbe;
+			rating = knownOnProbe ? 4 : undefined;
+		}
 
 		const MAX_GAP_MS = 86_400_000;
 		const rawGapMs = entry.shownAt === null ? undefined : Date.now() - entry.shownAt;
@@ -463,7 +471,8 @@ class LearnState {
 				attempt: attempts,
 				gapCards: entry.shownAtIndex === null ? undefined : this.shownCount - entry.shownAtIndex,
 				gapMs,
-				variant: VARIANT
+				variant: VARIANT,
+				probe: entry.isProbe || undefined
 		});
 		if (!res) return { score: null, rating: 0, committed: false, card: null };
 
@@ -480,6 +489,18 @@ class LearnState {
 			else this.dueTotal = Math.max(0, this.dueTotal - 1);
 		}
 		const rest = this.take(entry);
+
+		if (entry.isProbe) {
+			if (knownOnProbe) {
+				this.queue = rest;
+				this.finishedThisSession++;
+			} else {
+				// nie znasz — teraz karta nauki, potem normalna ścieżka nowego słowa
+				this.reinsert(rest, { ...entry, isProbe: false, mode: 'learn', attempts, streak: 0, errors: 0, gap: FIRST_GAP }, 0);
+			}
+			this.afterChange();
+			return res;
+		}
 
 		if (graduates) {
 			this.queue = rest;

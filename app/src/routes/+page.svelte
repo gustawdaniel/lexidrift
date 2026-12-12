@@ -108,6 +108,11 @@
 		<button class="btn mt-3" onclick={() => learn.fetchMore()}>Try again</button>
 	</div>
 {:else if entry}
+	{#if entry.isProbe}
+		<p class="mb-2 font-mono text-[11px] text-accent-ink" title="A new word shown as a question first. Answer right without hints and it goes straight to your known words; otherwise you learn it now. Your answers tune the vocabulary model (Stats → Word map).">
+			quick check · do you already know this word?
+		</p>
+	{/if}
 	<div class="rounded-xl border border-l-4 border-line bg-panel p-3.5 shadow-sm sm:p-5 {LANG_BORDER[entry.item.lang]}">
 		{#key entry.key + ':' + entry.attempts + ':' + entry.mode}
 			{#if entry.mode === 'learn'}

@@ -6,6 +6,7 @@
 	import Panel from '#lib/ui/stats/Panel.svelte';
 	import VocabGrid, { type GridCell } from '#lib/ui/viz/VocabGrid.svelte';
 	import StackedBars, { type StackItem, type StackSegment } from '#lib/ui/viz/StackedBars.svelte';
+	import LineChart, { type Series } from '#lib/ui/viz/LineChart.svelte';
 
 	// Mapa słownictwa: każde słowo listy frekwencyjnej jako kwadracik w kolejności rang, kolor = utrwalenie.
 	const STAGES = [
@@ -32,6 +33,32 @@
 				.catch((e) => (error = String(e)));
 		}
 	});
+
+	// model znajomości słownictwa (API: rozkład a posteriori z prób)
+	interface VocabModel {
+		theta: { median: number; lo: number; hi: number };
+		curve: { rank: number; mean: number; lo: number; hi: number }[];
+		knownWords: number;
+		n: number;
+		probes: { rank: number; known: boolean }[];
+	}
+	let models = $state<Record<string, VocabModel>>({});
+	$effect(() => {
+		for (const l of langs) {
+			if (models[l]) continue;
+			api<VocabModel>(`/v2/stats/vocab-model?lang=${l}`)
+				.then((m) => (models = { ...models, [l]: m }))
+				.catch((e) => (error = String(e)));
+		}
+	});
+	function modelSeries(m: VocabModel): Series[] {
+		return [
+			{ key: 'model', label: 'P(you know it)', color: 'var(--viz-pos)', markers: false, points: m.curve.map((c) => ({ x: c.rank, y: c.mean, lo: c.lo, hi: c.hi })) },
+			{ key: 'known', label: 'quick check: known', color: 'var(--stage-mature)', line: false, points: m.probes.filter((p) => p.known).map((p) => ({ x: p.rank, y: 1 })) },
+			{ key: 'unknown', label: 'quick check: new', color: 'var(--stage-fragile)', line: false, points: m.probes.filter((p) => !p.known).map((p) => ({ x: p.rank, y: 0 })) }
+		];
+	}
+	const fmtRank = (v: number) => (v >= 1000 ? `${Math.round(v / 1000)}k` : String(Math.round(v)));
 
 	const cardsByLang = $derived.by(() => {
 		const m = new Map<string, Map<number, CardRow>>();
@@ -127,12 +154,34 @@
 			title="{LANG_FLAG[l as Lang]} {l} · word map"
 			hint="{s.started} of the first {limit} words started · {s.mature} mature · 80% coverage up to rank {s.front || '—'}"
 			guide={{
-				why: 'Shows your vocabulary against the frequency list: which of the most common spoken words you already hold, and how firmly.',
-				read: 'Each square is one word, in frequency order: a column is 10 consecutive ranks, a row-block is 1000 words. Colour = memory stage, grey = not started yet.',
-				action: 'Grey gaps among early ranks are the most valuable words to add next; warm colours mark words that still need reviews.'
+				why: 'Shows your vocabulary against the frequency list of spoken language, and the model that picks your next new words.',
+				read: 'Curve: Bayesian estimate of P(you know a word) by rank — logistic in log-rank, fitted to your quick checks (band = 10–90% credible interval). Squares: each word in frequency order (column = 10 ranks, row-block = 1000 words), colour = memory stage, grey = not started.',
+				action: 'New words are chosen by Thompson sampling from this model: maximising (P(unknown) + P(known)·P(unknown)) / rank — frequent unknown words first, uncertain ones get a quick check.'
 			}}
 		>
+			{#if models[l]}
+				{@const m = models[l]}
+				<p class="mb-2 text-sm">
+					Estimated vocabulary: <strong>~{Math.round(m.knownWords).toLocaleString()}</strong> of the 50k most frequent spoken words ·
+					50% point θ ≈ rank <strong>{fmtRank(m.theta.median)}</strong>
+					<span class="text-faint">(90% CI {fmtRank(m.theta.lo)}–{fmtRank(m.theta.hi)}, {m.n} quick checks{m.n < 10 ? ' — still mostly the prior' : ''})</span>
+				</p>
+				<LineChart
+					series={modelSeries(m)}
+					kind="linepoints"
+					xScale="log"
+					xDomain={[1, 50000]}
+					xTicks={[1, 10, 100, 1000, 10000, 50000]}
+					yDomain={[0, 1]}
+					xFormat={fmtRank}
+					yFormat={(v) => pc(v)}
+					xLabel="frequency rank (log)"
+					yLabel="P(you know the word)"
+					height={200}
+				/>
+			{/if}
 			{#if lists[l]}
+				<p class="mt-4 mb-2 font-mono text-[11px] text-faint">every word of the list, in frequency order</p>
 				<VocabGrid cells={cellsFor(l)} />
 				<p class="mt-4 mb-2 font-mono text-[11px] text-faint">by frequency band (log scale: each band ~3× wider than the previous)</p>
 				<StackedBars items={bandItems(l)} segments={segments} orientation="horizontal" normalized={true} format={(v) => String(Math.round(v))} />

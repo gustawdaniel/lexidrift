@@ -76,6 +76,8 @@ export interface SessionItem {
 	card?: { state: number; stability: number; reps: number; lapses: number; retrievability: number };
 	explain?: { via: Lang; mono: boolean };
 	definition: Definition;
+	// nowe słowo pokazane najpierw jako pytanie (sprawdzenie, czy już je znasz) — dowód dla modelu słownictwa
+	probe?: boolean;
 }
 
 export interface SessionResponse {

@@ -12,6 +12,7 @@ import {
 } from './srs';
 import {detailedStats, statsLog} from './stats';
 import {type PushSubscriptionDoc, type Reminder, parseTime, pushConfigured, sendToUser} from './reminders';
+import {chooseRanks, posterior, summarize, type Probe} from './vocab';
 import {type Chunk, cutGap, validGap, generateChunks, generateCloze, judgeAnswer, verifyGapped, judgeMeaning, normalize, quickMatch, transcribe} from './ai';
 import {reportApiError} from '../sentry';
 
@@ -151,38 +152,60 @@ async function lexifyDefine(word: string, lang: Lang): Promise<boolean> {
     }
 }
 
-// Następne nowe słowa wg częstotliwości, których użytkownik jeszcze nie ma; brakujące definicje dorabia lexify
-async function nextNewDefinitions(database: Db, uid: ObjectId, lang: Lang, count: number, budget: { lexifyCalls: number }): Promise<DefinitionDoc[]> {
+// Lista frekwencyjna języka w pamięci (50k słów) — odświeżana co 10 minut
+const wordListCache = new Map<string, {at: number; words: {word: string; rank: number}[]}>();
+async function wordList(database: Db, lang: string) {
+    const hit = wordListCache.get(lang);
+    if (hit && Date.now() - hit.at < 600_000) return hit.words;
+    const words = await database.collection<{word: string; rank: number}>('words')
+        .find({lang, correctness: {$ne: false}}, {projection: {_id: 0, word: 1, rank: 1}}).sort({rank: 1}).toArray();
+    wordListCache.set(lang, {at: Date.now(), words});
+    return words;
+}
+
+// Próby (nowe słowo pokazane od razu jako pytanie) danego użytkownika i języka, z aktualnymi rangami słów
+async function vocabProbes(database: Db, uid: ObjectId, lang: string): Promise<(Probe & {word: string})[]> {
+    const rows = await database.collection('srs_reviews')
+        .find({userId: uid, lang, probe: true, event: 'answer'}, {projection: {word: 1, correct: 1, hintLevel: 1}}).toArray();
+    if (!rows.length) return [];
+    const rankOf = new Map((await wordList(database, lang)).map((w) => [w.word, w.rank]));
+    return rows.flatMap((r) => {
+        const rank = rankOf.get(r.word);
+        return rank ? [{rank, word: r.word as string, known: r.correct === true && !(r.hintLevel > 0)}] : [];
+    });
+}
+
+// Następne nowe słowa wg modelu znajomości słownictwa (vocab.ts): rozkład a posteriori z prób, losowanie Thompsona,
+// największa oczekiwana korzyść. `probe` = pokaż najpierw jako pytanie. Brakujące definicje dorabia lexify.
+async function nextNewDefinitions(database: Db, uid: ObjectId, lang: Lang, count: number, budget: { lexifyCalls: number }, excludedIds: string[] = []): Promise<{def: DefinitionDoc; probe: boolean}[]> {
     if (count <= 0) return [];
-    const known = new Set(
-        (await database.collection<CardDoc>('srs_cards').find({userId: uid, lang}, {projection: {word: 1}}).toArray())
-            .map((c) => c.word),
+    const list = await wordList(database, lang);
+    const started = new Set(
+        (await database.collection<CardDoc>('srs_cards').find({userId: uid, lang}, {projection: {word: 1}}).toArray()).map((c) => c.word),
     );
-    const result: DefinitionDoc[] = [];
-    let fromRank = 0;
-    for (let page = 0; page < 10 && result.length < count; page++) {
-        const words = await database.collection<{ word: string; rank: number; correctness?: boolean }>('words')
-            .find({lang, rank: {$gt: fromRank}, correctness: {$ne: false}}, {projection: {word: 1, rank: 1}})
-            .sort({rank: 1}).limit(60).toArray();
-        if (!words.length) break;
-        fromRank = words[words.length - 1].rank;
-        const candidates = words.filter((w) => !known.has(w.word));
-        if (!candidates.length) continue;
-        const defs = await database.collection<DefinitionDoc>('definitions')
-            .find({lang, style: 'wordup', word: {$in: candidates.map((w) => w.word)}}).toArray();
-        const byWord = new Map(defs.map((d) => [d.word, d]));
-        for (const w of candidates) {
-            if (result.length >= count) break;
-            let def = byWord.get(w.word);
-            if (!def) {
-                if (budget.lexifyCalls <= 0) return result; // nie przeskakujemy częstych słów — reszta w następnej sesji
-                budget.lexifyCalls--;
-                if (!(await lexifyDefine(w.word, lang))) continue;
-                def = await database.collection<DefinitionDoc>('definitions').findOne({lang, style: 'wordup', word: w.word}) ?? undefined;
-                if (!def) continue;
-            }
-            result.push(def);
+    if (excludedIds.length) {
+        const ids = excludedIds.filter((id) => ObjectId.isValid(id)).map((id) => new ObjectId(id));
+        for (const d of await database.collection<DefinitionDoc>('definitions').find({_id: {$in: ids}}, {projection: {word: 1}}).toArray()) started.add(d.word);
+    }
+    const wordAt = new Map(list.map((w) => [w.rank, w.word]));
+    const candidates = list.filter((w) => !started.has(w.word)).map((w) => w.rank);
+    const probes = await vocabProbes(database, uid, lang);
+    const post = posterior(probes);
+    const probed = new Set(probes.map((p) => p.word)); // słowo już raz sprawdzone — drugi raz nic nowego nie powie
+    const result: {def: DefinitionDoc; probe: boolean}[] = [];
+    // z zapasem: część słów może nie mieć definicji (lexify odrzuci słowo albo skończy się budżet)
+    for (const pick of chooseRanks(post, candidates, count * 2)) {
+        if (result.length >= count) break;
+        const word = wordAt.get(pick.rank)!;
+        let def = await database.collection<DefinitionDoc>('definitions').findOne({lang, style: 'wordup', word});
+        if (!def) {
+            if (budget.lexifyCalls <= 0) continue;
+            budget.lexifyCalls--;
+            if (!(await lexifyDefine(word, lang))) continue;
+            def = await database.collection<DefinitionDoc>('definitions').findOne({lang, style: 'wordup', word});
+            if (!def) continue;
         }
+        result.push({def, probe: pick.probe && !probed.has(word)});
     }
     return result;
 }
@@ -360,7 +383,7 @@ async function getSession(req: FastifyRequest) {
     const today = startOfDay(now, tz);
     const budget = {lexifyCalls: MAX_LEXIFY_CALLS_PER_SESSION};
     const newLeft: Record<string, number> = {};
-    const freshDefs: DefinitionDoc[] = [];
+    const freshDefs: {def: DefinitionDoc; probe: boolean}[] = [];
     const freeSlots = Math.max(0, limit - dueCards.length);
     const perLangSlots = Math.max(1, Math.ceil(Math.max(freeSlots, Math.ceil(limit * 0.3)) / activeLangs.length));
     for (const lang of activeLangs) {
@@ -368,8 +391,8 @@ async function getSession(req: FastifyRequest) {
         const langLimit = newPerDayByLang[lang] ?? newPerDay;
         const allowance = Math.floor(Math.max(0, langLimit - introducedToday - (pendingNew[lang] ?? 0)) * throttle);
         newLeft[lang] = allowance;
-        const defs = await nextNewDefinitions(database, uid, lang, Math.min(allowance, perLangSlots) + excluded.length, budget);
-        freshDefs.push(...defs.filter((d) => !excluded.includes(d._id.toHexString())).slice(0, Math.min(allowance, perLangSlots)));
+        const defs = await nextNewDefinitions(database, uid, lang, Math.min(allowance, perLangSlots), budget, excluded);
+        freshDefs.push(...defs.filter((d) => !excluded.includes(d.def._id.toHexString())).slice(0, Math.min(allowance, perLangSlots)));
     }
 
     const defIds = dueCards.map(({c}) => c.definitionId);
@@ -386,8 +409,8 @@ async function getSession(req: FastifyRequest) {
             definition: publicDefinition(def),
         }];
     });
-    const newItems = freshDefs.map((d) => ({
-        kind: 'new' as const, lang: d.lang, mode: 'learn' as const,
+    const newItems = freshDefs.map(({def: d, probe}) => ({
+        kind: 'new' as const, lang: d.lang, mode: 'learn' as const, probe,
         explain: explainFor(d.lang, explainVia[d.lang], null, mature[d.lang] ?? 0),
         definition: publicDefinition(d),
     }));
@@ -574,6 +597,8 @@ const reviewBody = z.object({
     // po >24 h to już nie jest odstęp w ramach jednej sesji — zapisujemy null zamiast 400
     gapMs: z.number().min(0).optional().transform((v) => (v === undefined || v > 86_400_000 ? null : v)),
     variant: z.string().max(32).optional(),
+    // pierwsze zetknięcie z nowym słowem jako pytanie (bez nauki) — dowód dla modelu znajomości słownictwa
+    probe: z.boolean().optional(),
 });
 
 async function postReview(req: FastifyRequest) {
@@ -619,7 +644,7 @@ async function postReview(req: FastifyRequest) {
         score, rating: body.event === 'answer' ? rating : null, committed: body.commit && body.event === 'answer',
         practice: body.practice ?? false, medianLatency,
         sessionId: body.sessionId ?? null, attempt: body.attempt ?? null, gapCards: body.gapCards ?? null,
-        gapMs: body.gapMs ?? null, variant: body.variant ?? null,
+        gapMs: body.gapMs ?? null, variant: body.variant ?? null, probe: body.probe ?? false,
         stateBefore: existing?.state ?? State.New, stateAfter: card?.state ?? State.New,
         // przewidywana przez FSRS szansa przypomnienia w chwili pytania (do wykresu kalibracji)
         retrievabilityBefore: existing && existing.state !== State.New ? retrievability(existing, now) : null,
@@ -901,6 +926,17 @@ async function getWordlist(req: FastifyRequest) {
     return {lang, words: rows.map((r) => r.word)};
 }
 
+// Rozkład a posteriori modelu znajomości słownictwa (do wykresu na mapie słów)
+const vocabModelQuery = z.object({lang: langSchema});
+const CURVE_RANKS = [1, 2, 3, 5, 7, 10, 15, 20, 30, 50, 70, 100, 150, 200, 300, 500, 700, 1000, 1500, 2000, 3000, 5000, 7000, 10_000, 15_000, 20_000, 30_000, 50_000];
+
+async function getVocabModel(req: FastifyRequest) {
+    const {lang} = vocabModelQuery.parse(req.query);
+    const database = await db();
+    const probes = await vocabProbes(database, userId(req), lang);
+    return {lang, ...summarize(posterior(probes), CURVE_RANKS), probes: probes.map(({rank, known}) => ({rank, known}))};
+}
+
 const transcribeBody = z.object({
     audio: z.string().max(15_000_000), // base64
     mime: z.string().max(100).default('audio/webm'),
@@ -992,4 +1028,5 @@ export function registerV2(server: FastifyInstance) {
     server.get('/v2/stats/detail', PROTECTED, wrap(getStatsDetail));
     server.get('/v2/stats/log', PROTECTED, wrap(async (req: FastifyRequest) => statsLog(await db(), userId(req))));
     server.get('/v2/stats/wordlist', PROTECTED, wrap(getWordlist));
+    server.get('/v2/stats/vocab-model', PROTECTED, wrap(getVocabModel));
 }
