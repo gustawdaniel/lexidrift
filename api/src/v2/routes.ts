@@ -890,6 +890,17 @@ async function postReport(req: FastifyRequest) {
     return {ok: true, action};
 }
 
+// Lista frekwencyjna języka (słowa w kolejności rang) — do mapy słownictwa: także słowa jeszcze nierozpoczęte
+const wordlistQuery = z.object({lang: langSchema, limit: z.coerce.number().int().min(10).max(10_000).default(2000)});
+
+async function getWordlist(req: FastifyRequest) {
+    const {lang, limit} = wordlistQuery.parse(req.query);
+    userId(req);
+    const rows = await (await db()).collection<{word: string; rank: number}>('words')
+        .find({lang, rank: {$lte: limit}}, {projection: {_id: 0, word: 1, rank: 1}}).sort({rank: 1}).toArray();
+    return {lang, words: rows.map((r) => r.word)};
+}
+
 const transcribeBody = z.object({
     audio: z.string().max(15_000_000), // base64
     mime: z.string().max(100).default('audio/webm'),
@@ -980,4 +991,5 @@ export function registerV2(server: FastifyInstance) {
     server.get('/v2/stats', PROTECTED, wrap(getStats));
     server.get('/v2/stats/detail', PROTECTED, wrap(getStatsDetail));
     server.get('/v2/stats/log', PROTECTED, wrap(async (req: FastifyRequest) => statsLog(await db(), userId(req))));
+    server.get('/v2/stats/wordlist', PROTECTED, wrap(getWordlist));
 }

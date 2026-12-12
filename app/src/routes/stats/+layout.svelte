@@ -8,6 +8,7 @@
 
 	const tabs = [
 		{ href: '/stats', label: 'Overview' },
+		{ href: '/stats/map', label: 'Word map' },
 		{ href: '/stats/vocabulary', label: 'Vocabulary & dynamics' },
 		{ href: '/stats/time', label: 'Response time' },
 		{ href: '/stats/calibration', label: 'Expectation vs reality' },
