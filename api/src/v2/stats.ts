@@ -181,7 +181,7 @@ export async function detailedStats(database: Db, uid: ObjectId, langs: string[]
         if ((r.hintLevel ?? 0) > 0) w.hints++;
         perWord.set(key, w);
     }
-    const cardById = new Map(cards.map((c) => [c.definitionId, c]));
+    const cardById = new Map(cards.map((c) => [c.definitionId.toHexString(), c]));
     const hardest = [...perWord.entries()]
         .filter(([, w]) => w.wrong > 0)
         .sort((a, b) => b[1].wrong - a[1].wrong || a[1].n - b[1].n)
@@ -278,7 +278,7 @@ export async function statsLog(database: Db, uid: ObjectId) {
 
     const words: [string, string, number | null][] = []; // [słowo, język, ranga]
     const wordIdx = new Map<string, number>();
-    const cardById = new Map(cards.map((c) => [c.definitionId, c]));
+    const cardById = new Map(cards.map((c) => [c.definitionId.toHexString(), c]));
     const idxOf = (id: string, word: string, lang: string) => {
         let i = wordIdx.get(id);
         if (i === undefined) {
@@ -370,7 +370,7 @@ export async function statsLog(database: Db, uid: ObjectId) {
 
     const now = new Date();
     const cardRows = cards.map((c) => [
-        idxOf(c.definitionId, c.word, c.lang),
+        idxOf(c.definitionId.toHexString(), c.word, c.lang),
         r3(c.stability), r3(c.difficulty), c.state, c.due.getTime(), c.reps, c.lapses,
         c.state === State.New ? null : r3(retrievability(c, now)), c.createdAt.getTime(),
     ]);

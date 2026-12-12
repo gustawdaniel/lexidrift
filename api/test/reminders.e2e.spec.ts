@@ -78,7 +78,7 @@ describe('push endpoints and the reminder run', () => {
         const {id} = await seedUser(db, {reminder: {enabled: true, time: '21:30', tz: -60}});
         const now = new Date('2026-12-06T20:40:00Z');
         await db.collection('srs_cards').insertOne({
-            userId: id, definitionId: defs.get('casa')!.toHexString(), lang: LANG, word: 'casa', rank: 2, due: new Date('2026-12-06T22:00:00Z'),
+            userId: id, definitionId: defs.get('casa')!, lang: LANG, word: 'casa', rank: 2, due: new Date('2026-12-06T22:00:00Z'),
             stability: 2, difficulty: 5, scheduled_days: 1, learning_steps: 0, reps: 2, lapses: 0, state: 2,
             last_review: new Date('2026-12-05T20:00:00Z'), createdAt: new Date('2026-12-01T10:00:00Z'), updatedAt: now,
         });

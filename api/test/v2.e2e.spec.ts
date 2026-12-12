@@ -119,7 +119,7 @@ describe('session queue', () => {
         const {id, auth} = await seedUser(db, {newPerDay: 0});
         const now = Date.now();
         const card = (word: string, dueInHours: number) => ({
-            userId: id, definitionId: defs.get(word)!.toHexString(), lang: LANG, word, rank: 1,
+            userId: id, definitionId: defs.get(word)!, lang: LANG, word, rank: 1,
             due: new Date(now + dueInHours * 3_600_000), stability: 2, difficulty: 5, scheduled_days: 1, learning_steps: 0,
             reps: 2, lapses: 0, state: 2, last_review: new Date(now - 20 * 3_600_000), createdAt: new Date(now - 86_400_000), updatedAt: new Date(),
         });
@@ -146,7 +146,7 @@ describe('review → FSRS', () => {
         // FSRS bez kroków krótkoterminowych: najkrótszy odstęp to dzień
         expect(new Date(out.card.due).getTime() - Date.now()).toBeGreaterThan(20 * 3_600_000);
 
-        const card = await db.collection('srs_cards').findOne({userId: id, definitionId});
+        const card = await db.collection('srs_cards').findOne({userId: id, definitionId: new ObjectId(definitionId)});
         expect(card).toMatchObject({word: 'casa', lang: LANG, reps: 1});
         const log = await db.collection('srs_reviews').findOne({userId: id});
         expect(log).toMatchObject({word: 'casa', mode: 'learn', committed: true, correct: true, sessionId: 's1', attempt: 3, gapCards: 2, retrievabilityBefore: null});
@@ -168,7 +168,7 @@ describe('review → FSRS', () => {
         const definitionId = defs.get('libro')!.toHexString();
         const now = Date.now();
         await db.collection('srs_cards').insertOne({
-            userId: id, definitionId, lang: LANG, word: 'libro', rank: 5, due: new Date(now), stability: 1, difficulty: 5,
+            userId: id, definitionId: new ObjectId(definitionId), lang: LANG, word: 'libro', rank: 5, due: new Date(now), stability: 1, difficulty: 5,
             scheduled_days: 1, learning_steps: 0, reps: 3, lapses: 0, state: 2, last_review: new Date(now - 12 * 3_600_000),
             createdAt: new Date(now - 3 * 86_400_000), updatedAt: new Date(),
         });
@@ -333,7 +333,7 @@ describe('stats log', () => {
         // 3) "perro": S=3, ale ostatnie 3 committed były poprawne → wyleczona przez serię 3 czystych powtórek
         const now = Date.now();
         const mkCard = (word: string, stability: number) => ({
-            userId: id, definitionId: defs.get(word)!.toHexString(), lang: LANG, word, rank: 1,
+            userId: id, definitionId: defs.get(word)!, lang: LANG, word, rank: 1,
             due: new Date(now + 86_400_000), stability, difficulty: 9.2, scheduled_days: 1, learning_steps: 0,
             reps: 5, lapses: 4, state: 2, last_review: new Date(now - 86_400_000), createdAt: new Date(now - 5 * 86_400_000), updatedAt: new Date(),
         });

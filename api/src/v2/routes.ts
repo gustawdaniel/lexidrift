@@ -347,7 +347,7 @@ async function getSession(req: FastifyRequest) {
     const cards = database.collection<CardDoc>('srs_cards');
 
     // zaległe (wszystko z dzisiejszą datą); najpierw te najbliższe zapomnienia (najniższe R wg FSRS)
-    const dueQuery = {userId: uid, lang: {$in: activeLangs}, due: {$lt: dueBy}, definitionId: {$nin: excluded}};
+    const dueQuery = {userId: uid, lang: {$in: activeLangs}, due: {$lt: dueBy}, definitionId: {$nin: excluded.filter((id) => ObjectId.isValid(id)).map((id) => new ObjectId(id))}};
     const dueCandidates = await cards.find(dueQuery).sort({due: 1}).limit(limit * 3).toArray();
     const dueCards = dueCandidates
         .map((c) => ({c, r: retrievability(c, now)}))
@@ -372,12 +372,12 @@ async function getSession(req: FastifyRequest) {
         freshDefs.push(...defs.filter((d) => !excluded.includes(d._id.toHexString())).slice(0, Math.min(allowance, perLangSlots)));
     }
 
-    const defIds = dueCards.map(({c}) => new ObjectId(c.definitionId));
+    const defIds = dueCards.map(({c}) => c.definitionId);
     const dueDefs = new Map((await database.collection<DefinitionDoc>('definitions').find({_id: {$in: defIds}}).toArray())
         .map((d) => [d._id.toHexString(), d]));
 
     const reviewItems = dueCards.flatMap(({c, r}) => {
-        const def = dueDefs.get(String(c.definitionId));
+        const def = dueDefs.get(c.definitionId.toHexString());
         if (!def) return [];
         return [{
             kind: 'review' as const, lang: c.lang, mode: modeFor(c, isFunctionWord(def.examples)), dueAt: c.due.toISOString(),
@@ -424,7 +424,7 @@ async function getPractice(req: FastifyRequest) {
     const activeLangs = focusLang && learningLanguages.includes(focusLang) ? [focusLang] : learningLanguages;
     const mature = await maturePerLang(database, uid);
     const allCards = await database.collection<CardDoc>('srs_cards').find({userId: uid, lang: {$in: activeLangs}}).toArray();
-    const cardsById = new Map(allCards.map((c) => [c.definitionId, c]));
+    const cardsById = new Map(allCards.map((c) => [c.definitionId.toHexString(), c]));
 
     let pickedIds: ObjectId[] = [];
     let weakTotal = 0;
@@ -438,7 +438,7 @@ async function getPractice(req: FastifyRequest) {
                 .find(
                     {
                         userId: uid,
-                        definitionId: {$in: candidates.map((c) => new ObjectId(c.definitionId))},
+                        definitionId: {$in: candidates.map((c) => c.definitionId)},
                         committed: true,
                         correct: {$in: [true, false]},
                     },
@@ -456,15 +456,15 @@ async function getPractice(req: FastifyRequest) {
         }
         const liveLeeches = candidates
             .filter((c) => {
-                const last = streakByDef.get(c.definitionId);
+                const last = streakByDef.get(c.definitionId.toHexString());
                 return !(last && last.length >= LEECH_CLEAN_STREAK && last.every(Boolean));
             })
             .sort((a, b) => a.stability - b.stability || b.difficulty - a.difficulty);
         weakTotal = liveLeeches.length;
         pickedIds = liveLeeches
-            .filter((c) => !excluded.has(c.definitionId))
+            .filter((c) => !excluded.has(c.definitionId.toHexString()))
             .slice(0, limit)
-            .map((c) => new ObjectId(c.definitionId));
+            .map((c) => c.definitionId);
     } else {
         const today = startOfDay(new Date(), tzOf(req));
         const rows = await database.collection('srs_reviews').aggregate<{ _id: ObjectId; answers: number; wrong: number; avgScore: number; hinted: number }>([
@@ -593,17 +593,18 @@ async function postReview(req: FastifyRequest) {
 
     const now = new Date();
     const cards = database.collection<CardDoc>('srs_cards');
-    const existing = await cards.findOne({userId: uid, definitionId: body.definitionId});
+    const definitionOid = definition._id;
+    const existing = await cards.findOne({userId: uid, definitionId: definitionOid});
     let card: CardDoc | null = existing;
     if (body.commit && body.event === 'answer') {
         const next = review(existing, rating, now);
         const doc: Omit<CardDoc, 'createdAt'> = {
-            userId: uid, definitionId: body.definitionId, lang: definition.lang, word: definition.word, rank: definition.rank,
+            userId: uid, definitionId: definitionOid, lang: definition.lang, word: definition.word, rank: definition.rank,
             due: next.due, stability: next.stability, difficulty: next.difficulty, scheduled_days: next.scheduled_days,
             learning_steps: next.learning_steps, reps: next.reps, lapses: next.lapses,
             state: next.state, last_review: next.last_review, updatedAt: now,
         };
-        await cards.updateOne({userId: uid, definitionId: body.definitionId}, {$set: doc, $setOnInsert: {createdAt: now}}, {upsert: true});
+        await cards.updateOne({userId: uid, definitionId: definitionOid}, {$set: doc, $setOnInsert: {createdAt: now}}, {upsert: true});
         card = {...doc, createdAt: existing?.createdAt ?? now};
     }
     await database.collection('srs_reviews').insertOne({

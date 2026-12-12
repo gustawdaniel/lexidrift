@@ -1,5 +1,6 @@
 import {describe, expect, it} from 'vitest';
 import {Rating, State} from 'ts-fsrs';
+import {ObjectId} from 'mongodb';
 import {type CardDoc, isFunctionWord, modeFor, ratingFromScore, retrievability, review, scoreAnswer} from './srs';
 import {cutGap, isFormOf, normalize, quickMatch, validGap} from './ai';
 
@@ -8,7 +9,7 @@ const HOUR = 3_600_000;
 function card(overrides: Partial<CardDoc>): CardDoc {
     const now = new Date();
     return {
-        userId: {} as CardDoc['userId'], definitionId: 'd', lang: 'es', word: 'casa', rank: 1, due: now, stability: 1, difficulty: 5,
+        userId: {} as CardDoc['userId'], definitionId: new ObjectId(), lang: 'es', word: 'casa', rank: 1, due: now, stability: 1, difficulty: 5,
         scheduled_days: 1, learning_steps: 0, reps: 2, lapses: 0, state: State.Review, last_review: now, createdAt: now, updatedAt: now,
         ...overrides,
     };

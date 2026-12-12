@@ -15,7 +15,7 @@ export const scheduler = fsrs(generatorParameters({
 
 export interface CardDoc {
     userId: ObjectId;
-    definitionId: string;
+    definitionId: ObjectId; // ten sam typ co definitions._id i srs_reviews.definitionId (migracja 2026-12-12)
     lang: string;
     word: string;
     rank: number;
