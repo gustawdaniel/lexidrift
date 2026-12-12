@@ -1,5 +1,5 @@
 <script lang="ts">
-	import { LANG_FLAG, wordUrl, type Lang } from '#lib/langs.js';
+	import { LANG_FLAG, statsWordUrl, wordUrl, type Lang } from '#lib/langs.js';
 	import { binOf, dayKey, days, groupBy, makeBins, median, num, pc, quantiles, signed, sortRows, type Answer, type AnswerSource, type CardRow } from '#lib/stats/log.js';
 	import { stats, vizColor } from '#lib/stats/state.svelte.js';
 	import { estimateDecay, recallHistory } from '#lib/stats/science.js';
@@ -262,7 +262,7 @@
 			ring: c.lapses >= 2 ? 'var(--bad)' : undefined,
 			label: `${LANG_FLAG[c.lang]} ${c.word}`,
 			detail: `S=${days(c.S)} · D=${c.D.toFixed(1)} · R=${pc(c.R)} · reps=${c.reps} · lapses=${c.lapses}`,
-			href: wordUrl(c.lang, c.word)
+			href: statsWordUrl(c.lang, c.word)
 		}))
 	);
 	const phaseCounts = $derived({

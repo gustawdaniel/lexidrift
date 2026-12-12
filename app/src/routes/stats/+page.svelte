@@ -1,6 +1,6 @@
 <script lang="ts">
 	import { api, errorMessage } from '#lib/state/api.js';
-	import { LANG_FLAG, wordUrl, type Lang } from '#lib/langs.js';
+	import { LANG_FLAG, statsWordUrl, wordUrl, type Lang } from '#lib/langs.js';
 	import { sortRows } from '#lib/stats/log.js';
 	import LangBadge from '#lib/ui/LangBadge.svelte';
 	import Bars from '#lib/ui/stats/Bars.svelte';
@@ -491,11 +491,9 @@
 							<tr class="group border-t border-line-soft hover:bg-sunken">
 								<td class="sticky left-0 z-10 bg-panel py-1.5 pr-3 group-hover:bg-sunken">
 									<a
-										href={wordUrl(w.lang, w.word)}
-										target="_blank"
-										rel="noopener noreferrer"
+										href={statsWordUrl(w.lang, w.word)}
 										class="inline-flex items-center gap-1 hover:text-accent hover:underline"
-										title="Open definition on lexidrift.com"
+										title="Your learning history of this word"
 									>
 										<LangBadge lang={w.lang} label={false} />
 										<span>{w.word}</span>

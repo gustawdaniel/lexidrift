@@ -1,5 +1,5 @@
 <script lang="ts">
-	import { LANG_FLAG, wordUrl, type Lang } from '#lib/langs.js';
+	import { LANG_FLAG, statsWordUrl, wordUrl, type Lang } from '#lib/langs.js';
 	import { binOf, calib, days, groupBy, makeBins, num, pc, pp, signed, sortRows, wilson, type Answer, type Calib } from '#lib/stats/log.js';
 	import { stats, vizColor } from '#lib/stats/state.svelte.js';
 	import Panel from '#lib/ui/stats/Panel.svelte';
@@ -240,7 +240,7 @@
 					<table class="w-full border-collapse font-mono text-xs whitespace-nowrap">
 						<tbody>
 							{#each beatOdds as a, i (i)}
-								<tr class="border-t border-line-soft"><td class="py-1.5 pr-2"><a href={wordUrl(a.lang, a.word)} target="_blank" rel="noopener noreferrer" class="hover:text-accent hover:underline" title="Open definition on lexidrift.com">{LANG_FLAG[a.lang]} {a.word} <span class="text-[10px] text-faint">↗</span></a></td><td class="px-2 py-1.5 text-right text-ok">R {pc(a.R)}</td><td class="px-2 py-1.5 text-right text-faint">{days(a.elapsed)} gap</td><td class="py-1.5 pl-2 text-right text-faint">{when(a.t)}</td></tr>
+								<tr class="border-t border-line-soft"><td class="py-1.5 pr-2"><a href={statsWordUrl(a.lang, a.word)} class="hover:text-accent hover:underline" title="Your learning history of this word">{LANG_FLAG[a.lang]} {a.word}</a></td><td class="px-2 py-1.5 text-right text-ok">R {pc(a.R)}</td><td class="px-2 py-1.5 text-right text-faint">{days(a.elapsed)} gap</td><td class="py-1.5 pl-2 text-right text-faint">{when(a.t)}</td></tr>
 							{:else}<tr><td class="py-2 text-faint">—</td></tr>{/each}
 						</tbody>
 					</table>
@@ -252,7 +252,7 @@
 					<table class="w-full border-collapse font-mono text-xs whitespace-nowrap">
 						<tbody>
 							{#each misses as a, i (i)}
-								<tr class="border-t border-line-soft"><td class="py-1.5 pr-2"><a href={wordUrl(a.lang, a.word)} target="_blank" rel="noopener noreferrer" class="hover:text-accent hover:underline" title="Open definition on lexidrift.com">{LANG_FLAG[a.lang]} {a.word} <span class="text-[10px] text-faint">↗</span></a></td><td class="px-2 py-1.5 text-right text-bad">R {pc(a.R)}</td><td class="px-2 py-1.5 text-right text-faint">{days(a.elapsed)} gap</td><td class="py-1.5 pl-2 text-right text-faint">{when(a.t)}</td></tr>
+								<tr class="border-t border-line-soft"><td class="py-1.5 pr-2"><a href={statsWordUrl(a.lang, a.word)} class="hover:text-accent hover:underline" title="Your learning history of this word">{LANG_FLAG[a.lang]} {a.word}</a></td><td class="px-2 py-1.5 text-right text-bad">R {pc(a.R)}</td><td class="px-2 py-1.5 text-right text-faint">{days(a.elapsed)} gap</td><td class="py-1.5 pl-2 text-right text-faint">{when(a.t)}</td></tr>
 							{:else}<tr><td class="py-2 text-faint">—</td></tr>{/each}
 						</tbody>
 					</table>

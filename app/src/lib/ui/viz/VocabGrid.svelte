@@ -9,6 +9,7 @@
 </script>
 
 <script lang="ts">
+	import { goto } from '$app/navigation';
 	// Mapa słownictwa w stylu kalendarza GitHuba: kwadracik = słowo, kolumna = 10 kolejnych rang,
 	// wiersz-blok = 1000 słów (1–1000, 1001–2000…). Kolor = utrwalenie w pamięci, szary = jeszcze nierozpoczęte.
 	let { cells, perColumn = 10, perBlock = 1000 }: { cells: GridCell[]; perColumn?: number; perBlock?: number } = $props();
@@ -43,12 +44,12 @@
 					class={c.href ? 'cursor-pointer' : ''}
 					onmouseenter={() => (hover = c)}
 					onmouseleave={() => (hover = null)}
-					onclick={() => c.href && window.open(c.href, '_blank', 'noopener')}
+					onclick={() => c.href && (c.href.startsWith('/') ? goto(c.href) : window.open(c.href, '_blank', 'noopener'))}
 				>
 					<title>{c.detail}</title>
 				</rect>
 			{/each}
 		{/each}
 	</svg>
-	<p class="mt-1 h-4 font-mono text-[11px] text-muted">{hover ? hover.detail : 'hover a square to see the word · click to open its definition'}</p>
+	<p class="mt-1 h-4 font-mono text-[11px] text-muted">{hover ? hover.detail : 'hover a square to see the word · click a started word for its learning history, a new one for its definition'}</p>
 </div>

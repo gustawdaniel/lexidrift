@@ -1,5 +1,5 @@
 <script lang="ts">
-	import { LANG_FLAG, wordUrl, type Lang } from '#lib/langs.js';
+	import { LANG_FLAG, statsWordUrl, wordUrl, type Lang } from '#lib/langs.js';
 	import { api } from '#lib/state/api.js';
 	import { days, pc, type CardRow } from '#lib/stats/log.js';
 	import { stats } from '#lib/stats/state.svelte.js';
@@ -81,7 +81,7 @@
 				word: card.word,
 				color: stabilityColor(card.S),
 				detail: `#${rank} ${card.word} — stability ${days(card.S)}${card.R !== null ? ` · recall now ${pc(card.R)}` : ''} · ${card.reps} reps`,
-				href: wordUrl(lang, card.word)
+				href: statsWordUrl(lang, card.word)
 			};
 		});
 	}

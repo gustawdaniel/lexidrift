@@ -30,3 +30,6 @@ export const LANG_BORDER: Record<Lang, string> = {
 // Link do wyrenderowanej podstrony definicji słowa na landingu (lexidrift.com)
 export const wordUrl = (lang: Lang | string, word: string) =>
 	`https://lexidrift.com/${lang}/word/${encodeURIComponent(word.toLocaleLowerCase())}/`;
+
+// Widok jednego słowa w statystykach (historia nauki, krzywa pamięci, pomyłki)
+export const statsWordUrl = (lang: Lang | string, word: string) => `/stats/word?lang=${encodeURIComponent(lang)}&w=${encodeURIComponent(word)}`;

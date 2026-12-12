@@ -8,7 +8,7 @@
 		ring?: string; // np. obwódka dla pijawek (lapses >= 2)
 		label: string;
 		detail: string;
-		href?: string; // opcjonalny link do definicji na lexidrift.com
+		href?: string; // opcjonalny link: historia słowa (/stats/word) albo zewnętrzny
 	}
 	export interface QuadrantLabels {
 		tl: string;
@@ -171,7 +171,7 @@
 				<div class="flex flex-wrap items-center gap-x-2 gap-y-0.5 rounded-md bg-sunken px-2 py-1 text-ink">
 					<span class="inline-block h-2.5 w-2.5 shrink-0 rounded-full" style="background:{picked.color}"></span>
 					{#if picked.href}
-						<a href={picked.href} target="_blank" rel="noopener noreferrer" class="font-medium text-accent hover:underline" title="Open definition on lexidrift.com">{picked.label} ↗</a>
+						<a href={picked.href} target={picked.href.startsWith('/') ? undefined : '_blank'} rel="noopener noreferrer" class="font-medium text-accent hover:underline" title="Open this word">{picked.label} →</a>
 					{:else}
 						<span class="font-medium">{picked.label}</span>
 					{/if}

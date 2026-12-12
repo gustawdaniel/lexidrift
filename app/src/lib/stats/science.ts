@@ -378,3 +378,38 @@ export function recallHistory(answers: Answer[], days: number[], decay: number, 
 	}
 	return out;
 }
+
+// ---------- mnożnik stabilności jednego słowa (Bayes ze ściąganiem do FSRS) ----------
+// R_obs = (1 − ε)·R(t, k_w·S). Prior ln k_w ~ N(0, σ²): przy kilku powtórkach słowo zostaje blisko FSRS,
+// dopiero powtarzalne odstępstwa przesuwają k_w (partial pooling — bez tego 1 pomyłka = "słowo 10× trudniejsze").
+export interface WordK {
+	n: number;
+	median: number;
+	lo: number; // 90% przedział wiarygodności
+	hi: number;
+	pBelow: number; // P(k_w < 1): szansa, że pamiętasz to słowo krócej, niż zakłada FSRS
+	grid: { k: number; w: number }[];
+}
+export function wordStability(rows: DecayRow[], d: number, eps = 0, priorSd = 0.8): WordK {
+	const logW = K_GRID.map((k) => {
+		let ll = -(Math.log(k) ** 2) / (2 * priorSd ** 2);
+		for (const r of rows) {
+			const p = prob(r, k, eps, d);
+			ll += r.ok ? Math.log(p) : Math.log(1 - p);
+		}
+		return ll;
+	});
+	const max = Math.max(...logW);
+	const w = logW.map((l) => Math.exp(l - max));
+	const sum = w.reduce((s, x) => s + x, 0);
+	const grid = K_GRID.map((k, i) => ({ k, w: w[i] / sum }));
+	const q = (x: number) => {
+		let acc = 0;
+		for (const g of grid) {
+			acc += g.w;
+			if (acc >= x) return g.k;
+		}
+		return grid[grid.length - 1].k;
+	};
+	return { n: rows.length, median: q(0.5), lo: q(0.05), hi: q(0.95), pBelow: grid.filter((g) => g.k < 1).reduce((s, g) => s + g.w, 0), grid };
+}

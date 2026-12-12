@@ -1,5 +1,5 @@
 <script lang="ts">
-	import { LANG_FLAG, wordUrl, type Lang } from '#lib/langs.js';
+	import { LANG_FLAG, statsWordUrl, wordUrl, type Lang } from '#lib/langs.js';
 	import { days, groupBy, num, pc, wilson, type Answer, type ErrorClass } from '#lib/stats/log.js';
 	import { confusionEdges, decayRows, estimateDecay, fitDecay, fitR, forceLayout, fsrsR, logistic, type Coef, type DecayRow, type Fit } from '#lib/stats/science.js';
 	import { stats, vizColor } from '#lib/stats/state.svelte.js';
@@ -132,7 +132,7 @@
 			ring: r.min > 3 * medianMin && r.card!.S < 3 ? 'var(--viz-neg)' : undefined,
 			label: `${LANG_FLAG[r.w.lang]} ${r.w.word}`,
 			detail: `${num(r.min, 1)} min · ${r.n} answers · ${r.wrong} wrong · S ${days(r.card!.S)}`,
-			href: wordUrl(r.w.lang, r.w.word)
+			href: statsWordUrl(r.w.lang, r.w.word)
 		}))
 	);
 	const sinkMax = $derived(Math.max(5, Math.ceil((sinkRows[0]?.min ?? 5) / 5) * 5));
@@ -383,16 +383,16 @@
 						{@const w = words[n.id]}
 						{@const lit = hoverNode === null || hoverNode === n.id || edges.some((e) => (e.a === n.id && e.b === hoverNode) || (e.b === n.id && e.a === hoverNode))}
 						<!-- svelte-ignore a11y_no_static_element_interactions -->
-						<g
+						<a href={w ? statsWordUrl(w.lang, w.word) : undefined}><g
 							transform="translate({n.x * W},{n.y * H})"
 							opacity={lit ? 1 : 0.25}
 							onmouseenter={() => (hoverNode = n.id)}
 							onmouseleave={() => (hoverNode = null)}
-							class="cursor-default"
+							class="cursor-pointer"
 						>
 							<circle r={5 + Math.min(10, Math.sqrt(n.deg) * 2.5)} fill={vizColor(w?.lang ?? 'en')} stroke="var(--panel)" stroke-width="2" />
 							<text y={-(9 + Math.min(10, Math.sqrt(n.deg) * 2.5))} text-anchor="middle" class="fill-ink font-mono text-[11px]">{w?.word}</text>
-						</g>
+						</g></a>
 					{/each}
 				</svg>
 				<div class="mt-3 flex flex-wrap gap-1.5 font-mono text-[11px]">
@@ -491,7 +491,7 @@
 					<tbody>
 						{#each sinkRows.slice(0, 10) as r (r.wi)}
 							<tr class="border-t border-line-soft">
-								<td class="py-1 pr-3"><a class="hover:text-accent-ink" href={wordUrl(r.w.lang, r.w.word)} target="_blank" rel="noopener">{LANG_FLAG[r.w.lang]} {r.w.word}</a></td>
+								<td class="py-1 pr-3"><a class="hover:text-accent-ink" href={statsWordUrl(r.w.lang, r.w.word)}>{LANG_FLAG[r.w.lang]} {r.w.word}</a></td>
 								<td class="py-1 pr-3 text-right">{num(r.min, 1)}</td>
 								<td class="py-1 pr-3 text-right text-faint">{pc(totalMin ? r.min / totalMin : 0, 1)}</td>
 								<td class="py-1 pr-3 text-right">{r.n}</td>
