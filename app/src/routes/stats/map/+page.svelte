@@ -5,7 +5,7 @@
 	import { stats } from '#lib/stats/state.svelte.js';
 	import Panel from '#lib/ui/stats/Panel.svelte';
 	import VocabGrid, { type GridCell } from '#lib/ui/viz/VocabGrid.svelte';
-	import { GRADIENT_CSS, LEGEND_TICKS, stabilityColor } from '#lib/stats/colormap.js';
+	import { GRADIENT_CSS, LEGEND_TICKS, stabilityColor, viridis } from '#lib/stats/colormap.js';
 	import LineChart, { type Series } from '#lib/ui/viz/LineChart.svelte';
 
 	// Mapa słownictwa: każde słowo listy frekwencyjnej jako kwadracik w kolejności rang.
@@ -31,9 +31,11 @@
 	interface VocabModel {
 		theta: { median: number; lo: number; hi: number };
 		curve: { rank: number; mean: number; lo: number; hi: number }[];
-		knownWords: number;
+		unseen: { mean: number; lo: number; hi: number };
 		n: number;
-		probes: { rank: number; known: boolean }[];
+		observed: { started: number; recalledNow: number };
+		evidenceSummary: Record<'probe' | 'firstReview', { n: number; ok: number; maxRank: number }>;
+		evidence: { rank: number; ok: boolean; kind: 'probe' | 'first-review' }[];
 	}
 	let models = $state<Record<string, VocabModel>>({});
 	$effect(() => {
@@ -45,11 +47,14 @@
 		}
 	});
 	function modelSeries(m: VocabModel): Series[] {
+		const pts = (kind: string, ok: boolean) => m.evidence.filter((e) => e.kind === kind && e.ok === ok).map((e) => ({ x: e.rank, y: ok ? 1 : 0, note: kind }));
 		return [
 			{ key: 'model', label: 'P(you know it)', color: 'var(--viz-pos)', markers: false, points: m.curve.map((c) => ({ x: c.rank, y: c.mean, lo: c.lo, hi: c.hi })) },
-			{ key: 'known', label: 'quick check: known', color: 'var(--stage-mature)', line: false, points: m.probes.filter((p) => p.known).map((p) => ({ x: p.rank, y: 1 })) },
-			{ key: 'unknown', label: 'quick check: new', color: 'var(--stage-fragile)', line: false, points: m.probes.filter((p) => !p.known).map((p) => ({ x: p.rank, y: 0 })) }
-		];
+			{ key: 'rev-ok', label: 'first review ≥1d: kept', color: viridis(0.75), line: false, points: pts('first-review', true) },
+			{ key: 'rev-no', label: 'first review ≥1d: forgot', color: viridis(0.1), line: false, points: pts('first-review', false) },
+			{ key: 'probe-ok', label: 'quick check: known', color: 'var(--stage-mature)', line: false, points: pts('probe', true) },
+			{ key: 'probe-no', label: 'quick check: new', color: 'var(--stage-fragile)', line: false, points: pts('probe', false) }
+		].filter((x) => x.points.length);
 	}
 	const fmtRank = (v: number) => (v >= 1000 ? `${Math.round(v / 1000)}k` : String(Math.round(v)));
 
@@ -154,11 +159,24 @@
 		>
 			{#if models[l]}
 				{@const m = models[l]}
-				<p class="mb-2 text-sm">
-					Estimated vocabulary: <strong>~{Math.round(m.knownWords).toLocaleString()}</strong> of the 50k most frequent spoken words ·
-					50% point θ ≈ rank <strong>{fmtRank(m.theta.median)}</strong>
-					<span class="text-faint">(90% CI {fmtRank(m.theta.lo)}–{fmtRank(m.theta.hi)}, {m.n} quick checks{m.n < 10 ? ' — still mostly the prior' : ''})</span>
-				</p>
+				{@const ev = m.evidenceSummary}
+				{@const reach = Math.max(ev.probe.maxRank, ev.firstReview.maxRank)}
+				<div class="mb-3 grid gap-2 text-sm sm:grid-cols-2">
+					<div class="rounded-md border border-line-soft bg-sunken p-2.5">
+						<p class="label-caps mb-1">observed</p>
+						<p><strong>{m.observed.started}</strong> words started in the app · <strong>≈{Math.round(m.observed.recalledNow)}</strong> recalled right now <span class="text-faint">(Σ FSRS recall probability)</span></p>
+						<p class="mt-1 text-xs text-muted">
+							first review after ≥1 day: {ev.firstReview.ok}/{ev.firstReview.n} kept ({ev.firstReview.n ? pc(ev.firstReview.ok / ev.firstReview.n) : '—'}) · quick checks: {ev.probe.ok}/{ev.probe.n} known
+						</p>
+					</div>
+					<div class="rounded-md border border-line-soft bg-sunken p-2.5">
+						<p class="label-caps mb-1">modelled (words not seen yet)</p>
+						<p>≈<strong>{Math.round(m.unseen.mean).toLocaleString()}</strong> of the unseen top-50k already known <span class="text-faint">(90% CI {Math.round(m.unseen.lo).toLocaleString()}–{Math.round(m.unseen.hi).toLocaleString()})</span></p>
+						<p class="mt-1 text-xs text-muted">
+							50% point θ ≈ rank {fmtRank(m.theta.median)} (CI {fmtRank(m.theta.lo)}–{fmtRank(m.theta.hi)}) · evidence only up to rank {reach ? fmtRank(reach) : '—'}{reach < 5000 ? ' — beyond that it is extrapolation until quick checks reach there' : ''}
+						</p>
+					</div>
+				</div>
 				<LineChart
 					series={modelSeries(m)}
 					kind="linepoints"

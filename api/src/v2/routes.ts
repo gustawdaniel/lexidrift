@@ -12,7 +12,7 @@ import {
 } from './srs';
 import {detailedStats, statsLog} from './stats';
 import {type PushSubscriptionDoc, type Reminder, parseTime, pushConfigured, sendToUser} from './reminders';
-import {chooseRanks, posterior, summarize, type Probe} from './vocab';
+import {chooseRanks, FIRST_REVIEW, PROBE, posterior, summarize, type Evidence} from './vocab';
 import {type Chunk, cutGap, validGap, generateChunks, generateCloze, judgeAnswer, verifyGapped, judgeMeaning, normalize, quickMatch, transcribe} from './ai';
 import {reportApiError} from '../sentry';
 
@@ -163,16 +163,38 @@ async function wordList(database: Db, lang: string) {
     return words;
 }
 
-// Próby (nowe słowo pokazane od razu jako pytanie) danego użytkownika i języka, z aktualnymi rangami słów
-async function vocabProbes(database: Db, uid: ObjectId, lang: string): Promise<(Probe & {word: string})[]> {
+// Dowody o znajomości słów z historii użytkownika (z aktualnymi rangami):
+// - quick check: pierwsze zetknięcie ze słowem jako pytanie (mocny dowód),
+// - pierwsza zaplanowana powtórka ≥ 1 dzień po nauce nowego słowa (słaby dowód: znane wcześniej słowa przeżywają ją częściej).
+async function vocabEvidence(database: Db, uid: ObjectId, lang: string): Promise<(Evidence & {word: string})[]> {
     const rows = await database.collection('srs_reviews')
-        .find({userId: uid, lang, probe: true, event: 'answer'}, {projection: {word: 1, correct: 1, hintLevel: 1}}).toArray();
+        .find({userId: uid, lang, correct: {$in: [true, false]}},
+            {projection: {definitionId: 1, word: 1, correct: 1, hintLevel: 1, committed: 1, stateBefore: 1, practice: 1, probe: 1, elapsedDaysBefore: 1}})
+        .sort({reviewedAt: 1}).toArray();
     if (!rows.length) return [];
     const rankOf = new Map((await wordList(database, lang)).map((w) => [w.word, w.rank]));
-    return rows.flatMap((r) => {
-        const rank = rankOf.get(r.word);
-        return rank ? [{rank, word: r.word as string, known: r.correct === true && !(r.hintLevel > 0)}] : [];
-    });
+    const byDef = new Map<string, typeof rows>();
+    for (const r of rows) {
+        const k = String(r.definitionId);
+        if (!byDef.has(k)) byDef.set(k, []);
+        byDef.get(k)!.push(r);
+    }
+    const out: (Evidence & {word: string})[] = [];
+    for (const list of byDef.values()) {
+        const rank = rankOf.get(list[0].word);
+        if (!rank) continue;
+        const probe = list.find((r) => r.probe);
+        if (probe) {
+            out.push({rank, word: probe.word, ok: probe.correct === true && !(probe.hintLevel > 0), ...PROBE, kind: 'probe'});
+            continue;
+        }
+        const normal = list.filter((r) => !r.practice);
+        if (!normal.length || normal[0].stateBefore !== 0) continue; // słowo nie zaczęte od zera w aplikacji
+        const learnedAt = normal.findIndex((r) => r.committed);
+        const first = learnedAt < 0 ? undefined : normal.slice(learnedAt + 1).find((r) => r.committed && (r.elapsedDaysBefore ?? 0) >= 0.9);
+        if (first) out.push({rank, word: first.word, ok: first.correct === true, ...FIRST_REVIEW, kind: 'first-review'});
+    }
+    return out;
 }
 
 // Następne nowe słowa wg modelu znajomości słownictwa (vocab.ts): rozkład a posteriori z prób, losowanie Thompsona,
@@ -189,9 +211,9 @@ async function nextNewDefinitions(database: Db, uid: ObjectId, lang: Lang, count
     }
     const wordAt = new Map(list.map((w) => [w.rank, w.word]));
     const candidates = list.filter((w) => !started.has(w.word)).map((w) => w.rank);
-    const probes = await vocabProbes(database, uid, lang);
-    const post = posterior(probes);
-    const probed = new Set(probes.map((p) => p.word)); // słowo już raz sprawdzone — drugi raz nic nowego nie powie
+    const evidence = await vocabEvidence(database, uid, lang);
+    const post = posterior(evidence);
+    const probed = new Set(evidence.filter((e) => e.kind === 'probe').map((e) => e.word)); // drugi raz nic nowego nie powie
     const result: {def: DefinitionDoc; probe: boolean}[] = [];
     // z zapasem: część słów może nie mieć definicji (lexify odrzuci słowo albo skończy się budżet)
     for (const pick of chooseRanks(post, candidates, count * 2)) {
@@ -933,8 +955,25 @@ const CURVE_RANKS = [1, 2, 3, 5, 7, 10, 15, 20, 30, 50, 70, 100, 150, 200, 300, 
 async function getVocabModel(req: FastifyRequest) {
     const {lang} = vocabModelQuery.parse(req.query);
     const database = await db();
-    const probes = await vocabProbes(database, userId(req), lang);
-    return {lang, ...summarize(posterior(probes), CURVE_RANKS), probes: probes.map(({rank, known}) => ({rank, known}))};
+    const uid = userId(req);
+    const evidence = await vocabEvidence(database, uid, lang);
+    // część obserwowana: słowa w nauce i ich aktualna szansa przypomnienia wg FSRS
+    const rankOf = new Map((await wordList(database, lang)).map((w) => [w.word, w.rank]));
+    const cards = await database.collection<CardDoc>('srs_cards').find({userId: uid, lang}).toArray();
+    const now = new Date();
+    const started = new Set(cards.map((c) => rankOf.get(c.word)).filter((r): r is number => Boolean(r)));
+    const recalledNow = cards.reduce((s, c) => s + (c.state === State.New ? 0 : retrievability(c, now)), 0);
+    const count = (kind: string) => {
+        const e = evidence.filter((x) => x.kind === kind);
+        return {n: e.length, ok: e.filter((x) => x.ok).length, maxRank: e.reduce((m, x) => Math.max(m, x.rank), 0)};
+    };
+    return {
+        lang,
+        ...summarize(posterior(evidence), CURVE_RANKS, started),
+        observed: {started: cards.length, recalledNow},
+        evidenceSummary: {probe: count('probe'), firstReview: count('first-review')},
+        evidence: evidence.map(({rank, ok, kind}) => ({rank, ok, kind})),
+    };
 }
 
 const transcribeBody = z.object({

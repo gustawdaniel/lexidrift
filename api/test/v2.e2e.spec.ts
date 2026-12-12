@@ -116,7 +116,7 @@ describe('session queue', () => {
         // słów już oblanych w próbie nie sprawdzamy drugi raz
         expect(items.filter((i: {probe: boolean; definition: {word: string}}) => i.probe && i.definition.word !== 'que')).toHaveLength(0);
         const model = await app.inject({method: 'GET', url: `/v2/stats/vocab-model?lang=${LANG}`, headers: auth});
-        expect(model.json()).toMatchObject({lang: LANG, n: 4});
+        expect(model.json()).toMatchObject({lang: LANG, n: 4, evidenceSummary: {probe: {n: 4, ok: 0}}});
         expect(model.json().theta.median).toBeLessThan(5);
     });
 

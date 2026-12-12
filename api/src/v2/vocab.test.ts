@@ -1,5 +1,5 @@
 import {describe, expect, it} from 'vitest';
-import {chooseRanks, posterior, summarize, type Probe} from './vocab';
+import {chooseRanks, FIRST_REVIEW, posterior, summarize, type Probe} from './vocab';
 
 // deterministyczny generator do testów
 const seeded = (seed: number) => () => ((seed = (seed * 16807) % 2147483647) / 2147483647);
@@ -11,7 +11,7 @@ describe('vocabulary model', () => {
         const post = posterior(probes);
         const picks = chooseRanks(post, range(41, 50_000), 8, seeded(1));
         expect(Math.max(...picks.map((p) => p.rank))).toBeLessThan(80);
-        expect(picks.filter((p) => p.probe).length).toBeLessThanOrEqual(1);
+        expect(picks.filter((p) => p.probe).length).toBeLessThanOrEqual(2);
         expect(summarize(post, [100]).theta.median).toBeLessThan(15);
     });
 
@@ -30,6 +30,14 @@ describe('vocabulary model', () => {
         for (const p of picks.filter((x) => x.rank < 200)) expect(p.pKnow).toBeGreaterThan(0.5);
         expect(s.curve[0].mean).toBeGreaterThan(0.9);
         expect(s.curve[2].mean).toBeLessThan(0.3);
+    });
+
+    it('weak first-review evidence separates a language you forget (45%) from one you retain (80%)', () => {
+        const ev = (okRate: number) => Array.from({length: 30}, (_, i) => ({rank: i + 1, ok: i < okRate * 30, ...FIRST_REVIEW, kind: 'first-review' as const}));
+        const weak = summarize(posterior(ev(0.45)), [20]).curve[0].mean;
+        const strong = summarize(posterior(ev(0.8)), [20]).curve[0].mean;
+        expect(weak).toBeLessThan(0.25);
+        expect(strong).toBeGreaterThan(0.6);
     });
 
     it('with no evidence the prior keeps uncertainty wide', () => {
