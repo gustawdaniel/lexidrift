@@ -7,6 +7,7 @@ import {LoggerAdapter} from "../ports/logger.port";
 import {WordAdapter} from "../ports/word.port";
 import {checkCorrectness} from "./checkCorrectness";
 import { getLanguageVocative } from "./helpers/llm/getLanguageVocative";
+import {repairTranslations} from "./repairTranslations";
 
 function renderPrompt(selector: DefinitionSelector): string {
     // todo: specify that image prompt should emphasise word in the example
@@ -98,7 +99,13 @@ export async function lexify(word: string, lang: Language, style: Style, options
     const cleanedLlmResponse = normalizeLLMToJson(llmResponse);
     const uncheckedDefinition = {...JSON.parse(cleanedLlmResponse), rank: checkedWord.rank};
 
-    const definition: Definition = definitionValidator.parse(uncheckedDefinition);
+    const parsed: Definition = definitionValidator.parse(uncheckedDefinition);
+    // tłumaczenia przykładów z nieprzetłumaczonymi słowami ("Vamos to the park!") poprawiamy przed zapisem
+    const definition: Definition = await repairTranslations(parsed, lang, {wordStorage: options.wordStorage, llmClient: options.llmClient})
+        .catch((e) => {
+            options.logger.logAction(`repairTranslations failed: ${(e as Error).message}`, 'define', 'dev', 0);
+            return parsed;
+        });
     const newDefinitionRecord: DefinitionRecord = {...definition, ...selector};
 
     await options.definitionStorage.save(newDefinitionRecord);

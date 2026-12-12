@@ -649,6 +649,13 @@ function clozeFromExamples(definition: DefinitionDoc, nativeLang: Lang) {
     return null;
 }
 
+// Słowo z listy frekwencyjnej języka (angielska lista ma 333k pozycji, ogon to śmieci — bierzemy 30k najczęstszych)
+function knownWord(database: Db) {
+    return async (lang: string, w: string) => Boolean(await database.collection('words').findOne(
+        {lang, word: w, ...(lang === 'en' ? {rank: {$lte: 30_000}} : {})}, {projection: {_id: 1}},
+    ));
+}
+
 // true/false = wynik kontroli gramatyki jednego ćwiczenia; null = AI niedostępne (nie ruszamy cache)
 async function verifyCached(lang: string, items: {gapped: string; answer: string; translation: string}[]): Promise<boolean | null> {
     try {
@@ -687,7 +694,7 @@ async function postCloze(req: FastifyRequest) {
     }
     let exercise;
     try {
-        exercise = await generateCloze(definition.word, definition.lang, nativeLanguage, definition.translation[nativeLanguage] ?? definition.definition.en);
+        exercise = await generateCloze(definition.word, definition.lang, nativeLanguage, definition.translation[nativeLanguage] ?? definition.definition.en, knownWord(database));
     } catch (error) {
         // AI niedostępne: zdanie z przykładów definicji, z luką w miejscu słowa
         req.log.warn({err: error, word: definition.word, lang: definition.lang}, 'cloze generation failed, trying fallback');
@@ -732,7 +739,7 @@ async function postChunks(req: FastifyRequest) {
         await cache.deleteOne({_id: cached._id});
     }
     try {
-        const chunks = await generateChunks(definition.word, definition.lang, nativeLanguage);
+        const chunks = await generateChunks(definition.word, definition.lang, nativeLanguage, knownWord(database));
         if (!chunks.length) throw new Error(`AI returned no usable chunks for "${definition.word}" (${definition.lang})`);
         await cache.insertOne({definitionId: definition._id, nativeLang: nativeLanguage, kind: 'chunks', exercise: {chunks}, verified: true, model: config.AI_MODEL, createdAt: new Date()});
         return {chunks, source: 'ai'};

@@ -1,5 +1,10 @@
 // Ćwiczenia i ocena odpowiedzi przez tani model (domyślnie gpt-4o-mini).
 import {config} from '../config';
+import {findLeaks} from './leak';
+
+// czy słowo (małe litery) jest normalnym słowem języka — do odróżnienia zapożyczeń od nieprzetłumaczonych słów
+export type KnownWord = (lang: string, w: string) => boolean | Promise<boolean>;
+const nothingKnown: KnownWord = () => false;
 
 const LANG_NAMES: Record<string, string> = {
     en: 'English', de: 'German', es: 'Spanish', pl: 'Polish', ru: 'Russian',
@@ -41,13 +46,15 @@ export interface ClozeExercise {
     lemma?: string;       // forma słownikowa wyciętego słowa (do walidacji form nieregularnych)
 }
 
-export async function generateCloze(word: string, lang: string, nativeLang: string, meaning: string): Promise<ClozeExercise> {
+export async function generateCloze(word: string, lang: string, nativeLang: string, meaning: string, known: KnownWord = nothingKnown): Promise<ClozeExercise> {
     for (let attempt = 0; attempt < 2; attempt++) {
         const ex = await generateClozeOnce(word, lang, nativeLang, meaning);
         const full = ex.sentence?.replace('___', ex.answer ?? '');
         // formy nieregularne (ser → fue, быть → был): akceptujemy, gdy AI podaje słowo jako formę słownikową
         const lemmaOk = Boolean(ex.lemma) && normalize(ex.lemma!) === normalize(word);
         if (!validGap(full, ex.sentence, ex.answer, lemmaOk ? ex.answer : word)) continue;
+        // tłumaczenie z nieprzetłumaczonymi słowami / obcym alfabetem ("Vamos to the park!") — generujemy ponownie
+        if ((await findLeaks({source: full!, sourceLang: lang, translation: ex.translation, targetLang: nativeLang, word, known})).length) continue;
         const [ok] = await verifyGapped(lang, [{gapped: ex.sentence, answer: ex.answer, translation: ex.translation}]);
         if (ok) return ex;
     }
@@ -199,12 +206,15 @@ export interface Chunk {
 }
 
 // Słowa funkcyjne uczymy w typowych zwrotach — każdy pokazuje inne użycie słowa.
-export async function generateChunks(word: string, lang: string, nativeLang: string): Promise<Chunk[]> {
+export async function generateChunks(word: string, lang: string, nativeLang: string, known: KnownWord = nothingKnown): Promise<Chunk[]> {
     // AI czasem myli się w lukach — walidacja odrzuca złe zwroty; zbieramy poprawne z obu prób
     const collected: Chunk[] = [];
     const seen = new Set<string>();
     for (let attempt = 0; attempt < 2; attempt++) {
-        const chunks = await generateChunksOnce(word, lang, nativeLang);
+        const chunks = [];
+        for (const ch of await generateChunksOnce(word, lang, nativeLang)) {
+            if (!(await findLeaks({source: ch.text, sourceLang: lang, translation: ch.translation, targetLang: nativeLang, word, known})).length) chunks.push(ch);
+        }
         for (const c of chunks) {
             const key = normalize(c.text);
             if (!key || seen.has(key)) continue;
