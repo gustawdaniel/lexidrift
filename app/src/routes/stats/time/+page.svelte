@@ -6,6 +6,7 @@
 	import LineChart, { type Series } from '#lib/ui/viz/LineChart.svelte';
 	import Columns from '#lib/ui/viz/Columns.svelte';
 	import QuantileStrip, { type StripRow } from '#lib/ui/viz/QuantileStrip.svelte';
+	import { logistic } from '#lib/stats/science.js';
 
 	// Czas odpowiedzi: rozkład, kwantyle, trend, kompromis szybkość–trafność, zależność od przewidzianego R.
 	let outcome = $state<'correct' | 'all' | 'wrong'>('correct');
@@ -18,6 +19,36 @@
 	const byLang = $derived(groupBy(timed, (a) => a.lang));
 	const modes = $derived([...new Set(stats.answers.map((a) => a.mode))]);
 	const ms = (rows: Answer[]) => rows.map((a) => a.ms!);
+
+	// ---- płynność przywołania: czy szybka poprawna odpowiedź przewiduje, że następna powtórka też wyjdzie? ----
+	// Para = poprawna powtórka zapisana do FSRS → następna zapisana powtórka tego samego słowa.
+	// Model: logit P(następna OK) = β0 + β1·logit(R następnej, wg FSRS) + β2·log2(czas / Twoja mediana) — β2 oczyszczone z R.
+	const fluency = $derived.by(() => {
+		const all = (stats.log?.answers ?? []).filter((a) => stats.activeLangs.includes(a.lang) && a.committed && a.ok !== undefined);
+		const byWord = groupBy(all, (a) => a.wi);
+		const pairs: { rel: number; R: number; ok: boolean }[] = [];
+		for (const rows of byWord.values()) {
+			rows.sort((a, b) => a.t - b.t);
+			for (let i = 0; i + 1 < rows.length; i++) {
+				const cur = rows[i];
+				const next = rows[i + 1];
+				if (!cur.ok || cur.ms === null || cur.ms <= 0 || cur.ms > CAP || !cur.med || next.R === null) continue;
+				pairs.push({ rel: cur.ms / cur.med, R: next.R, ok: next.ok });
+			}
+		}
+		if (pairs.length < 40) return { n: pairs.length, fit: null, bins: [] };
+		const lgt = (r: number) => { const x = Math.min(0.98, Math.max(0.02, r)); return Math.log(x / (1 - x)); };
+		const fit = logistic(pairs.map((p) => [1, lgt(p.R), Math.log2(p.rel)]), pairs.map((p) => (p.ok ? 1 : 0)), ['(intercept)', 'FSRS logit R', 'latency ×2']);
+		const edges = [0, 0.5, 0.75, 1, 1.5, 2.5, Infinity];
+		const bins = edges.slice(0, -1).map((lo, i) => {
+			const rows = pairs.filter((p) => p.rel >= lo && p.rel < edges[i + 1]);
+			const ok = rows.filter((p) => p.ok).length;
+			const ci = rows.length ? wilson(ok, rows.length) : null;
+			const label = edges[i + 1] === Infinity ? `>${lo}×` : `${lo}–${edges[i + 1]}×`;
+			return { label, n: rows.length, acc: rows.length ? ok / rows.length : null, lo: ci?.[0] ?? null, hi: ci?.[1] ?? null, predicted: rows.length ? rows.reduce((s, p) => s + p.R, 0) / rows.length : null };
+		});
+		return { n: pairs.length, fit, bins };
+	});
 
 	// ---- tabela per język (sortowalna) ----
 	let tblSort = $state<string>('p50');
@@ -379,5 +410,40 @@
 
 	<Panel title="relative to your usual speed" hint="time ÷ your median for that question type at the moment of answering. The score uses this: much slower than usual lowers the FSRS rating.">
 		<Columns items={relHist} color="var(--accent)" height={110} format={(v) => pc(v, 1)} />
+	</Panel>
+	<Panel
+		title="retrieval fluency · does a fast answer predict the next review?"
+		hint="pairs: a correct FSRS review → the next FSRS review of the same word · x = answer time relative to your median · model adjusts for FSRS's own prediction of the next review"
+		guide={{
+			why: 'Memory research: a correct but effortful retrieval is a weaker memory than a fluent one. FSRS only sees right/wrong (plus coarse speed buckets); if latency still predicts the next outcome after controlling for R, the scheduler is leaving information on the table.',
+			read: 'Bars: how often the next review succeeded, by how slow the previous correct answer was (95% CI), with FSRS\'s mean prediction as a tick. The odds ratio is per doubling of answer time, adjusted for FSRS R.',
+			action: 'A clear OR < 1 means slow correct answers deserve shorter intervals — a candidate for tuning ratings (Hard for slow-correct).'
+		}}
+	>
+		{#if fluency.fit}
+			{@const c = fluency.fit.coefs[2]}
+			<p class="mb-3 text-sm">
+				Each doubling of answer time → odds of remembering next time <strong>×{c.or.toFixed(2)}</strong>
+				<span class="text-faint">(95% CI {c.lo.toFixed(2)}–{c.hi.toFixed(2)}, p {c.p < 0.001 ? '<0.001' : c.p.toFixed(3)}, n = {fluency.n} pairs, adjusted for FSRS R)</span>
+				— {c.hi < 1 ? 'slow correct answers are weaker memories than FSRS assumes.' : c.lo > 1 ? 'surprisingly, slower answers predict better recall.' : 'no detectable effect yet beyond what FSRS already predicts.'}
+			</p>
+			<div class="space-y-1.5 font-mono text-[11px]">
+				{#each fluency.bins as b (b.label)}
+					<div class="flex items-center gap-2">
+						<span class="w-20 shrink-0 text-right text-faint">{b.label}</span>
+						<div class="relative h-4 flex-1 rounded-sm bg-sunken">
+							{#if b.acc !== null}
+								<div class="absolute top-0 h-full rounded-sm bg-accent/70" style="width:{b.acc * 100}%"></div>
+								{#if b.lo !== null && b.hi !== null}<div class="absolute top-1/2 h-px -translate-y-1/2 bg-ink" style="left:{b.lo * 100}%;width:{(b.hi - b.lo) * 100}%"></div>{/if}
+								{#if b.predicted !== null}<div class="absolute top-0 h-full w-0.5 bg-warn" style="left:{b.predicted * 100}%" title="FSRS predicted {pc(b.predicted)}"></div>{/if}
+							{/if}
+						</div>
+						<span class="w-32 shrink-0 text-muted">{b.acc !== null ? `${pc(b.acc)} · FSRS ${pc(b.predicted)}` : '—'} · n {b.n}</span>
+					</div>
+				{/each}
+			</div>
+		{:else}
+			<p class="py-6 text-center text-sm text-faint">Needs at least 40 pairs of consecutive FSRS reviews (now {fluency.n}).</p>
+		{/if}
 	</Panel>
 </div>
