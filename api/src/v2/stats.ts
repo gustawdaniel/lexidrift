@@ -1,6 +1,8 @@
 // Szczegółowe statystyki nauki (/v2/stats/detail): wszystko liczone z surowych logów srs_reviews i kart srs_cards.
 import type {Db, ObjectId} from 'mongodb';
 import {type CardDoc, retrievability, State} from './srs';
+import {normalize} from './ai';
+import {classifyError, ERROR_CLASSES} from './errors';
 
 interface ReviewRow {
     definitionId: ObjectId; lang: string; word: string; mode: string; event?: string;
@@ -256,6 +258,8 @@ export const LOG_COLUMNS = [
     'st', // stan karty przed (0=New, 1=Learning, 2=Review, 3=Relearning)
     'rat', // ocena FSRS (1=Again, 2=Hard, 3=Good, 4=Easy)
     'src', // źródło: 0=new, 1=review, 2=relearn, 3=drill (dogrywka)
+    'err', // klasa błędu (indeks w `errorClasses`: blank/typo/form/confusion/other/meaning), null = dobrze
+    'cw', // przy pomyłce z innym słowem: indeks tamtego słowa w `words`
 ] as const;
 
 const LOG_LIMIT = 100_000;
@@ -265,8 +269,9 @@ export async function statsLog(database: Db, uid: ObjectId) {
         medianLatency?: number | null; answerLength?: number | null; stabilityBefore?: number | null; difficultyBefore?: number | null;
         stabilityAfter?: number | null; stateBefore?: number | null; practice?: boolean | null; sessionId?: string | null;
         shownAt?: Date | null; answeredAt?: Date | null; wallTimeMs?: number | null; pausedMs?: number | null; pauseCount?: number | null;
+        answer?: string | null; expected?: string | null;
     }>('srs_reviews')
-        .find({userId: uid, correct: {$in: [true, false]}}, {projection: {userId: 0, answer: 0}})
+        .find({userId: uid, correct: {$in: [true, false]}}, {projection: {userId: 0}})
         .sort({reviewedAt: -1}).limit(LOG_LIMIT).toArray();
     rows.reverse();
     const cards = await database.collection<CardDoc>('srs_cards').find({userId: uid}).toArray();
@@ -316,9 +321,22 @@ export async function statsLog(database: Db, uid: ObjectId) {
         return 3;
     };
 
+    // słowa, których się uczysz (per język) — do wykrywania pomyłek z innym słowem
+    const known = new Map<string, Map<string, number>>();
+    for (const r of rows) {
+        const wi = idxOf(r.definitionId.toHexString(), r.word, r.lang);
+        if (!known.has(r.lang)) known.set(r.lang, new Map());
+        const key = normalize(r.word);
+        if (key && !known.get(r.lang)!.has(key)) known.get(r.lang)!.set(key, wi);
+    }
+
     const data = rows.map((r) => {
         const defHex = r.definitionId.toHexString();
         const src = classify(r, defHex);
+        const wi = idxOf(defHex, r.word, r.lang);
+        const err = r.correct ? null : classifyError({
+            answer: r.answer, expected: r.expected, word: r.word, mode: r.mode, known: known.get(r.lang) ?? new Map(), self: wi,
+        });
         return [
             r.reviewedAt.getTime(),
             idxOf(defHex, r.word, r.lang),
@@ -345,6 +363,8 @@ export async function statsLog(database: Db, uid: ObjectId) {
             r.stateBefore ?? null,
             r.rating ?? null,
             src,
+            err ? ERROR_CLASSES.indexOf(err.cls) : null,
+            err?.confusedWith ?? null,
         ];
     });
 
@@ -357,7 +377,7 @@ export async function statsLog(database: Db, uid: ObjectId) {
 
     return {
         generatedAt: now.toISOString(),
-        columns: LOG_COLUMNS, modes, words, rows: data, truncated: rows.length >= LOG_LIMIT,
+        columns: LOG_COLUMNS, modes, words, rows: data, errorClasses: ERROR_CLASSES, truncated: rows.length >= LOG_LIMIT,
         cardColumns: ['w', 'S', 'D', 'state', 'due', 'reps', 'lapses', 'R', 'created'],
         cards: cardRows,
     };

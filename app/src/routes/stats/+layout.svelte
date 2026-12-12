@@ -11,6 +11,7 @@
 		{ href: '/stats/vocabulary', label: 'Vocabulary & dynamics' },
 		{ href: '/stats/time', label: 'Response time' },
 		{ href: '/stats/calibration', label: 'Expectation vs reality' },
+		{ href: '/stats/science', label: 'Memory science' },
 		{ href: '/stats/words', label: 'Words' }
 	];
 	const onLogTab = $derived(page.url.pathname !== '/stats');

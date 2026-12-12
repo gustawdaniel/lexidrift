@@ -608,7 +608,7 @@ async function postReview(req: FastifyRequest) {
     }
     await database.collection('srs_reviews').insertOne({
         userId: uid, definitionId: new ObjectId(body.definitionId), lang: definition.lang, word: definition.word,
-        mode: body.mode, event: body.event, correct: body.correct ?? null, hintLevel: body.hintLevel, answer: body.answer ?? null,
+        mode: body.mode, event: body.event, correct: body.correct ?? null, hintLevel: body.hintLevel, answer: body.answer ?? null, expected: body.expected ?? null,
         timeTakenMs: body.timeTakenMs, answerLength, latencyNorm: body.correct ? normalizedLatency(body.timeTakenMs, answerLength) : null,
         shownAt: body.shownAt ? new Date(body.shownAt) : null,
         answeredAt: body.answeredAt ? new Date(body.answeredAt) : null,

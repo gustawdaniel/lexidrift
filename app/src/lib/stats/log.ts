@@ -10,6 +10,7 @@ export interface LogResponse {
 	truncated: boolean;
 	cardColumns: string[];
 	cards: (number | null)[][];
+	errorClasses?: string[];
 }
 
 export type AnswerSource = 'new' | 'review' | 'relearn' | 'drill';
@@ -43,7 +44,11 @@ export interface Answer {
 	wallMs: number | null;
 	pausedMs: number | null;
 	pauseCount: number | null;
+	err: ErrorClass | null; // klasa błędu (tylko złe odpowiedzi)
+	cw: number | null; // pomyłka z innym słowem: jego indeks w log.words
 }
+
+export type ErrorClass = 'blank' | 'typo' | 'form' | 'confusion' | 'other' | 'meaning';
 
 export interface CardRow {
 	wi: number;
@@ -66,13 +71,14 @@ export interface Log {
 	answers: Answer[];
 	cards: CardRow[];
 	modes: string[];
+	words: { word: string; lang: Lang; rank: number | null }[];
 }
 
 const SOURCES: AnswerSource[] = ['new', 'review', 'relearn', 'drill'];
 
 export function decodeLog(res: LogResponse): Log {
 	const col = (name: string) => res.columns.indexOf(name);
-	const ix = Object.fromEntries(['t', 'w', 'm', 'ok', 'ms', 'med', 'h', 'R', 'c', 'sc', 'el', 'S', 'D', 'att', 'gap', 'len', 'shown', 'ans', 'wall', 'pms', 'pcnt', 'Sa', 'st', 'rat', 'src'].map((k) => [k, col(k)]));
+	const ix = Object.fromEntries(['t', 'w', 'm', 'ok', 'ms', 'med', 'h', 'R', 'c', 'sc', 'el', 'S', 'D', 'att', 'gap', 'len', 'shown', 'ans', 'wall', 'pms', 'pcnt', 'Sa', 'st', 'rat', 'src', 'err', 'cw'].map((k) => [k, col(k)]));
 	const answers = res.rows.map((r): Answer => {
 		const wi = r[ix.w] as number;
 		const [word, lang, rank] = res.words[wi];
@@ -110,7 +116,9 @@ export function decodeLog(res: LogResponse): Log {
 			answeredAt: ix.ans >= 0 ? r[ix.ans] : null,
 			wallMs: ix.wall >= 0 ? r[ix.wall] : null,
 			pausedMs: ix.pms >= 0 ? r[ix.pms] : null,
-			pauseCount: ix.pcnt >= 0 ? r[ix.pcnt] : null
+			pauseCount: ix.pcnt >= 0 ? r[ix.pcnt] : null,
+			err: ix.err >= 0 && r[ix.err] !== null ? ((res.errorClasses?.[r[ix.err] as number] as ErrorClass) ?? null) : null,
+			cw: ix.cw >= 0 ? r[ix.cw] : null
 		};
 	});
 	const cc = (name: string) => res.cardColumns.indexOf(name);
@@ -132,7 +140,8 @@ export function decodeLog(res: LogResponse): Log {
 			created: r[cc('created')] as number
 		};
 	});
-	return { generatedAt: res.generatedAt, truncated: res.truncated, answers, cards, modes: res.modes };
+	const words = res.words.map(([word, lang, rank]) => ({ word, lang: lang as Lang, rank }));
+	return { generatedAt: res.generatedAt, truncated: res.truncated, answers, cards, modes: res.modes, words };
 }
 
 // ---------- statystyka ----------
