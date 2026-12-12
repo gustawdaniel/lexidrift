@@ -775,6 +775,9 @@ function answeredInContext(answer: string, expected: string, gapped: string): bo
     return context.includes(rest.join(''));
 }
 
+// v2: najpierw tani model z eskalacją, inne znaczenia słowa liczą się w rozpoznawaniu (can = be able to)
+const JUDGE_VERSION = 2;
+
 async function postCheck(req: FastifyRequest) {
     const body = checkBody.parse(req.body);
     if (body.direction === 'form' && body.prompt.includes('___') && answeredInContext(body.answer, body.expected, body.prompt)) {
@@ -798,6 +801,8 @@ async function postCheck(req: FastifyRequest) {
     const cacheKey = {
         definitionId: definition._id, nativeLang: nativeLanguage, kind: 'verdict', direction: body.direction,
         expected: normalize(body.expected), answer: normalize(body.answer),
+        // wersja promptu sędziego: po zmianie zasad oceny stare werdykty z cache przestają obowiązywać
+        judge: JUDGE_VERSION,
     };
     const cached = await cache.findOne(cacheKey);
     if (cached) return {...cached.exercise, by: 'ai', cached: true};

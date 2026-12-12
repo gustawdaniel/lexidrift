@@ -72,20 +72,32 @@ export interface AnswerVerdict {
     correct: boolean;     // poprawne (dopuszczalne literówki w akcentach, synonimy pasujące do znaczenia)
     feedback: string;     // jedno-dwa zdania w języku ojczystym: co było nie tak / dlaczego
     correctForm: string;  // poprawna odpowiedź
+    confident?: boolean;  // tani model jest pewny oceny (inaczej pytamy mocniejszy)
+    model?: string;       // który model wydał ostateczną ocenę
+}
+
+// Najpierw tani model (temp 0). Mocniejszy tylko gdy tani odrzuca odpowiedź, uznaje zadanie za błędne
+// albo nie jest pewny — wtedy pomyłka kosztuje ucznia najwięcej (zła ocena / skasowane zadanie).
+async function judgeEscalating(system: string, user: string): Promise<AnswerVerdict> {
+    const cheap = await chatJson<AnswerVerdict>(system, user, {model: config.AI_MODEL, temperature: 0});
+    if (cheap.correct && !cheap.exerciseBroken && cheap.confident !== false) return {...cheap, model: config.AI_MODEL};
+    if (config.CHECK_MODEL === config.AI_MODEL) return {...cheap, model: config.AI_MODEL};
+    const strong = await chatJson<AnswerVerdict>(system, user, {model: config.CHECK_MODEL, temperature: 0});
+    return {...strong, model: config.CHECK_MODEL};
 }
 
 export async function judgeAnswer(params: {
     lang: string; nativeLang: string; expected: string; answer: string; prompt: string;
 }): Promise<AnswerVerdict> {
-    return chatJson<AnswerVerdict>(
+    return judgeEscalating(
         'You are a precise but kind language tutor. Reply with JSON only.',
         `The learner studies ${langName(params.lang)}. Task shown to them: "${params.prompt}".
 Expected answer: "${params.expected}". Learner answered: "${params.answer}".
-First check the exercise itself, independently — do NOT assume the expected answer is right: put it into the gap and ask whether a native speaker would say that sentence (grammar, case, gender, agreement) with the shown meaning. If not (e.g. German "Wo ist den Hund?" — "sein" takes the nominative, so it must be "der"), or the expected answer is only part of another word, set "exerciseBroken": true and give the truly correct form in "correctForm". Never invent grammar rules to justify the expected answer.
+First check the exercise itself, independently — do NOT assume the expected answer is right: put it into the gap and ask whether a native speaker would say that sentence (grammar, case, gender, agreement) with the shown meaning. If not (e.g. German "Wo ist den Hund?" — "sein" takes the nominative, so it must be "der"), or the expected answer is only part of another word, set "exerciseBroken": true and give the truly correct form in "correctForm". Never invent grammar rules to justify the expected answer. When "exerciseBroken" is true, the feedback must explain why "correctForm" is right — never present the expected answer as correct.
 The learner may answer by voice (speech-to-text): if the answer repeats the whole sentence or part of it with the correct word in the gap, it is correct — ignore punctuation, case, and spacing/spelling variants produced by dictation (e.g. "не важно" vs "неважно").
 Accept the answer if it is a correct ${langName(params.lang)} word or form with the same meaning in this context (ignore case and minor accent mistakes). Reject other words, wrong forms that change meaning, or different languages.
-Return JSON: {"exerciseBroken": true|false, "correct": true|false, "feedback": "<max 2 short sentences in ${langName(params.nativeLang)}; if wrong explain the difference or give a memory hook>", "correctForm": "<best correct answer>"}.`,
-        {model: config.CHECK_MODEL, temperature: 0},
+Return JSON: {"exerciseBroken": true|false, "correct": true|false, "confident": true|false, "feedback": "<max 2 short sentences in ${langName(params.nativeLang)}; if wrong explain the difference or give a memory hook>", "correctForm": "<best correct answer>"}.
+Set "confident": false if you are not sure about the grammar or the verdict.`,
     );
 }
 
@@ -167,13 +179,15 @@ export function quickMatch(answer: string, expected: string): boolean {
 export async function judgeMeaning(params: {
     lang: string; nativeLang: string; word: string; expected: string; definition: string; answer: string;
 }): Promise<AnswerVerdict> {
-    return chatJson<AnswerVerdict>(
+    return judgeEscalating(
         'You are a precise but kind language tutor. Reply with JSON only.',
-        `The learner saw the ${langName(params.lang)} word "${params.word}" and had to give its meaning in ${langName(params.nativeLang)}.
-Reference translation: "${params.expected}" (definition: ${params.definition}).
+        `The learner saw only the ${langName(params.lang)} word "${params.word}" (no sentence) and had to give its meaning in ${langName(params.nativeLang)}.
+Reference meaning: "${params.expected}" (definition: ${params.definition}).
 Learner answered: "${params.answer}".
-Accept synonyms, close paraphrases, other common meanings of the word, diminutives, different grammatical form or word order, and small typos. Reject answers with a different meaning, too vague answers, or answers in the wrong language.
-Return JSON: {"correct": true|false, "feedback": "<max 2 short sentences in ${langName(params.nativeLang)}; if wrong explain the difference or give a memory hook; empty if perfect>", "correctForm": "<best ${langName(params.nativeLang)} translation>"}.`,
+Words often have several meanings and the reference shows only one of them. If the answer is a real, common meaning of "${params.word}" (e.g. English "can" = "be able to" even if the reference is the container), it is CORRECT — then use the feedback to mention the reference meaning too.
+Also accept synonyms, close paraphrases, diminutives, different grammatical form or word order, and small typos. Reject meanings the word does not have, too vague answers, or answers in the wrong language.
+Return JSON: {"correct": true|false, "confident": true|false, "feedback": "<max 2 short sentences in ${langName(params.nativeLang)}; if wrong explain the difference or give a memory hook; if another meaning was given, mention the reference meaning; empty if perfect>", "correctForm": "<best ${langName(params.nativeLang)} translation>"}.
+Set "confident": false if you are not sure.`,
     );
 }
 
@@ -241,20 +255,31 @@ Return JSON: {"chunks": [...]}.`,
 // Zwraca true/false dla każdego elementu (w tej samej kolejności). Błąd AI = odrzucamy wszystko (lepiej wygenerować ponownie).
 export async function verifyGapped(lang: string, items: { gapped: string; answer: string; translation: string }[]): Promise<boolean[]> {
     if (!items.length) return [];
+    // tani model sprawdza wszystko; mocniejszy tylko to, co tani odrzucił albo czego nie jest pewny
+    const cheap = await verifyWith(config.AI_MODEL, lang, items);
+    const doubtful = items.map((_, i) => i).filter((i) => !cheap[i].ok || !cheap[i].sure);
+    if (!doubtful.length || config.CHECK_MODEL === config.AI_MODEL) return cheap.map((r) => r.ok);
+    const strong = await verifyWith(config.CHECK_MODEL, lang, doubtful.map((i) => items[i]));
+    const result = cheap.map((r) => r.ok);
+    doubtful.forEach((idx, k) => (result[idx] = strong[k].ok));
+    return result;
+}
+
+async function verifyWith(model: string, lang: string, items: { gapped: string; answer: string; translation: string }[]): Promise<{ ok: boolean; sure: boolean }[]> {
     const list = items.map((it, i) => `${i}. "${it.gapped}" — answer: "${it.answer}" — meaning: "${it.translation}"`).join('\n');
-    const res = await chatJson<{ results: { i: number; ok: boolean; reason?: string }[] }>(
+    const res = await chatJson<{ results: { i: number; ok: boolean; sure?: boolean; reason?: string }[] }>(
         'You are a strict native-speaker proofreader and grammar teacher. Reply with JSON only.',
         `Check these ${langName(lang)} gap-fill exercises. For each, put the answer into "___" and decide:
 - is the resulting sentence fully grammatical and natural (case, gender, number, agreement, word order)?
 - does it mean what the given meaning says?
 - is the answer the form a native speaker would put there (not a different case/gender of the same word)?
-ok = true only if all three hold. Be strict about grammar; do not rationalize errors.
+ok = true only if all three hold. Be strict about grammar; do not rationalize errors. sure = false if you are not certain.
 ${list}
-Return JSON: {"results": [{"i": <index>, "ok": true|false, "reason": "<short, only if not ok>"}]}.`,
-        {model: config.CHECK_MODEL, temperature: 0},
+Return JSON: {"results": [{"i": <index>, "ok": true|false, "sure": true|false, "reason": "<short, only if not ok>"}]}.`,
+        {model, temperature: 0},
     );
-    const byIndex = new Map((res.results ?? []).map((r) => [r.i, r.ok === true]));
-    return items.map((_, i) => byIndex.get(i) ?? false);
+    const byIndex = new Map((res.results ?? []).map((r) => [r.i, {ok: r.ok === true, sure: r.sure !== false}]));
+    return items.map((_, i) => byIndex.get(i) ?? {ok: false, sure: false});
 }
 
 const SPEECH_LANG: Record<string, string> = {en: 'en', de: 'de', es: 'es', pl: 'pl', ru: 'ru'};
