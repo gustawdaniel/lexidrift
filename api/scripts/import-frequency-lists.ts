@@ -4,29 +4,33 @@
 //   (cache w <dir>/de_casing.json); przy parach czasownik/rzeczownik (essen/Essen) zostaje forma czasownika —
 //   uczący się, który zna jedną, rozumie drugą; wyjątek: sie/Sie zostają osobno (Sie dostaje udział z dawnej listy),
 // - angielski: "i" → "I", kawałki skrótów sklejone ("don" → "don't"), tokeny zaczynające się od apostrofu odrzucone.
-// Po imporcie: rangi w definitions i srs_cards zgodne z nową listą; definicje-duplikaty po wielkości liter scalone.
+// Po imporcie: rangi w definitions i srs_cards zgodne z nową listą; słowa spoza 50k dostają rangę z *_full.txt (fallback 100_000).
 // Użycie: npx tsx scripts/import-frequency-lists.ts <dir z en_50k.txt …> [--dry]
 import 'dotenv/config';
 import {existsSync, readFileSync, writeFileSync} from 'node:fs';
 import {MongoClient, type Db} from 'mongodb';
 
 const LANGS = ['en', 'de', 'es', 'ru', 'pl'];
+const FULL_LIST_BASE = 'https://raw.githubusercontent.com/hermitdave/FrequencyWords/master/content/2018';
 const SINGLE_LETTERS: Record<string, Set<string>> = {
     en: new Set(['a', 'I']), de: new Set(), es: new Set(['a', 'y', 'o', 'e', 'u']),
     ru: new Set(['я', 'в', 'с', 'и', 'к', 'у', 'о', 'а']), pl: new Set(['w', 'z', 'i', 'a', 'o', 'u']),
 };
-const EN_CONTRACTIONS: Record<string, string> = {
-    don: "don't", didn: "didn't", doesn: "doesn't", isn: "isn't", wasn: "wasn't", aren: "aren't", weren: "weren't",
-    couldn: "couldn't", wouldn: "wouldn't", shouldn: "shouldn't", haven: "haven't", hasn: "hasn't", hadn: "hadn't",
-    ain: "ain't", mustn: "mustn't", needn: "needn't",
-};
+// Map zamiast zwykłego obiektu — chroni przed kolizją z Object.prototype (np. "constructor" w *_full.txt)
+const EN_CONTRACTIONS = new Map<string, string>([
+    ['don', "don't"], ['didn', "didn't"], ['doesn', "doesn't"], ['isn', "isn't"], ['wasn', "wasn't"], ['aren', "aren't"], ['weren', "weren't"],
+    ['couldn', "couldn't"], ['wouldn', "wouldn't"], ['shouldn', "shouldn't"], ['haven', "haven't"], ['hasn', "hasn't"], ['hadn', "hadn't"],
+    ['ain', "ain't"], ['mustn', "mustn't"], ['needn', "needn't"],
+]);
 
-function parse(file: string): [string, number][] {
-    return readFileSync(file, 'utf8').split('\n').filter(Boolean).map((line) => {
+function parseText(text: string): [string, number][] {
+    return text.split('\n').filter(Boolean).map((line) => {
         const i = line.lastIndexOf(' ');
         return [line.slice(0, i), Number(line.slice(i + 1))] as [string, number];
     }).filter(([w, n]) => w && Number.isFinite(n));
 }
+
+const parse = (file: string) => parseText(readFileSync(file, 'utf8'));
 
 function clean(lang: string, rows: [string, number][]): [string, number][] {
     const out = new Map<string, number>();
@@ -34,12 +38,44 @@ function clean(lang: string, rows: [string, number][]): [string, number][] {
         if (w.startsWith("'") || /\d/.test(w) || !/^\p{L}[\p{L}'’-]*$/u.test(w)) continue;
         if (lang === 'en') {
             if (w === 'i') w = 'I';
-            w = EN_CONTRACTIONS[w] ?? w;
+            w = EN_CONTRACTIONS.get(w) ?? w;
         }
         if ([...w].length === 1 && !SINGLE_LETTERS[lang].has(w)) continue;
         out.set(w, (out.get(w) ?? 0) + n);
     }
     return [...out];
+}
+
+// Rangi słów spoza top 50k z pełnego pliku *_full.txt (ta sama skala co `words`, bez powiększania kolekcji)
+async function fullRanks(lang: string, dir: string, missing: Set<string>): Promise<Map<string, number>> {
+    const out = new Map<string, number>();
+    if (!missing.size) return out;
+    const local = `${dir}/${lang}_full.txt`;
+    let text: string;
+    if (existsSync(local)) {
+        text = readFileSync(local, 'utf8');
+    } else {
+        const res = await fetch(`${FULL_LIST_BASE}/${lang}/${lang}_full.txt`);
+        if (!res.ok) {
+            console.error(`  ${lang}: nie udało się pobrać ${lang}_full.txt (${res.status})`);
+            return out;
+        }
+        text = await res.text();
+    }
+    // dopasowanie również po małych literach (np. niemieckie rzeczowniki w *_full.txt są lowercase)
+    const want = new Map<string, string[]>();
+    for (const w of missing) {
+        const k = lang === 'en' && w === 'I' ? 'I' : w.toLowerCase();
+        want.set(k, [...(want.get(k) ?? []), w]);
+    }
+    const ordered = clean(lang, parseText(text)).sort((a, b) => b[1] - a[1]);
+    for (let i = 0; i < ordered.length && out.size < missing.size; i++) {
+        const w = ordered[i][0];
+        const matched = want.get(w);
+        if (!matched) continue;
+        for (const orig of matched) out.set(orig, i + 1);
+    }
+    return out;
 }
 
 async function llmCasing(words: string[]): Promise<Record<string, string>> {
@@ -112,14 +148,21 @@ async function germanCasing(db: Db, rows: [string, number][], dir: string): Prom
         if (dry) continue;
         await wordsCol.deleteMany({lang});
         for (let i = 0; i < docs.length; i += 5000) await wordsCol.insertMany(docs.slice(i, i + 5000));
-        // rangi definicji i kart zgodne z listą; słowa spoza listy na koniec
-        for (const col of ['definitions', 'srs_cards']) {
-            const ops = (await db.collection(col).find({lang}, {projection: {word: 1, rank: 1}}).toArray())
-                .map((d) => ({updateOne: {filter: {_id: d._id}, update: {$set: {rank: rankOf.get(d.word) ?? 100_000}}}}));
+        // rangi definicji i kart zgodne z listą; słowa spoza 50k szukamy w *_full.txt (ostateczny fallback 100_000)
+        const toUpdate = await Promise.all(['definitions', 'srs_cards'].map(async (col) => ({
+            col,
+            items: await db.collection(col).find({lang}, {projection: {word: 1, rank: 1}}).toArray(),
+        })));
+        const missing = new Set<string>();
+        for (const {items} of toUpdate) for (const d of items) if (!rankOf.has(d.word)) missing.add(d.word);
+        const extra = await fullRanks(lang, dir, missing);
+        if (extra.size) console.error(`  ${lang} ranks from ${lang}_full.txt: ${[...extra].map(([w, r]) => `${w}#${r}`).join(', ')}`);
+        for (const {col, items} of toUpdate) {
+            const ops = items.map((d) => ({updateOne: {filter: {_id: d._id}, update: {$set: {rank: rankOf.get(d.word) ?? extra.get(d.word) ?? 100_000}}}}));
             if (ops.length) await db.collection(col).bulkWrite(ops);
         }
-        const outside = await db.collection('definitions').find({lang, rank: 100_000}, {projection: {word: 1}}).toArray();
-        if (outside.length) console.error(`  ${lang} definitions not in the new list: ${outside.map((d) => d.word).join(', ')}`);
+        const unresolved = [...missing].filter((w) => !extra.has(w));
+        if (unresolved.length) console.error(`  ${lang} words not found even in ${lang}_full.txt: ${unresolved.join(', ')}`);
     }
     await c.close();
 })();
