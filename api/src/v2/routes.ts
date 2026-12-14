@@ -12,6 +12,9 @@ import {
 } from './srs';
 import {detailedStats, statsLog} from './stats';
 import {type PushSubscriptionDoc, type Reminder, parseTime, pushConfigured, sendToUser} from './reminders';
+import {
+    type QueueDoc, ensureQueueIndexes, markReadestMastered, readestConfigured, syncReadestForUser,
+} from './readest';
 import {chooseIDS, FIRST_REVIEW, PROBE, posterior, summarize, type Evidence} from './vocab';
 import {type Chunk, cutGap, validGap, generateChunks, generateCloze, judgeAnswer, verifyGapped, judgeMeaning, normalize, quickMatch, transcribe} from './ai';
 import {reportApiError} from '../sentry';
@@ -58,6 +61,7 @@ async function db(): Promise<Db> {
         await database.collection('srs_reviews').createIndex({userId: 1, reviewedAt: -1});
         await database.collection('ai_exercises').createIndex({definitionId: 1, nativeLang: 1, kind: 1});
         await database.collection('ai_exercises').createIndex({definitionId: 1, kind: 1, answer: 1});
+        await ensureQueueIndexes(database);
         await database.collection('push_subscriptions').createIndex({endpoint: 1}, {unique: true});
         await database.collection('push_subscriptions').createIndex({userId: 1});
     })();
@@ -138,7 +142,7 @@ function endOfDay(now: Date, tz = 0): Date {
     return new Date(startOfDay(now, tz).getTime() + DAY_MS);
 }
 
-async function lexifyDefine(word: string, lang: Lang): Promise<boolean> {
+export async function lexifyDefine(word: string, lang: Lang): Promise<boolean> {
     try {
         const res = await fetch(`${config.LEXIFY_URL}/define`, {
             method: 'POST',
@@ -207,18 +211,59 @@ export async function learnCostFor(database: Db, uid: ObjectId, lang: string): P
     return words >= 5 ? rows.length / words : 4;
 }
 
-// Następne nowe słowa wg modelu znajomości słownictwa (vocab.ts): rozkład a posteriori z prób, losowanie Thompsona,
-// największa oczekiwana korzyść. `probe` = pokaż najpierw jako pytanie. Brakujące definicje dorabia lexify.
-async function nextNewDefinitions(database: Db, uid: ObjectId, lang: Lang, count: number, budget: { lexifyCalls: number }, excludedIds: string[] = []): Promise<{def: DefinitionDoc; probe: boolean}[]> {
+type QueuedMeta = { id: string; source: 'readest' | 'manual'; bookTitle?: string; contextSentence?: string };
+
+// Następne nowe słowa: najpierw kolejka użytkownika (np. z Readest — bez quick-checka),
+// potem model znajomości słownictwa (vocab.ts / IDS). Brakujące definicje dorabia lexify.
+async function nextNewDefinitions(database: Db, uid: ObjectId, lang: Lang, count: number, budget: { lexifyCalls: number }, excludedIds: string[] = []): Promise<{def: DefinitionDoc; probe: boolean; queued?: QueuedMeta}[]> {
     if (count <= 0) return [];
     const list = await wordList(database, lang);
-    const started = new Set(
-        (await database.collection<CardDoc>('srs_cards').find({userId: uid, lang}, {projection: {word: 1}}).toArray()).map((c) => c.word),
-    );
+    const cardDocs = await database.collection<CardDoc>('srs_cards').find({userId: uid, lang}, {projection: {word: 1}}).toArray();
+    const started = new Set(cardDocs.map((c) => c.word));
+    const startedLower = new Set(cardDocs.map((c) => c.word.toLowerCase()));
     if (excludedIds.length) {
         const ids = excludedIds.filter((id) => ObjectId.isValid(id)).map((id) => new ObjectId(id));
-        for (const d of await database.collection<DefinitionDoc>('definitions').find({_id: {$in: ids}}, {projection: {word: 1}}).toArray()) started.add(d.word);
+        for (const d of await database.collection<DefinitionDoc>('definitions').find({_id: {$in: ids}}, {projection: {word: 1}}).toArray()) {
+            started.add(d.word);
+            startedLower.add(d.word.toLowerCase());
+        }
     }
+
+    const result: {def: DefinitionDoc; probe: boolean; queued?: QueuedMeta}[] = [];
+
+    // 1. Słowa z kolejki czytania / dodane ręcznie (FIFO) — wchodzą przed IDS, bez quick-checka
+    const queuedRows = await database.collection<QueueDoc>('user_queue')
+        .find({userId: uid, lang, status: 'pending'})
+        .sort({addedAt: 1})
+        .limit(count * 3)
+        .toArray();
+    for (const q of queuedRows) {
+        if (result.length >= count) break;
+        if (started.has(q.word) || startedLower.has(q.word.toLowerCase())) continue;
+        let def = await database.collection<DefinitionDoc>('definitions').findOne({lang, style: 'wordup', word: q.word});
+        if (!def) {
+            if (budget.lexifyCalls <= 0) continue;
+            budget.lexifyCalls--;
+            if (!(await lexifyDefine(q.word, lang))) continue;
+            def = await database.collection<DefinitionDoc>('definitions').findOne({lang, style: 'wordup', word: q.word});
+            if (!def) continue;
+        }
+        started.add(def.word);
+        startedLower.add(def.word.toLowerCase());
+        result.push({
+            def,
+            probe: false,
+            queued: {
+                id: q._id!.toHexString(),
+                source: q.source,
+                ...(q.bookTitle ? {bookTitle: q.bookTitle} : {}),
+                ...(q.contextSentence ? {contextSentence: q.contextSentence} : {}),
+            },
+        });
+    }
+    if (result.length >= count) return result;
+
+    // 2. Resztę slotów dopełnia IDS z listy frekwencyjnej 50k
     const wordAt = new Map(list.map((w) => [w.rank, w.word]));
     const candidates = list.filter((w) => !started.has(w.word)).map((w) => w.rank);
     const evidence = await vocabEvidence(database, uid, lang);
@@ -229,9 +274,9 @@ async function nextNewDefinitions(database: Db, uid: ObjectId, lang: Lang, count
     const observed = new Map(probes.filter((e) => !e.ok).map((e) => [e.rank, PROBE.b]));
     const noProbe = new Set(probes.map((e) => rankOfWord.get(e.word) ?? e.rank));
     const learnCost = await learnCostFor(database, uid, lang);
-    const result: {def: DefinitionDoc; probe: boolean}[] = [];
+    const remaining = count - result.length;
     // z zapasem: część słów może nie mieć definicji (lexify odrzuci słowo albo skończy się budżet)
-    for (const pick of chooseIDS(post, candidates, count * 2, {learnCost, observed, noProbe})) {
+    for (const pick of chooseIDS(post, candidates, remaining * 2, {learnCost, observed, noProbe})) {
         if (result.length >= count) break;
         const word = wordAt.get(pick.rank)!;
         let def = await database.collection<DefinitionDoc>('definitions').findOne({lang, style: 'wordup', word});
@@ -380,6 +425,8 @@ type SessionItem = {
     card?: { state: number; stability: number; reps: number; lapses: number; retrievability: number };
     explain: { via: Lang; mono: boolean };
     definition: ReturnType<typeof publicDefinition>;
+    probe?: boolean;
+    queued?: QueuedMeta;
 };
 
 function parsePending(text: string): Record<string, number> {
@@ -398,6 +445,10 @@ async function getSession(req: FastifyRequest) {
     const database = await db();
     const uid = userId(req);
     const user = await loadUser(database, uid);
+    // cicha synchronizacja z Readest (max raz na 60 s, nie blokuje sesji w razie błędu)
+    if (readestConfigured()) {
+        await syncReadestForUser(database, uid, user.email).catch((e) => req.log.warn({err: e}, 'readest sync failed'));
+    }
     const {learningLanguages, nativeLanguage, newPerDay, newPerDayByLang, explainVia} = settingsOf(user);
     const activeLangs = focusLang && learningLanguages.includes(focusLang) ? [focusLang] : learningLanguages;
     const mature = await maturePerLang(database, uid);
@@ -420,7 +471,7 @@ async function getSession(req: FastifyRequest) {
     const today = startOfDay(now, tz);
     const budget = {lexifyCalls: MAX_LEXIFY_CALLS_PER_SESSION};
     const newLeft: Record<string, number> = {};
-    const freshDefs: {def: DefinitionDoc; probe: boolean}[] = [];
+    const freshDefs: {def: DefinitionDoc; probe: boolean; queued?: QueuedMeta}[] = [];
     const freeSlots = Math.max(0, limit - dueCards.length);
     const perLangSlots = Math.max(1, Math.ceil(Math.max(freeSlots, Math.ceil(limit * 0.3)) / activeLangs.length));
     for (const lang of activeLangs) {
@@ -447,8 +498,9 @@ async function getSession(req: FastifyRequest) {
             definition: publicDefinition(def),
         }];
     });
-    const newItems = freshDefs.map(({def: d, probe}) => ({
+    const newItems = freshDefs.map(({def: d, probe, queued}) => ({
         kind: 'new' as const, lang: d.lang, mode: 'learn' as const, probe,
+        ...(queued ? {queued} : {}),
         explain: explainFor(d.lang, explainVia[d.lang], null, mature[d.lang] ?? 0),
         definition: publicDefinition(d),
     }));
@@ -669,6 +721,17 @@ async function postReview(req: FastifyRequest) {
         };
         await cards.updateOne({userId: uid, definitionId: definitionOid}, {$set: doc, $setOnInsert: {createdAt: now}}, {upsert: true});
         card = {...doc, createdAt: existing?.createdAt ?? now};
+        // oznacz słowo z kolejki (np. z Readest) jako rozpoczęte
+        await database.collection<QueueDoc>('user_queue').updateMany(
+            {userId: uid, lang: definition.lang, word: definition.word, status: 'pending'},
+            {$set: {status: 'started', startedAt: now, updatedAt: now}},
+        );
+        // po dojrzeniu słowa (stabilność ≥ 21 dni) oznacz je jako mastered w Readest (w tle)
+        if (card.stability >= 21 && readestConfigured()) {
+            void loadUser(database, uid)
+                .then((u) => markReadestMastered(database, uid, u.email, definition.lang, definition.word))
+                .catch(() => {});
+        }
     }
     await database.collection('srs_reviews').insertOne({
         userId: uid, definitionId: new ObjectId(body.definitionId), lang: definition.lang, word: definition.word,
@@ -1063,6 +1126,105 @@ function wrap(handler: (req: FastifyRequest) => Promise<unknown>) {
     };
 }
 
+// ---- kolejka słówek z czytania (Readest + dodawanie ręczne) ----
+const addQueueBody = z.object({
+    lang: langSchema,
+    word: z.string().trim().min(1).max(80),
+    bookTitle: z.string().trim().max(200).optional(),
+    contextSentence: z.string().trim().max(500).optional(),
+});
+
+function publicQueueItem(d: QueueDoc) {
+    return {
+        id: d._id!.toHexString(),
+        lang: d.lang,
+        word: d.word,
+        source: d.source,
+        bookTitle: d.bookTitle ?? null,
+        contextSentence: d.contextSentence ?? null,
+        status: d.status,
+        addedAt: d.addedAt.toISOString(),
+        startedAt: d.startedAt ? d.startedAt.toISOString() : null,
+    };
+}
+
+async function getQueue(req: FastifyRequest) {
+    const database = await db();
+    const uid = userId(req);
+    const user = await loadUser(database, uid);
+    let readestConnected = false;
+    if (readestConfigured()) {
+        const synced = await syncReadestForUser(database, uid, user.email).catch((e) => {
+            req.log.warn({err: e}, 'readest sync failed');
+            return {connected: false, added: 0, dismissed: 0, totalPending: 0};
+        });
+        readestConnected = synced.connected;
+    }
+    const col = database.collection<QueueDoc>('user_queue');
+    const [pending, recent] = await Promise.all([
+        col.find({userId: uid, status: 'pending'}).sort({addedAt: 1}).limit(200).toArray(),
+        col.find({userId: uid, status: 'started'}).sort({startedAt: -1}).limit(30).toArray(),
+    ]);
+    return {
+        readestConfigured: readestConfigured(),
+        readestConnected,
+        items: pending.map(publicQueueItem),
+        recent: recent.map(publicQueueItem),
+    };
+}
+
+async function postQueue(req: FastifyRequest) {
+    const body = addQueueBody.parse(req.body);
+    const database = await db();
+    const uid = userId(req);
+    const now = new Date();
+    // dopasuj pisownię do `words` jeśli istnieje (np. niemieckie rzeczowniki)
+    const exact = await database.collection('words').findOne({lang: body.lang, word: body.word}, {projection: {_id: 0, word: 1}});
+    const word = exact?.word ? String(exact.word) : (body.lang === 'en' && body.word.toLowerCase() === 'i' ? 'I' : body.word.toLowerCase());
+    const col = database.collection<QueueDoc>('user_queue');
+    const existingCard = await database.collection<CardDoc>('srs_cards').findOne({userId: uid, lang: body.lang, word}, {projection: {_id: 1}});
+    if (existingCard) {
+        throw Object.assign(new Error('This word is already in your cards'), {statusCode: 409});
+    }
+    await col.updateOne(
+        {userId: uid, lang: body.lang, word},
+        {
+            $setOnInsert: {userId: uid, lang: body.lang, word, source: 'manual', addedAt: now},
+            $set: {
+                status: 'pending',
+                updatedAt: now,
+                ...(body.bookTitle ? {bookTitle: body.bookTitle} : {}),
+                ...(body.contextSentence ? {contextSentence: body.contextSentence} : {}),
+            },
+            $unset: {dismissedAt: ''},
+        },
+        {upsert: true},
+    );
+    const saved = await col.findOne({userId: uid, lang: body.lang, word});
+    return publicQueueItem(saved!);
+}
+
+async function postQueueSync(req: FastifyRequest) {
+    const database = await db();
+    const uid = userId(req);
+    const user = await loadUser(database, uid);
+    return syncReadestForUser(database, uid, user.email, {force: true});
+}
+
+async function deleteQueueItem(req: FastifyRequest) {
+    const {id} = z.object({id: z.string()}).parse(req.params);
+    if (!ObjectId.isValid(id)) throw Object.assign(new Error('Invalid queue id'), {statusCode: 400});
+    const database = await db();
+    const uid = userId(req);
+    const now = new Date();
+    const res = await database.collection<QueueDoc>('user_queue').updateOne(
+        {_id: new ObjectId(id), userId: uid},
+        {$set: {status: 'dismissed', dismissedAt: now, updatedAt: now}},
+    );
+    if (!res.matchedCount) throw Object.assign(new Error('Queue item not found'), {statusCode: 404});
+    return {ok: true};
+}
+
 export function registerV2(server: FastifyInstance) {
     server.get('/v2/me', PROTECTED, wrap(getMe));
     server.get('/v2/push/key', PROTECTED, wrap(async () => ({publicKey: pushConfigured() ? config.VAPID_PUBLIC_KEY : null})));
@@ -1071,6 +1233,10 @@ export function registerV2(server: FastifyInstance) {
     server.post('/v2/push/test', PROTECTED, wrap(postPushTest));
     server.put('/v2/reminder', PROTECTED, wrap(putReminder));
     server.put('/v2/settings', PROTECTED, wrap(putSettings));
+    server.get('/v2/queue', PROTECTED, wrap(getQueue));
+    server.post('/v2/queue', PROTECTED, wrap(postQueue));
+    server.post('/v2/queue/sync', PROTECTED, wrap(postQueueSync));
+    server.delete('/v2/queue/:id', PROTECTED, wrap(deleteQueueItem));
     server.get('/v2/session', PROTECTED, wrap(getSession));
     server.get('/v2/practice', PROTECTED, wrap(getPractice));
     server.post('/v2/review', PROTECTED, wrap(postReview));

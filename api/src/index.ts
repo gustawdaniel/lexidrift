@@ -2,6 +2,8 @@ import './sentry';
 import {getFastifyInstance} from './fastify';
 import {getDb} from './db';
 import {startReminderLoop} from './v2/reminders';
+import {startReadestLoop} from './v2/readest';
+import {lexifyDefine} from './v2/routes';
 import { config } from './config';
 
 const app = getFastifyInstance();
@@ -14,5 +16,6 @@ app.listen(
         }
         console.info(`server listening on ${host}`);
         startReminderLoop(getDb);
+        startReadestLoop(getDb, lexifyDefine);
     },
 );

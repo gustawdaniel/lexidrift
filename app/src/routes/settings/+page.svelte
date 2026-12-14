@@ -5,6 +5,7 @@
 	import { theme, THEMES } from '#lib/state/theme.svelte.js';
 	import { prefs } from '#lib/state/prefs.svelte.js';
 	import ReminderSettings from '#lib/ui/ReminderSettings.svelte';
+	import ReadingQueue from '#lib/ui/ReadingQueue.svelte';
 	import { LANG_FLAG, LANG_NAME, LANGS, type Lang } from '#lib/langs.js';
 	import { RU_KEYBOARD_MODES } from '#lib/russianKeyboard.js';
 
@@ -163,6 +164,8 @@
 	</div>
 
 	<ReminderSettings />
+
+	<ReadingQueue />
 
 	<div class="flex items-center gap-3">
 		<button class="btn-primary" onclick={save} disabled={saving || learning.filter((l) => l !== native).length === 0}>{saving ? 'Saving…' : 'Save'}</button>

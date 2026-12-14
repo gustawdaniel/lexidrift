@@ -35,6 +35,9 @@ export const serverVariables = z.object({
     VAPID_PUBLIC_KEY: z.string().default(''),
     VAPID_PRIVATE_KEY: z.string().default(''),
     VAPID_SUBJECT: z.string().default('https://lexidrift.com'),
+    // Integracja z self-hosted Readest (https://readest.lexidrift.com); puste = wyłączone
+    READEST_URL: z.string().default(''),
+    READEST_SERVICE_ROLE_KEY: z.string().default(''),
 });
 
 export const config = serverVariables.parse(process.env);

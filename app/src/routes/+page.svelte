@@ -116,7 +116,7 @@
 	<div class="rounded-xl border border-l-4 border-line bg-panel p-3.5 shadow-sm sm:p-5 {LANG_BORDER[entry.item.lang]}">
 		{#key entry.key + ':' + entry.attempts + ':' + entry.mode}
 			{#if entry.mode === 'learn'}
-				<LearnCard definition={entry.item.definition} via={viaOf(entry)} mono={entry.item.explain?.mono ?? false} onlearned={(known) => learned(entry, known)} />
+				<LearnCard definition={entry.item.definition} via={viaOf(entry)} mono={entry.item.explain?.mono ?? false} queued={entry.item.queued} onlearned={(known) => learned(entry, known)} />
 			{:else}
 				<AnswerCard
 					definition={entry.item.definition}

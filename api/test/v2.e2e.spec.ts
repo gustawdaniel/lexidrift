@@ -423,6 +423,49 @@ describe('stats log', () => {
         expect(body.rows.map((r: number[]) => r[col('src')])).toEqual([0, 1, 2, 3]);
         expect(body.rows[0][col('Sa')]).toBeGreaterThan(0);
     });
+
+    it('prioritizes /v2/queue words ahead of IDS without quick-check and marks them started on review', async () => {
+        const app = await testApp();
+        const {auth} = await seedUser(db, {newPerDay: 2});
+
+        // dodaj ręcznie "perro" (ranga 5) z kontekstem książki — powinno wejść PRZED "que" (ranga 1)
+        const addRes = await app.inject({
+            method: 'POST', url: '/v2/queue', headers: auth,
+            payload: {lang: LANG, word: 'perro', bookTitle: 'Bad Blood', contextSentence: 'El perro corría rápido.'},
+        });
+        expect(addRes.statusCode).toBe(200);
+        const queuedId = addRes.json().id;
+        expect(addRes.json()).toMatchObject({lang: LANG, word: 'perro', status: 'pending', bookTitle: 'Bad Blood'});
+
+        // drugie słowo do sprawdzenia usuwania
+        const add2 = await app.inject({method: 'POST', url: '/v2/queue', headers: auth, payload: {lang: LANG, word: 'agua'}});
+        expect(add2.statusCode).toBe(200);
+        const delRes = await app.inject({method: 'DELETE', url: `/v2/queue/${add2.json().id}`, headers: auth});
+        expect(delRes.statusCode).toBe(200);
+
+        const qBefore = await app.inject({method: 'GET', url: '/v2/queue', headers: auth});
+        expect(qBefore.statusCode).toBe(200);
+        expect(qBefore.json().items.map((x: {word: string}) => x.word)).toEqual(['perro']);
+
+        // sesja bierze najpierw "perro" z kolejki (probe: false + queued), a drugi slot z IDS
+        const sess = await app.inject({method: 'GET', url: '/v2/session?limit=10&lang=es', headers: auth});
+        expect(sess.statusCode).toBe(200);
+        const items = sess.json().items;
+        expect(items[0].definition.word).toBe('perro');
+        expect(items[0].probe).toBe(false);
+        expect(items[0].queued).toMatchObject({id: queuedId, source: 'manual', bookTitle: 'Bad Blood', contextSentence: 'El perro corría rápido.'});
+
+        // zapisanie recenzji z commit=true przenosi słowo z pending → started
+        const rev = await app.inject({
+            method: 'POST', url: '/v2/review', headers: auth,
+            payload: {definitionId: defs.get('perro')!.toHexString(), mode: 'recognize', correct: true, commit: true},
+        });
+        expect(rev.statusCode).toBe(200);
+
+        const qAfter = await app.inject({method: 'GET', url: '/v2/queue', headers: auth});
+        expect(qAfter.json().items).toHaveLength(0);
+        expect(qAfter.json().recent.map((x: {word: string}) => x.word)).toEqual(['perro']);
+    });
 });
 
 describe('video worker routes', () => {

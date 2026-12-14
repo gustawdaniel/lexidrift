@@ -23,7 +23,18 @@ export async function checkCorrectness(word: string, language: Language, options
     console.log('existingWordRecord', existingWordRecord);
 
     if (!existingWordRecord) {
-        throw new Error(`Word ${word} does not exist in ${language}.`);
+        // Słowo spoza listy top 50k (np. z książki w Readest) — nadal weryfikujemy przez LLM,
+        // ale nie dopisujemy go do kolekcji `words`, żeby nie zaburzać skali modelu słownictwa.
+        const llmResponse = await options.llmClient.generateText(
+            renderPrompt(selector), 'check'
+        );
+        const cleanedLlmResponse: boolean = normalizeLLYesBoToBoolean(llmResponse);
+        return {
+            word,
+            lang: language,
+            rank: 100_000,
+            correctness: cleanedLlmResponse,
+        };
     }
 
     if ('correctness' in existingWordRecord) {

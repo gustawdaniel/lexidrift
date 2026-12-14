@@ -1,5 +1,5 @@
 <script lang="ts">
-	import { api, errorMessage, type Chunks, type Definition } from '../state/api';
+	import { api, errorMessage, type Chunks, type Definition, type QueuedMeta } from '../state/api';
 	import type { Lang } from '../langs';
 	import LangBadge from './LangBadge.svelte';
 	import Speak from './Speak.svelte';
@@ -13,7 +13,7 @@
 	// Słowo funkcyjne (que, de, в…): kilka typowych zwrotów zamiast jednego "tłumaczenia".
 	// "Got it" = słowo wraca za 2 karty jako pytanie; "Already know it" = od razu do FSRS (Easy).
 	// via = język objaśnień; mono = wprowadzamy słowo w języku nauki (definicja w nim), tłumaczenie mniejsze pod spodem
-	let { definition, via, mono, onlearned }: { definition: Definition; via: Lang; mono: boolean; onlearned: (alreadyKnown: boolean) => void } = $props();
+	let { definition, via, mono, queued, onlearned }: { definition: Definition; via: Lang; mono: boolean; queued?: QueuedMeta; onlearned: (alreadyKnown: boolean) => void } = $props();
 	const native = $derived(via);
 	const bridge = $derived(via !== definition.lang);
 	const example = $derived(definition.examples[0]);
@@ -83,7 +83,9 @@
 
 <article class="space-y-4">
 	<div class="flex items-center justify-between">
-		<span class="label-caps">new word · #{definition.rank}{definition.functionWord ? ' · learn it in phrases' : ''}</span>
+		<span class="label-caps">
+			new word · #{definition.rank}{definition.functionWord ? ' · learn it in phrases' : ''}{#if queued} · from {queued.bookTitle ?? (queued.source === 'readest' ? 'Readest' : 'queue')}{/if}
+		</span>
 		<LangBadge lang={definition.lang} />
 	</div>
 	{#if !definition.functionWord}<WordImage prompt={example?.image_prompt} />{/if}
@@ -98,6 +100,16 @@
 	{:else}
 		<p class="text-lg text-accent-ink">{definition.translation[native]}</p>
 		<p class="text-muted">{definition.definition[native]}</p>
+	{/if}
+
+	{#if queued?.contextSentence}
+		<div class="space-y-1 rounded-md border border-accent-line bg-accent-soft/50 p-3">
+			<p class="font-mono text-[10px] tracking-wider text-accent-ink uppercase">{queued.bookTitle ? `From ${queued.bookTitle}` : 'From your reading'}</p>
+			<div class="flex items-start gap-2">
+				<p class="flex-1 text-sm">{queued.contextSentence}</p>
+				<Speak lang={definition.lang} text={queued.contextSentence} label="Play book sentence" />
+			</div>
+		</div>
 	{/if}
 
 	{#if definition.functionWord}

@@ -68,6 +68,32 @@ export interface Definition {
 export type Mode = 'learn' | 'recognize' | 'produce' | 'cloze' | 'chunk';
 export type AnswerMode = Exclude<Mode, 'learn'>;
 
+export interface QueuedMeta {
+	id: string;
+	source: 'readest' | 'manual';
+	bookTitle?: string;
+	contextSentence?: string;
+}
+
+export interface QueueItem {
+	id: string;
+	lang: Lang;
+	word: string;
+	source: 'readest' | 'manual';
+	bookTitle: string | null;
+	contextSentence: string | null;
+	status: 'pending' | 'started' | 'dismissed';
+	addedAt: string;
+	startedAt: string | null;
+}
+
+export interface QueueResponse {
+	readestConfigured: boolean;
+	readestConnected: boolean;
+	items: QueueItem[];
+	recent: QueueItem[];
+}
+
 export interface SessionItem {
 	kind: 'new' | 'review' | 'practice';
 	lang: Lang;
@@ -78,6 +104,8 @@ export interface SessionItem {
 	definition: Definition;
 	// nowe słowo pokazane najpierw jako pytanie (sprawdzenie, czy już je znasz) — dowód dla modelu słownictwa
 	probe?: boolean;
+	// słowo z kolejki czytania (np. Readest) — bez quick-checka, z opcjonalnym cytatem z książki
+	queued?: QueuedMeta;
 }
 
 export interface SessionResponse {
