@@ -1,5 +1,5 @@
 import {describe, it, expect} from 'vitest';
-import {cleanYoutubeMeta, detectLyricsLang, extractYoutubeId, parseLrc, parsePlainLyrics} from './songs';
+import {applySyncAnchors, cleanYoutubeMeta, detectLyricsLang, extractYoutubeId, parseLrc, parsePlainLyrics} from './songs';
 
 describe('extractYoutubeId', () => {
     it('extracts IDs from standard, short, music, shorts, embed, and bare inputs', () => {
@@ -53,5 +53,27 @@ describe('detectLyricsLang', () => {
         expect(detectLyricsLang([{text: 'Cuando quiero todo con los ojos para esta noche'}])).toBe('es');
         expect(detectLyricsLang([{text: 'Nie wiem jak się dzisiaj wszystko może skończyć tutaj'}])).toBe('pl');
         expect(detectLyricsLang([{text: 'Она не знает что это всё для меня значит'}])).toBe('ru');
+    });
+});
+
+describe('applySyncAnchors', () => {
+    const lines = [
+        {index: 0, timeSec: 0.04, text: 'line 0', translation: ''},
+        {index: 1, timeSec: 10.0, text: 'line 1', translation: ''},
+        {index: 2, timeSec: 72.39, text: 'Charakter ist perfekt', translation: ''},
+        {index: 3, timeSec: 75.24, text: 'line 3', translation: ''},
+    ];
+
+    it('shifts all lines by a single anchor (e.g. music video intro)', () => {
+        const res = applySyncAnchors(lines, [{lineIndex: 0, offsetSec: 10}]);
+        expect(res.map((l) => l.timeSec)).toEqual([10.04, 20, 82.39, 85.24]);
+    });
+
+    it('supports multiple anchors for mid-video breaks/skits', () => {
+        const res = applySyncAnchors(lines, [
+            {lineIndex: 0, offsetSec: 10},
+            {lineIndex: 2, offsetSec: 23},
+        ]);
+        expect(res.map((l) => l.timeSec)).toEqual([10.04, 20, 95.39, 98.24]);
     });
 });

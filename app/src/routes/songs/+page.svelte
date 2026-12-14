@@ -7,7 +7,8 @@
 		type SongDetail,
 		type SongLine,
 		type SongSummary,
-		type SongVocabItem
+		type SongVocabItem,
+		type SyncAnchor
 	} from '#lib/state/api.js';
 	import { learn } from '#lib/state/learn.svelte.js';
 	import LangBadge from '#lib/ui/LangBadge.svelte';
@@ -46,12 +47,23 @@
 		playVideo: () => void;
 		pauseVideo: () => void;
 		getCurrentTime: () => number;
+		getDuration: () => number;
 		getPlayerState: () => number;
 		destroy: () => void;
 	} | null = null;
 	let currentTime = $state(0);
+	let ytDuration = $state(0);
+	let syncing = $state(false);
 	let loopLineIndex = $state<number | null>(null);
 	let pollTimer: ReturnType<typeof setInterval> | null = null;
+
+	const hasTimedLines = $derived(Boolean(active?.lines.some((l) => l.timeSec !== null)));
+	const durationDiffSec = $derived.by(() => {
+		if (!active || !ytDuration) return 0;
+		const ref = active.lrcDurationSec ?? active.lines.reduce((m, l) => Math.max(m, l.rawTimeSec ?? l.timeSec ?? 0), 0);
+		return ref ? Math.round(ytDuration - ref) : 0;
+	});
+	const anchorSet = $derived(new Set((active?.syncAnchors ?? []).map((a) => a.lineIndex)));
 
 	function fmtTime(sec: number | null): string {
 		if (sec === null || !Number.isFinite(sec)) return '—';
@@ -208,6 +220,7 @@
 			// ignoruj błąd przy odmontowaniu
 		}
 		ytPlayer = null;
+		ytDuration = 0;
 	}
 
 	$effect(() => {
@@ -236,6 +249,10 @@
 				if (!ytPlayer || typeof ytPlayer.getCurrentTime !== 'function') return;
 				const t = ytPlayer.getCurrentTime() || 0;
 				currentTime = t;
+				if (!ytDuration && typeof ytPlayer.getDuration === 'function') {
+					const d = ytPlayer.getDuration() || 0;
+					if (d > 0) ytDuration = d;
+				}
 				// pętla na wybrany wers
 				if (loopLineIndex !== null && active) {
 					const cur = active.lines[loopLineIndex];
@@ -254,6 +271,48 @@
 			destroyPlayer();
 		};
 	});
+
+	async function saveAnchors(anchors: SyncAnchor[]) {
+		if (!active || syncing) return;
+		syncing = true;
+		error = null;
+		try {
+			active = await api<SongDetail>(`/v2/songs/${active.id}/sync`, {
+				method: 'PUT',
+				body: { anchors }
+			});
+		} catch (e) {
+			error = errorMessage(e);
+		} finally {
+			syncing = false;
+		}
+	}
+
+	// Ustawia kotwicę synchronizacji na tym wersie do bieżącego czasu z odtwarzacza YouTube
+	function syncLineHere(line: SongLine) {
+		if (!active || line.rawTimeSec === null || line.rawTimeSec === undefined) return;
+		const now = ytPlayer && typeof ytPlayer.getCurrentTime === 'function' ? ytPlayer.getCurrentTime() || 0 : currentTime;
+		const offsetSec = +(now - line.rawTimeSec).toFixed(2);
+		const prev = (active.syncAnchors ?? []).filter((a) => a.lineIndex !== line.index);
+		void saveAnchors([...prev, { lineIndex: line.index, offsetSec }]);
+	}
+
+	// Drobna korekta aktywnej kotwicy (-1s / -0.5s / +0.5s / +1s)
+	function nudgeSync(delta: number) {
+		if (!active) return;
+		const anchors = [...(active.syncAnchors ?? [])].sort((a, b) => a.lineIndex - b.lineIndex);
+		if (!anchors.length) {
+			void saveAnchors([{ lineIndex: 0, offsetSec: +delta.toFixed(2) }]);
+			return;
+		}
+		const targetIdx = activeLineIndex >= 0 ? activeLineIndex : 0;
+		let pick = 0;
+		for (let i = 0; i < anchors.length; i++) {
+			if (anchors[i].lineIndex <= targetIdx) pick = i;
+		}
+		anchors[pick] = { ...anchors[pick], offsetSec: +(anchors[pick].offsetSec + delta).toFixed(2) };
+		void saveAnchors(anchors);
+	}
 
 	function playLine(line: SongLine | undefined, toggleLoop = false) {
 		if (!line || line.timeSec === null || !ytPlayer) return;
@@ -401,10 +460,43 @@
 			</div>
 
 			{#if tab === 'lyrics'}
+				{#if hasTimedLines}
+					<div class="space-y-2 rounded-lg border border-line bg-panel px-3 py-2 text-xs">
+						<div class="flex flex-wrap items-center gap-2">
+							<span class="font-mono text-faint">
+								Sync:
+								{#if active.syncAnchors?.length}
+									<span class="text-ink">
+										{active.syncAnchors.map((a) => `L${a.lineIndex + 1} ${a.offsetSec >= 0 ? '+' : ''}${a.offsetSec.toFixed(1)}s`).join(' · ')}
+									</span>
+								{:else}
+									default
+								{/if}
+							</span>
+							<div class="ml-auto flex flex-wrap items-center gap-1">
+								<button type="button" class="btn h-6 px-1.5 font-mono text-[11px]" onclick={() => nudgeSync(-1)} disabled={syncing}>-1s</button>
+								<button type="button" class="btn h-6 px-1.5 font-mono text-[11px]" onclick={() => nudgeSync(-0.5)} disabled={syncing}>-0.5s</button>
+								<button type="button" class="btn h-6 px-1.5 font-mono text-[11px]" onclick={() => nudgeSync(0.5)} disabled={syncing}>+0.5s</button>
+								<button type="button" class="btn h-6 px-1.5 font-mono text-[11px]" onclick={() => nudgeSync(1)} disabled={syncing}>+1s</button>
+								{#if active.syncAnchors?.length}
+									<button type="button" class="btn h-6 px-2 text-[11px] text-faint hover:text-bad" onclick={() => saveAnchors([])} disabled={syncing}>Reset</button>
+								{/if}
+							</div>
+						</div>
+						{#if Math.abs(durationDiffSec) >= 8 && !active.syncAnchors?.length}
+							<p class="text-[11px] text-accent-ink">
+								YouTube video is {Math.abs(durationDiffSec)}s {durationDiffSec > 0 ? 'longer' : 'shorter'} than the album lyrics (likely a music video intro or break).
+								Play the video and tap <span class="font-mono font-semibold">⌖</span> on any line right when you hear it — you can add multiple anchors if there's a pause mid-video.
+							</p>
+						{/if}
+					</div>
+				{/if}
+
 				<ul class="divide-y divide-line-soft rounded-xl border border-line bg-panel">
 					{#each active.lines as line (line.index)}
 						{@const isCurrent = line.index === activeLineIndex}
 						{@const isLooped = line.index === loopLineIndex}
+						{@const isAnchored = anchorSet.has(line.index)}
 						<li class="flex items-start gap-2.5 px-3 py-2.5 transition-colors {isCurrent ? 'bg-accent-soft/60' : ''}">
 							{#if line.timeSec !== null}
 								<button
@@ -426,14 +518,25 @@
 								{/if}
 							</div>
 							{#if line.timeSec !== null}
-								<button
-									type="button"
-									class="shrink-0 cursor-pointer rounded px-1.5 py-0.5 font-mono text-[11px] {isLooped ? 'bg-accent text-white' : 'text-faint hover:text-ink'}"
-									title="Loop this line"
-									onclick={() => playLine(line, true)}
-								>
-									↻
-								</button>
+								<div class="flex shrink-0 items-center gap-1">
+									<button
+										type="button"
+										class="cursor-pointer rounded px-1.5 py-0.5 font-mono text-[11px] {isAnchored ? 'bg-accent-soft text-accent-ink ring-1 ring-accent' : 'text-faint hover:text-ink'}"
+										title="Sync lyrics from this line to current video time"
+										onclick={() => syncLineHere(line)}
+										disabled={syncing}
+									>
+										⌖
+									</button>
+									<button
+										type="button"
+										class="cursor-pointer rounded px-1.5 py-0.5 font-mono text-[11px] {isLooped ? 'bg-accent text-white' : 'text-faint hover:text-ink'}"
+										title="Loop this line"
+										onclick={() => playLine(line, true)}
+									>
+										↻
+									</button>
+								</div>
 							{/if}
 						</li>
 					{/each}

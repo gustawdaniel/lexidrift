@@ -23,6 +23,11 @@ export interface SongVocabItem {
     note?: string;
 }
 
+export interface SyncAnchor {
+    lineIndex: number;
+    offsetSec: number;
+}
+
 export interface SongDoc {
     _id?: ObjectId;
     youtubeId: string;
@@ -32,6 +37,8 @@ export interface SongDoc {
     artist: string;
     thumbnailUrl: string;
     lyricsSource: 'lrclib' | 'manual';
+    lrcDurationSec?: number | null;
+    syncAnchors?: SyncAnchor[];
     lines: SongLine[];
     vocab: SongVocabItem[];
     createdAt: Date;
@@ -152,9 +159,26 @@ export async function fetchYoutubeMeta(youtubeId: string, fetchImpl: typeof fetc
     };
 }
 
+// Wylicza efektywny czas wersu z uwzględnieniem punktów kalibracji (kotwic).
+// Jedna kotwica przesuwa cały utwór (np. intro teledysku); kolejna kotwica przesuwa tekst od tego wersu w dół (np. przerwa/scenka w środku MV).
+export function applySyncAnchors(lines: SongLine[], anchors: SyncAnchor[] = []): SongLine[] {
+    if (!anchors.length) return lines;
+    const sorted = [...anchors].sort((a, b) => a.lineIndex - b.lineIndex);
+    return lines.map((line) => {
+        if (line.timeSec === null) return line;
+        let active = sorted[0];
+        for (const a of sorted) {
+            if (a.lineIndex <= line.index) active = a;
+            else break;
+        }
+        return {...line, timeSec: Math.max(0, +(line.timeSec + active.offsetSec).toFixed(2))};
+    });
+}
+
 interface LrclibHit {
     trackName?: string;
     artistName?: string;
+    duration?: number;
     syncedLyrics?: string | null;
     plainLyrics?: string | null;
 }
@@ -163,7 +187,7 @@ export async function searchLrclib(
     artist: string,
     title: string,
     fetchImpl: typeof fetch = fetch,
-): Promise<{lines: {timeSec: number | null; text: string}[]; synced: boolean} | null> {
+): Promise<{lines: {timeSec: number | null; text: string}[]; synced: boolean; durationSec: number | null} | null> {
     const queries = [
         `${artist} ${title}`.trim(),
         title.trim(),
@@ -198,13 +222,14 @@ export async function searchLrclib(
 
         const best = scored[0]?.h;
         if (!best) continue;
+        const durationSec = typeof best.duration === 'number' && Number.isFinite(best.duration) ? Math.round(best.duration) : null;
         if (best.syncedLyrics) {
             const parsed = parseLrc(best.syncedLyrics);
-            if (parsed.length) return {lines: parsed, synced: true};
+            if (parsed.length) return {lines: parsed, synced: true, durationSec};
         }
         if (best.plainLyrics) {
             const parsed = parsePlainLyrics(best.plainLyrics);
-            if (parsed.length) return {lines: parsed, synced: false};
+            if (parsed.length) return {lines: parsed, synced: false, durationSec};
         }
     }
     return null;

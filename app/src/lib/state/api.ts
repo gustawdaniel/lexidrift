@@ -91,9 +91,15 @@ export interface QueueItem {
 export interface SongLine {
 	index: number;
 	timeSec: number | null;
+	rawTimeSec?: number | null;
 	text: string;
 	translation: string;
 	note?: string;
+}
+
+export interface SyncAnchor {
+	lineIndex: number;
+	offsetSec: number;
 }
 
 export interface SongVocabItem {
@@ -127,6 +133,8 @@ export interface SongSummary {
 }
 
 export interface SongDetail extends SongSummary {
+	lrcDurationSec?: number | null;
+	syncAnchors?: SyncAnchor[];
 	lines: SongLine[];
 	vocab: SongVocabItem[];
 }
