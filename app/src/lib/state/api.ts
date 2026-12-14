@@ -133,6 +133,46 @@ export interface SongDetail extends SongSummary {
 	vocab: SongVocabItem[];
 }
 
+export interface ListenTrackItem {
+	word: string;
+	wordLang: Lang;
+	translation: string;
+	translationLang: Lang;
+	definition?: string;
+	sentence?: string;
+	sentenceTranslation?: string;
+	mono: boolean;
+	lapses: number;
+	wrongCount: number;
+	timeSpentSec: number;
+}
+
+export interface ListenTimelineEntry {
+	index: number;
+	start: number;
+	end: number;
+	recallFrom: number;
+	revealAt: number;
+	item: ListenTrackItem;
+}
+
+export interface ListenTrack {
+	id: string;
+	title: string;
+	dayKey: string | null;
+	kind: 'daily' | 'custom';
+	status: 'pending' | 'rendering' | 'ready' | 'failed';
+	error: string | null;
+	bpm: number;
+	targetCount: number;
+	langs: Lang[];
+	wordCount: number;
+	durationSec: number;
+	audioUrl: string | null;
+	timeline: ListenTimelineEntry[];
+	createdAt: string;
+}
+
 export interface QueueResponse {
 	readestConfigured: boolean;
 	readestConnected: boolean;

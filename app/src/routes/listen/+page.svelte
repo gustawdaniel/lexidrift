@@ -1,261 +1,445 @@
 <script lang="ts">
-	import { onDestroy } from 'svelte';
-	import { api, errorMessage, type SessionItem, type SessionResponse } from '#lib/state/api.js';
-	import { session } from '#lib/state/session.svelte.js';
-	import { audioUrl } from '#lib/media.js';
-	import { renderTrack, toWav, type TimelineEntry, type TrackItem } from '#lib/techno/engine.js';
+	import { onMount } from 'svelte';
+	import { api, errorMessage, type ListenTrack } from '#lib/state/api.js';
 	import LangBadge from '#lib/ui/LangBadge.svelte';
 	import type { Lang } from '#lib/langs.js';
 
-	// Proof of concept: słówka wplecione w techno (do słuchania np. na siłowni).
-	// Słowo na "raz" → break z riserem (Ty przypominasz sobie znaczenie) → drop z tłumaczeniem → zdanie.
-	let source = $state<'weak' | 'session' | 'both'>('both');
-	let count = $state(12);
-	let bpm = $state(128);
-	let status = $state<string | null>(null);
+	// Listen: gotowe miksy audio MP3 generowane automatycznie w tle na serwerze (S3 + MongoDB).
+	// Odtwarzacz oparty o natywne <audio> (działa na wygaszonym ekranie, w słuchawkach BT i w aucie).
+	let tracks = $state<ListenTrack[]>([]);
+	let loading = $state(true);
 	let error = $state<string | null>(null);
-	let building = $state(false);
-	let progress = $state(0);
-	let progressStarted = 0;
-	const eta = $derived.by(() => {
-		if (!building || progress < 0.35) return null;
-		const elapsed = (Date.now() - progressStarted) / 1000;
-		const renderPart = (progress - 0.3) / 0.7;
-		return renderPart > 0 ? Math.max(0, Math.round((elapsed / renderPart) * (1 - renderPart))) : null;
-	});
+	let activeId = $state<string | null>(null);
 
-	let buffer = $state<AudioBuffer | null>(null);
-	let timeline = $state<TimelineEntry[]>([]);
+	// opcjonalny generator dodatkowego miksu (zwinięty domyślnie, kolejkuje render w tle)
+	let newOpen = $state(false);
+	let newCount = $state(12);
+	let newBpm = $state(128);
+	let creating = $state(false);
+
+	// stan natywnego odtwarzacza <audio>
+	let audioEl = $state<HTMLAudioElement | null>(null);
 	let playing = $state(false);
 	let position = $state(0);
+	let duration = $state(0);
+	let rate = $state(1);
 
-	let ctx: AudioContext | null = null;
-	let node: AudioBufferSourceNode | null = null;
-	let startedAt = 0;
-	let raf = 0;
+	const active = $derived(tracks.find((t) => t.id === activeId && t.status === 'ready') ?? null);
+	const hasPending = $derived(tracks.some((t) => t.status === 'pending' || t.status === 'rendering'));
 
-	const current = $derived(timeline.find((e) => position >= e.start && position < e.end) ?? null);
-	const phase = $derived(!current ? 'idle' : position < current.recallFrom ? 'word' : position < current.revealAt ? 'recall' : 'answer');
+	const currentEntry = $derived.by(() => {
+		if (!active) return null;
+		return active.timeline.find((e) => position >= e.start && position < e.end) ?? null;
+	});
 
-	// "A conjunction used to connect words of the same part of speech, …" → "A conjunction used to connect words"
-	function gloss(definition: string): string {
-		const first = definition.split(/[,;:.(]/)[0].trim();
-		const words = first.split(/\s+/).slice(0, 7);
-		// bez urwanego końca: "… words of" → "… words"
-		while (words.length > 3 && /^(of|the|a|an|to|and|or|that|which|with|for|in|on|by|as|is|are)$/i.test(words[words.length - 1])) words.pop();
-		return words.join(' ');
+	const phase = $derived(
+		!currentEntry ? 'idle' : position < currentEntry.recallFrom ? 'word' : position < currentEntry.revealAt ? 'recall' : 'answer'
+	);
+
+	const fmt = (s: number) => {
+		if (!Number.isFinite(s) || s < 0) return '0:00';
+		return `${Math.floor(s / 60)}:${String(Math.floor(s % 60)).padStart(2, '0')}`;
+	};
+
+	function fmtSpent(sec: number): string {
+		if (sec >= 60) return `${(sec / 60).toFixed(1)}m spent`;
+		if (sec > 0) return `${sec}s spent`;
+		return '';
 	}
 
-	function toItem(i: SessionItem): TrackItem {
-		const lang = i.lang;
-		const via = (i.explain?.via ?? session.me?.explainVia?.[lang] ?? session.me?.nativeLanguage ?? 'en') as Lang;
-		const ex = i.definition.examples[0];
-		const mono = via === lang;
-		return {
-			word: i.definition.word,
-			wordLang: lang,
-			// jednojęzycznie (np. angielski po angielsku) zamiast tłumaczenia krótka glosa: pierwsza fraza definicji
-			translation: mono ? gloss(i.definition.definition[lang]) : i.definition.translation[via],
-			translationLang: via,
-			sentence: ex?.[lang],
-			sentenceTranslation: mono ? undefined : ex?.[via]
-		};
+	function fmtDate(iso: string): string {
+		const d = new Date(iso);
+		return d.toLocaleDateString('en-US', { month: 'short', day: 'numeric' });
 	}
 
-	async function loadWords(): Promise<SessionItem[]> {
-		const out: SessionItem[] = [];
-		if (source !== 'session') out.push(...(await api<SessionResponse>(`/v2/practice?limit=${count}`)).items);
-		if (source !== 'weak' && out.length < count) {
-			const have = new Set(out.map((i) => i.definition.id));
-			out.push(...(await api<SessionResponse>(`/v2/session?limit=${count}`)).items.filter((i) => !have.has(i.definition.id)));
-		}
-		return out.slice(0, count);
-	}
-
-	async function decode(lang: string, text: string): Promise<AudioBuffer> {
-		const url = await audioUrl(lang as Lang, text);
-		const res = await fetch(url);
-		if (!res.ok) throw new Error(`audio ${res.status}`);
-		ctx ??= new AudioContext();
-		return ctx.decodeAudioData(await res.arrayBuffer());
-	}
-
-	async function build() {
-		stop();
-		building = true;
-		error = null;
-		buffer = null;
+	async function loadTracks(silent = false) {
+		if (!silent) loading = true;
 		try {
-			status = 'picking words…';
-			const words = await loadWords();
-			if (!words.length) throw new Error('No words yet — learn a few first.');
-			progress = 0;
-			const res = await renderTrack(words.map(toItem), {
-				bpm,
-				load: decode,
-				onProgress: (m, f) => {
-					status = m;
-					if (f === undefined) return;
-					if (f >= 0.3 && progress < 0.3) progressStarted = Date.now(); // początek renderu — od tego liczymy ETA
-					progress = f;
+			const res = await api<{ tracks: ListenTrack[] }>('/v2/listen/tracks');
+			tracks = res.tracks;
+			// automatycznie wybierz najnowszy gotowy miks, żeby od razu móc kliknąć Play
+			if (!activeId || !tracks.some((t) => t.id === activeId && t.status === 'ready')) {
+				const firstReady = tracks.find((t) => t.status === 'ready');
+				if (firstReady) {
+					activeId = firstReady.id;
+					duration = firstReady.durationSec;
 				}
+			}
+		} catch (e) {
+			if (!silent) error = errorMessage(e);
+		} finally {
+			if (!silent) loading = false;
+		}
+	}
+
+	// Gdy którykolwiek miks renderuje się w tle, odświeżamy po cichu co 3s
+	$effect(() => {
+		if (!hasPending) return;
+		const timer = setInterval(() => void loadTracks(true), 3_000);
+		return () => clearInterval(timer);
+	});
+
+	// Synchronizacja tempa i MediaSession (sterowanie z ekranu blokady / słuchawek)
+	$effect(() => {
+		if (audioEl) audioEl.playbackRate = rate;
+	});
+
+	$effect(() => {
+		const track = active;
+		if (!track || typeof navigator === 'undefined' || !('mediaSession' in navigator)) return;
+		navigator.mediaSession.metadata = new MediaMetadata({
+			title: track.title,
+			artist: `LexiDrift · ${track.langs.map((l) => l.toUpperCase()).join(' / ')}`,
+			album: `${track.wordCount} hard words · ${track.bpm} BPM`
+		});
+		navigator.mediaSession.setActionHandler('play', () => void audioEl?.play());
+		navigator.mediaSession.setActionHandler('pause', () => audioEl?.pause());
+		navigator.mediaSession.setActionHandler('seekbackward', () => seekBy(-15));
+		navigator.mediaSession.setActionHandler('seekforward', () => seekBy(15));
+	});
+
+	function selectTrack(track: ListenTrack, autoplay = false) {
+		if (track.status !== 'ready' || !track.audioUrl) return;
+		const same = activeId === track.id;
+		activeId = track.id;
+		if (!same) {
+			position = 0;
+			duration = track.durationSec;
+		}
+		if (autoplay) {
+			queueMicrotask(() => {
+				if (!audioEl) return;
+				if (!same) audioEl.currentTime = 0;
+				void audioEl.play();
 			});
-			progress = 1;
-			buffer = res.buffer;
-			timeline = res.timeline;
-			if (import.meta.env.DEV) (window as unknown as { __ldTrack: unknown }).__ldTrack = res; // do pomiarów w dev
-			status = null;
+		}
+	}
+
+	function togglePlay() {
+		if (!audioEl || !active) return;
+		if (audioEl.paused) {
+			void audioEl.play();
+		} else {
+			audioEl.pause();
+		}
+	}
+
+	function seekTo(sec: number, autoplay = false) {
+		if (!audioEl) return;
+		const target = Math.max(0, Math.min(duration || active?.durationSec || 0, sec));
+		audioEl.currentTime = target;
+		position = target;
+		if (autoplay && audioEl.paused) void audioEl.play();
+	}
+
+	function seekBy(delta: number) {
+		seekTo(position + delta);
+	}
+
+	function cycleRate() {
+		rate = rate === 1 ? 1.15 : rate === 1.15 ? 0.9 : 1;
+	}
+
+	async function createMix(e: SubmitEvent) {
+		e.preventDefault();
+		if (creating) return;
+		creating = true;
+		error = null;
+		try {
+			const created = await api<ListenTrack>('/v2/listen/tracks', {
+				method: 'POST',
+				body: { count: newCount, bpm: newBpm }
+			});
+			tracks = [created, ...tracks];
+			newOpen = false;
 		} catch (e) {
 			error = errorMessage(e);
-			status = null;
 		} finally {
-			building = false;
+			creating = false;
 		}
 	}
 
-	function play(from = 0) {
-		if (!buffer) return;
-		stop();
-		ctx ??= new AudioContext();
-		node = ctx.createBufferSource();
-		node.buffer = buffer;
-		node.connect(ctx.destination);
-		node.onended = () => {
-			if (playing && position >= buffer!.duration - 0.5) stop();
-		};
-		node.start(0, from);
-		startedAt = ctx.currentTime - from;
-		playing = true;
-		const tick = () => {
-			if (!ctx || !playing) return;
-			position = ctx.currentTime - startedAt;
-			raf = requestAnimationFrame(tick);
-		};
-		tick();
-		if ('mediaSession' in navigator) {
-			navigator.mediaSession.metadata = new MediaMetadata({ title: 'LexiDrift techno', artist: 'your words' });
-			navigator.mediaSession.setActionHandler('pause', () => stop());
-			navigator.mediaSession.setActionHandler('play', () => play(position));
-		}
-	}
-
-	function stop() {
-		playing = false;
-		cancelAnimationFrame(raf);
+	async function removeTrack(id: string) {
+		error = null;
 		try {
-			node?.stop();
-		} catch {
-			// już zatrzymany
+			await api(`/v2/listen/tracks/${id}`, { method: 'DELETE' });
+			if (activeId === id) {
+				audioEl?.pause();
+				activeId = null;
+				position = 0;
+			}
+			tracks = tracks.filter((t) => t.id !== id);
+			if (!activeId) {
+				const next = tracks.find((t) => t.status === 'ready');
+				if (next) activeId = next.id;
+			}
+		} catch (e) {
+			error = errorMessage(e);
 		}
-		node = null;
 	}
 
-	function download() {
-		if (!buffer) return;
-		const a = document.createElement('a');
-		a.href = URL.createObjectURL(toWav(buffer));
-		a.download = `lexidrift-techno-${new Date().toISOString().slice(0, 10)}.wav`;
-		a.click();
-		setTimeout(() => URL.revokeObjectURL(a.href), 5000);
-	}
-
-	const fmt = (s: number) => `${Math.floor(s / 60)}:${String(Math.floor(s % 60)).padStart(2, '0')}`;
-
-	onDestroy(() => {
-		stop();
-		void ctx?.close();
-	});
+	onMount(() => void loadTracks());
 </script>
 
 <svelte:head><title>Listen · lexidrift</title></svelte:head>
 
-<h1 class="mb-1 text-xl font-semibold">Listen <span class="font-mono text-xs text-faint">techno · proof of concept</span></h1>
-<p class="mb-5 text-sm text-muted">
-	Your words on a 4/4 beat: the word drops on the one, the break is your time to recall it, the drop gives the answer, then the example sentence.
-	Built entirely in your browser — the music is synthesized, voices come from the cache.
-</p>
-
-<section class="space-y-4 rounded-xl border border-line bg-panel p-4">
-	<div class="grid gap-4 sm:grid-cols-3">
-		<label class="text-sm">
-			<span class="label-caps mb-1 block">words from</span>
-			<select class="field" bind:value={source} disabled={building}>
-				<option value="both">today's weak + next in queue</option>
-				<option value="weak">today's weak words</option>
-				<option value="session">next in queue (due + new)</option>
-			</select>
-		</label>
-		<label class="text-sm">
-			<span class="label-caps mb-1 block">words · {count}</span>
-			<input type="range" min="4" max="32" step="4" bind:value={count} disabled={building} class="w-full" />
-		</label>
-		<label class="text-sm">
-			<span class="label-caps mb-1 block">tempo · {bpm} bpm</span>
-			<input type="range" min="118" max="140" step="1" bind:value={bpm} disabled={building} class="w-full" />
-		</label>
-	</div>
-	<div class="flex flex-wrap items-center gap-2">
-		<button class="btn-primary" onclick={build} disabled={building}>{building ? 'building…' : buffer ? 'rebuild' : 'build track'}</button>
-		{#if buffer}
-			{#if playing}<button class="btn" onclick={stop}>stop</button>{:else}<button class="btn" onclick={() => play(position >= buffer!.duration ? 0 : position)}>play</button>{/if}
-			<button class="btn" onclick={download}>download wav</button>
-			<span class="font-mono text-xs text-faint">{fmt(position)} / {fmt(buffer.duration)} · {timeline.length} words</span>
-		{/if}
-		{#if status}<span class="font-mono text-xs text-faint">{status}</span>{/if}
-	</div>
-	{#if building}
-		<div class="space-y-1">
-			<div class="h-1.5 overflow-hidden rounded-full bg-line"><div class="h-full rounded-full bg-accent transition-[width]" style="width:{progress * 100}%"></div></div>
-			<p class="font-mono text-[11px] text-faint">
-				{Math.round(progress * 100)}%{#if eta !== null} · about {eta} s left{/if} · runs in your browser (no server cost); keep this tab open
+<div class="space-y-5">
+	<header class="flex flex-wrap items-start justify-between gap-3">
+		<div>
+			<h1 class="text-xl font-semibold">Listen</h1>
+			<p class="mt-0.5 text-sm text-muted">
+				Daily audio drills built automatically in the background from your hardest, most time-consuming words across all languages — saved as MP3 so you just press Play.
 			</p>
 		</div>
+		<button type="button" class="btn shrink-0 text-xs" onclick={() => (newOpen = !newOpen)}>
+			{newOpen ? 'Close' : '+ New mix'}
+		</button>
+	</header>
+
+	{#if newOpen}
+		<form class="space-y-3 rounded-xl border border-line bg-panel p-4" onsubmit={createMix}>
+			<div class="grid gap-4 sm:grid-cols-2">
+				<label class="text-sm">
+					<span class="label-caps mb-1 block">words · {newCount}</span>
+					<input type="range" min="6" max="24" step="2" bind:value={newCount} disabled={creating} class="w-full" />
+				</label>
+				<label class="text-sm">
+					<span class="label-caps mb-1 block">tempo · {newBpm} bpm</span>
+					<input type="range" min="116" max="140" step="2" bind:value={newBpm} disabled={creating} class="w-full" />
+				</label>
+			</div>
+			<div class="flex flex-wrap items-center gap-2">
+				<button type="submit" class="btn-primary text-xs" disabled={creating}>
+					{creating ? 'Queueing…' : 'Generate in background'}
+				</button>
+				<span class="font-mono text-[11px] text-faint">Mixes all learning languages · renders on the server, you can close this tab.</span>
+			</div>
+		</form>
 	{/if}
-	{#if error}<p class="rounded-md border border-bad/40 bg-bad-soft px-3 py-2 text-sm text-bad">{error}</p>{/if}
-	{#if buffer}
-		<input
-			type="range"
-			min="0"
-			max={buffer.duration}
-			step="0.1"
-			value={position}
-			class="w-full"
-			onchange={(e) => {
-				position = Number(e.currentTarget.value);
-				if (playing) play(position);
+
+	{#if error}
+		<p class="rounded-md border border-bad/40 bg-bad-soft px-3 py-2 text-sm text-bad">{error}</p>
+	{/if}
+
+	{#if hasPending}
+		<div class="flex items-center gap-2.5 rounded-xl border border-accent-line bg-accent-soft/40 px-3.5 py-2.5 text-xs text-accent-ink">
+			<span class="inline-block h-2 w-2 shrink-0 animate-pulse rounded-full bg-accent"></span>
+			<span>Building a fresh mix in the background… You don't need to wait here — it will appear ready to play automatically.</span>
+		</div>
+	{/if}
+
+	{#if loading}
+		<div class="h-56 animate-pulse rounded-xl border border-line bg-panel"></div>
+	{:else if active && active.audioUrl}
+		<!-- Natywny odtwarzacz MP3 (działa z wygaszonym ekranem / Bluetooth) -->
+		<audio
+			bind:this={audioEl}
+			src={active.audioUrl}
+			preload="metadata"
+			onplay={() => (playing = true)}
+			onpause={() => (playing = false)}
+			onended={() => (playing = false)}
+			ontimeupdate={() => (position = audioEl?.currentTime ?? 0)}
+			onloadedmetadata={() => {
+				if (audioEl && Number.isFinite(audioEl.duration)) duration = audioEl.duration;
 			}}
-		/>
-	{/if}
-</section>
+		></audio>
 
-{#if buffer}
-	<!-- duży ekran "teraz grane" — da się patrzeć z daleka, np. z ławeczki -->
-	<section class="mt-4 flex min-h-56 flex-col items-center justify-center rounded-xl border border-line bg-panel p-6 text-center">
-		{#if current}
-			<LangBadge lang={current.item.wordLang as Lang} />
-			<p class="mt-3 text-5xl font-semibold tracking-tight">{current.item.word}</p>
-			{#if phase === 'recall'}
-				<p class="mt-4 animate-pulse font-mono text-2xl text-faint">?</p>
-			{:else if phase === 'answer'}
-				{#if !current.answerSkipped}<p class="mt-4 text-2xl text-accent-ink">{current.item.translation}</p>{/if}
-				{#if current.item.sentence}<p class="mt-3 text-muted">{current.item.sentence}</p>{/if}
-				{#if current.item.sentenceTranslation}<p class="text-sm text-faint">{current.item.sentenceTranslation}</p>{/if}
-			{/if}
-		{:else}
-			<p class="font-mono text-sm text-faint">{playing ? 'intro…' : 'press play'}</p>
-		{/if}
-	</section>
+		<!-- Aktywny kawałek + Now Playing -->
+		<section class="overflow-hidden rounded-xl border border-line bg-panel">
+			<div class="flex min-h-52 flex-col items-center justify-center px-6 py-7 text-center">
+				{#if currentEntry}
+					{@const it = currentEntry.item}
+					<div class="flex items-center gap-2">
+						<LangBadge lang={it.wordLang as Lang} />
+						{#if it.lapses > 0 || it.timeSpentSec > 0}
+							<span class="font-mono text-[11px] text-faint">
+								{[it.lapses > 0 ? `${it.lapses} lapses` : '', fmtSpent(it.timeSpentSec)].filter(Boolean).join(' · ')}
+							</span>
+						{/if}
+					</div>
+					<p class="mt-3 text-4xl font-semibold tracking-tight sm:text-5xl">{it.word}</p>
 
-	<section class="mt-4 rounded-xl border border-line bg-panel p-4">
-		<p class="label-caps mb-2">tracklist</p>
-		<ol class="space-y-1 font-mono text-xs">
-			{#each timeline as e (e.index)}
-				<li>
-					<button class="w-full text-left hover:text-accent-ink {current?.index === e.index ? 'text-accent-ink' : 'text-muted'}" onclick={() => play(e.start)}>
-						{fmt(e.start)} · {e.item.word}{e.answerSkipped ? '' : ` — ${e.item.translation}`}
+					{#if phase === 'recall'}
+						<p class="mt-4 animate-pulse font-mono text-2xl text-faint">?</p>
+					{:else if phase === 'answer'}
+						<p class="mt-4 max-w-xl text-xl font-medium text-accent-ink sm:text-2xl">{it.translation}</p>
+						{#if !it.mono && it.definition && it.definition.toLowerCase() !== it.translation.toLowerCase()}
+							<p class="mt-1 max-w-xl text-sm text-muted">{it.definition}</p>
+						{/if}
+						{#if it.sentence}
+							<p class="mt-3 max-w-xl text-sm text-ink">{it.sentence}</p>
+						{/if}
+						{#if it.sentenceTranslation}
+							<p class="mt-0.5 max-w-xl text-xs text-faint">{it.sentenceTranslation}</p>
+						{/if}
+					{/if}
+				{:else}
+					<div class="flex flex-wrap items-center justify-center gap-1.5">
+						{#each active.langs as lang (lang)}
+							<LangBadge {lang} />
+						{/each}
+					</div>
+					<p class="mt-2.5 text-lg font-semibold">{active.title}</p>
+					<p class="mt-1 font-mono text-xs text-faint">
+						{active.wordCount} hardest words · {fmt(duration || active.durationSec)} · {active.bpm} BPM
+					</p>
+				{/if}
+			</div>
+
+			<!-- Pasek transportu -->
+			<div class="space-y-3 border-t border-line-soft bg-sunken/50 px-4 py-3.5">
+				<div class="flex items-center gap-2.5">
+					<span class="w-10 font-mono text-[11px] text-faint">{fmt(position)}</span>
+					<input
+						type="range"
+						min="0"
+						max={duration || active.durationSec || 1}
+						step="0.2"
+						value={position}
+						class="min-w-0 flex-1"
+						oninput={(e) => seekTo(Number(e.currentTarget.value))}
+					/>
+					<span class="w-10 text-right font-mono text-[11px] text-faint">{fmt(duration || active.durationSec)}</span>
+				</div>
+
+				<div class="flex flex-wrap items-center gap-2">
+					<button type="button" class="btn-primary min-w-24 text-sm" onclick={togglePlay}>
+						{playing ? '⏸ Pause' : '▶ Play'}
 					</button>
-				</li>
-			{/each}
-		</ol>
-	</section>
-{/if}
+					<button type="button" class="btn px-2.5 font-mono text-xs" onclick={() => seekBy(-15)}>-15s</button>
+					<button type="button" class="btn px-2.5 font-mono text-xs" onclick={() => seekBy(15)}>+15s</button>
+					<button type="button" class="btn px-2.5 font-mono text-xs" onclick={cycleRate} title="Playback speed">
+						{rate}×
+					</button>
+					<a
+						href={active.audioUrl}
+						download={`lexidrift-${active.dayKey ?? active.id}.mp3`}
+						target="_blank"
+						rel="noopener"
+						class="btn ml-auto text-xs"
+					>
+						↓ MP3
+					</a>
+				</div>
+			</div>
+		</section>
+
+		<!-- Lista słówek w aktywnym miksie (kliknięcie przewija) -->
+		<section class="rounded-xl border border-line bg-panel p-4">
+			<div class="mb-2 flex items-baseline justify-between">
+				<p class="label-caps">Words in this mix ({active.timeline.length})</p>
+				<span class="font-mono text-[11px] text-faint">tap any word to jump</span>
+			</div>
+			<ol class="divide-y divide-line-soft">
+				{#each active.timeline as e (e.index)}
+					{@const isCurrent = currentEntry?.index === e.index}
+					<li>
+						<button
+							type="button"
+							class="flex w-full cursor-pointer items-start gap-2.5 py-2 text-left transition-colors hover:text-accent-ink {isCurrent ? 'text-accent-ink' : ''}"
+							onclick={() => seekTo(e.start, true)}
+						>
+							<span class="mt-0.5 w-10 shrink-0 font-mono text-[11px] text-faint">{fmt(e.start)}</span>
+							<LangBadge lang={e.item.wordLang as Lang} label={false} />
+							<div class="min-w-0 flex-1">
+								<div class="flex flex-wrap items-baseline gap-x-2">
+									<span class="text-sm font-medium">{e.item.word}</span>
+									<span class="truncate text-xs text-muted">{e.item.translation}</span>
+								</div>
+								{#if e.item.sentence}
+									<p class="truncate text-[11px] text-faint">{e.item.sentence}</p>
+								{/if}
+							</div>
+							{#if e.item.lapses > 0 || e.item.timeSpentSec > 0}
+								<span class="shrink-0 font-mono text-[10px] text-faint">
+									{e.item.lapses > 0 ? `${e.item.lapses}×` : ''}{e.item.lapses > 0 && e.item.timeSpentSec > 0 ? ' · ' : ''}{e.item.timeSpentSec > 0 ? `${e.item.timeSpentSec}s` : ''}
+								</span>
+							{/if}
+						</button>
+					</li>
+				{/each}
+			</ol>
+		</section>
+	{:else if !hasPending}
+		<div class="rounded-xl border border-dashed border-line p-8 text-center text-sm text-muted">
+			<p class="font-medium text-ink">No saved mixes yet</p>
+			<p class="mt-1">Finish a few cards in Learn — LexiDrift will automatically generate your daily audio drill in the background.</p>
+			<a href="/" class="btn-primary mt-4 inline-block text-xs">Go to Learn →</a>
+		</div>
+	{/if}
+
+	<!-- Zapisana biblioteka wszystkich miksów -->
+	{#if tracks.length}
+		<section class="space-y-2">
+			<p class="label-caps">Saved mixes ({tracks.length})</p>
+			<ul class="divide-y divide-line-soft rounded-xl border border-line bg-panel">
+				{#each tracks as track (track.id)}
+					{@const isSelected = track.id === activeId}
+					<li class="flex flex-wrap items-center gap-3 px-3.5 py-3 {isSelected ? 'bg-accent-soft/35' : ''}">
+						{#if track.status === 'ready'}
+							<button
+								type="button"
+								class="flex h-8 w-8 shrink-0 cursor-pointer items-center justify-center rounded-full border border-line bg-sunken text-xs hover:border-accent hover:text-accent-ink {isSelected && playing ? 'border-accent bg-accent text-white' : ''}"
+								onclick={() => (isSelected ? togglePlay() : selectTrack(track, true))}
+								title={isSelected && playing ? 'Pause' : 'Play'}
+							>
+								{isSelected && playing ? '⏸' : '▶'}
+							</button>
+						{:else if track.status === 'failed'}
+							<span class="flex h-8 w-8 shrink-0 items-center justify-center rounded-full bg-bad-soft font-mono text-xs text-bad">!</span>
+						{:else}
+							<span class="flex h-8 w-8 shrink-0 items-center justify-center rounded-full bg-accent-soft">
+								<span class="h-2.5 w-2.5 animate-pulse rounded-full bg-accent"></span>
+							</span>
+						{/if}
+
+						<button
+							type="button"
+							class="min-w-0 flex-1 text-left {track.status === 'ready' ? 'cursor-pointer' : 'cursor-default'}"
+							onclick={() => track.status === 'ready' && selectTrack(track, false)}
+						>
+							<div class="flex flex-wrap items-center gap-1.5">
+								<span class="font-medium text-sm">{track.title}</span>
+								{#each track.langs as lang (lang)}
+									<LangBadge {lang} label={false} />
+								{/each}
+							</div>
+							<p class="mt-0.5 font-mono text-[11px] text-faint">
+								{#if track.status === 'ready'}
+									{track.wordCount} words · {fmt(track.durationSec)} · {track.bpm} BPM · {fmtDate(track.createdAt)}
+								{:else if track.status === 'failed'}
+									<span class="text-bad">{track.error || 'Failed to render'}</span>
+								{:else}
+									Rendering in background…
+								{/if}
+							</p>
+						</button>
+
+						<div class="flex shrink-0 items-center gap-1.5">
+							{#if track.status === 'ready' && track.audioUrl}
+								<a
+									href={track.audioUrl}
+									download={`lexidrift-${track.dayKey ?? track.id}.mp3`}
+									target="_blank"
+									rel="noopener"
+									class="btn h-7 px-2 font-mono text-[11px]"
+								>
+									MP3
+								</a>
+							{/if}
+							<button
+								type="button"
+								class="px-1.5 py-1 text-xs text-faint hover:text-bad"
+								onclick={() => removeTrack(track.id)}
+								title="Delete mix"
+							>
+								×
+							</button>
+						</div>
+					</li>
+				{/each}
+			</ul>
+		</section>
+	{/if}
+</div>

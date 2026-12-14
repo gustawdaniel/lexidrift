@@ -22,6 +22,9 @@ RUN pnpm build
 # Stage 2: Runtime
 FROM node:26-alpine
 
+# ffmpeg do dekodowania klipów TTS i kodowania miksów Listen do MP3 w tle
+RUN apk add --no-cache ffmpeg
+
 # Enable pnpm in runtime stage for managing dependencies (optional)
 RUN npm install -g pnpm@9.15.4
 

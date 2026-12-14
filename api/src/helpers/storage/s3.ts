@@ -1,4 +1,4 @@
-import {GetObjectCommand, HeadObjectCommand, PutObjectCommand, S3Client} from "@aws-sdk/client-s3";
+import {DeleteObjectCommand, GetObjectCommand, HeadObjectCommand, PutObjectCommand, S3Client} from "@aws-sdk/client-s3";
 import { config } from "../../config";
 import {fileExistsS3} from "./fileExistsS3";
 
@@ -20,7 +20,7 @@ const s3config = {
     dir: config.S3_DIR,
 }
 
-type ContentType = "video/mp4";
+type ContentType = "video/mp4" | "audio/mpeg";
 
 export class S3Adapter implements StorageAdapter {
     private readonly s3Client: S3Client;
@@ -65,6 +65,8 @@ export class S3Adapter implements StorageAdapter {
         switch (key.split('.').pop()) {
             case 'mp4':
                 return 'video/mp4';
+            case 'mp3':
+                return 'audio/mpeg';
             default:
                 throw new Error(`Invalid file type: "${key}"`);
         }
@@ -84,6 +86,16 @@ export class S3Adapter implements StorageAdapter {
         );
 
         return Promise.resolve({location: `${this.base}/${key}`});
+    }
+
+    async delete(appKey: string): Promise<void> {
+        const key = this.s3Key(appKey);
+        await this.s3Client.send(
+            new DeleteObjectCommand({
+                Bucket: s3config.bucket,
+                Key: key,
+            }),
+        );
     }
 
 

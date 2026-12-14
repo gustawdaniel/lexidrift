@@ -19,6 +19,10 @@ import {
     type SongDoc, type UserSongDoc, type WhisperWord, alignLinesToWhisperWords, analyzeSongWithAi, attachWordRanks,
     detectLyricsLang, ensureSongIndexes, extractYoutubeId, fetchYoutubeMeta, parsePlainLyrics, searchLrclib,
 } from './songs';
+import {
+    type ListenTrackDoc, ensureDailyTrack, ensureListenIndexes, formatTrackTitle, triggerListenDrain,
+} from './listen';
+import {S3Adapter} from '../helpers/storage/s3';
 import {chooseIDS, FIRST_REVIEW, PROBE, pKnow, posterior, summarize, type Evidence, type Posterior} from './vocab';
 import {type Chunk, cutGap, validGap, generateChunks, generateCloze, judgeAnswer, verifyGapped, judgeMeaning, normalize, quickMatch, transcribe} from './ai';
 import {reportApiError} from '../sentry';
@@ -67,6 +71,7 @@ async function db(): Promise<Db> {
         await database.collection('ai_exercises').createIndex({definitionId: 1, kind: 1, answer: 1});
         await ensureQueueIndexes(database);
         await ensureSongIndexes(database);
+        await ensureListenIndexes(database);
         await database.collection('push_subscriptions').createIndex({endpoint: 1}, {unique: true});
         await database.collection('push_subscriptions').createIndex({userId: 1});
     })();
@@ -1632,6 +1637,96 @@ async function deleteSong(req: FastifyRequest) {
     return {ok: true};
 }
 
+// ---- Listen (miks techno z najtrudniejszych słówek — render w tle do MP3 na S3) ----
+const createListenBody = z.object({
+    count: z.number().int().min(4).max(30).default(12),
+    bpm: z.number().int().min(110).max(145).default(128),
+    title: z.string().trim().max(120).optional(),
+});
+
+function publicListenTrack(t: ListenTrackDoc) {
+    return {
+        id: t._id!.toHexString(),
+        title: t.title,
+        dayKey: t.dayKey,
+        kind: t.kind,
+        status: t.status,
+        error: t.error ?? null,
+        bpm: t.bpm,
+        targetCount: t.targetCount,
+        langs: t.langs,
+        wordCount: t.wordCount,
+        durationSec: t.durationSec,
+        audioUrl: t.audioUrl,
+        timeline: t.timeline,
+        createdAt: t.createdAt.toISOString(),
+    };
+}
+
+async function getListenTracks(req: FastifyRequest) {
+    const database = await db();
+    const uid = userId(req);
+    const user = await loadUser(database, uid);
+    // automatycznie zapewnij gotowy dzienny miks w tle, jeśli użytkownik ma już jakieś karty
+    await ensureDailyTrack(database, user, tzOf(req));
+    const tracks = await database.collection<ListenTrackDoc>('listen_tracks')
+        .find({userId: uid})
+        .sort({createdAt: -1})
+        .limit(40)
+        .toArray();
+    if (tracks.some((t) => t.status === 'pending')) triggerListenDrain(getDb);
+    return {tracks: tracks.map(publicListenTrack)};
+}
+
+async function postListenTrack(req: FastifyRequest) {
+    const body = createListenBody.parse(req.body ?? {});
+    const database = await db();
+    const uid = userId(req);
+    const user = await loadUser(database, uid);
+    const {learningLanguages} = settingsOf(user);
+    const cardCount = await database.collection('srs_cards').countDocuments({userId: uid, lang: {$in: learningLanguages}});
+    if (cardCount < 1) {
+        throw Object.assign(new Error('Learn a few words first so we can build a mix from your cards.'), {statusCode: 422});
+    }
+    const now = new Date();
+    const doc: ListenTrackDoc = {
+        userId: uid,
+        title: body.title || formatTrackTitle('custom', null, body.bpm),
+        dayKey: null,
+        kind: 'custom',
+        status: 'pending',
+        error: null,
+        bpm: body.bpm,
+        targetCount: body.count,
+        langs: learningLanguages,
+        wordCount: 0,
+        durationSec: 0,
+        audioUrl: null,
+        s3Key: null,
+        timeline: [],
+        createdAt: now,
+        updatedAt: now,
+    };
+    const ins = await database.collection<ListenTrackDoc>('listen_tracks').insertOne(doc);
+    triggerListenDrain(getDb);
+    return publicListenTrack({...doc, _id: ins.insertedId});
+}
+
+async function deleteListenTrack(req: FastifyRequest) {
+    const {id} = z.object({id: z.string()}).parse(req.params);
+    if (!ObjectId.isValid(id)) throw Object.assign(new Error('Invalid track id'), {statusCode: 400});
+    const database = await db();
+    const uid = userId(req);
+    const col = database.collection<ListenTrackDoc>('listen_tracks');
+    const existing = await col.findOne({_id: new ObjectId(id), userId: uid});
+    if (!existing) throw Object.assign(new Error('Track not found'), {statusCode: 404});
+    await col.deleteOne({_id: existing._id});
+    if (existing.s3Key && config.NODE_ENV !== 'test' && config.NODE_ENV !== 'e2e') {
+        void new S3Adapter().delete(existing.s3Key).catch(() => {});
+    }
+    return {ok: true};
+}
+
 export function registerV2(server: FastifyInstance) {
     server.get('/v2/me', PROTECTED, wrap(getMe));
     server.get('/v2/push/key', PROTECTED, wrap(async () => ({publicKey: pushConfigured() ? config.VAPID_PUBLIC_KEY : null})));
@@ -1651,6 +1746,9 @@ export function registerV2(server: FastifyInstance) {
     server.get('/v2/songs/:id', PROTECTED, wrap(getSongById));
     server.post('/v2/songs/:id/word', PROTECTED, wrap(postSongWord));
     server.delete('/v2/songs/:id', PROTECTED, wrap(deleteSong));
+    server.get('/v2/listen/tracks', PROTECTED, wrap(getListenTracks));
+    server.post('/v2/listen/tracks', PROTECTED, wrap(postListenTrack));
+    server.delete('/v2/listen/tracks/:id', PROTECTED, wrap(deleteListenTrack));
     server.get('/v2/session', PROTECTED, wrap(getSession));
     server.get('/v2/practice', PROTECTED, wrap(getPractice));
     server.post('/v2/review', PROTECTED, wrap(postReview));

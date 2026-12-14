@@ -29,6 +29,7 @@ export const serverVariables = z.object({
     CHECK_MODEL: z.string().default('gpt-4o'),
     TRANSCRIBE_MODEL: z.string().default('gpt-4o-mini-transcribe'),
     LEXIFY_URL: z.string().default('https://lexify.lexidrift.com'),
+    VOCALIZE_URL: z.string().default('https://vocalize.lexidrift.com'),
     // token usługowy dla wywołań API → lexify/vocalize (ten sam SERVICE_TOKEN w ich .env)
     SERVICE_TOKEN: z.string().default(''),
     // Web Push (wieczorne przypomnienie); bez kluczy przypomnienia są wyłączone

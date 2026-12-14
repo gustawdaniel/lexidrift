@@ -584,6 +584,41 @@ describe('stats log', () => {
         expect(updated!.lines.map((l: {timeSec: number}) => l.timeSec)).toEqual([12.2, 28.5]);
         expect(updated!.lines[0].translation).toBe('Pies biegnie przez dom');
     });
+
+    it('auto-schedules daily Listen track when user has cards, creates custom tracks, and deletes them', async () => {
+        const app = await testApp();
+        const {id: uid, auth} = await seedUser(db);
+
+        // bez kart nie tworzy pustego dziennego miksu
+        const empty = await app.inject({method: 'GET', url: '/v2/listen/tracks', headers: auth});
+        expect(empty.statusCode).toBe(200);
+        expect(empty.json().tracks).toEqual([]);
+
+        // po nauce słowa automatycznie pojawia się dzienny miks w tle
+        const now = new Date();
+        await db.collection('srs_cards').insertOne({
+            userId: uid, definitionId: defs.get('perro')!, word: 'perro', lang: LANG,
+            state: 2, due: now, stability: 2, difficulty: 8, elapsed_days: 1, scheduled_days: 2,
+            learning_steps: 0, reps: 3, lapses: 2, createdAt: now, updatedAt: now,
+        });
+        const withDaily = await app.inject({method: 'GET', url: '/v2/listen/tracks', headers: auth});
+        expect(withDaily.statusCode).toBe(200);
+        expect(withDaily.json().tracks).toHaveLength(1);
+        expect(withDaily.json().tracks[0]).toMatchObject({kind: 'daily', status: 'pending', bpm: 128});
+
+        // ręczny miks z własnym BPM i liczbą słów
+        const custom = await app.inject({
+            method: 'POST', url: '/v2/listen/tracks', headers: auth,
+            payload: {count: 8, bpm: 134, title: 'Gym sprint'},
+        });
+        expect(custom.statusCode).toBe(200);
+        expect(custom.json()).toMatchObject({kind: 'custom', status: 'pending', bpm: 134, title: 'Gym sprint'});
+
+        const del = await app.inject({method: 'DELETE', url: `/v2/listen/tracks/${custom.json().id}`, headers: auth});
+        expect(del.statusCode).toBe(200);
+        const after = await app.inject({method: 'GET', url: '/v2/listen/tracks', headers: auth});
+        expect(after.json().tracks).toHaveLength(1);
+    });
 });
 
 describe('video worker routes', () => {
