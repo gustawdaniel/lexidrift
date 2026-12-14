@@ -16,7 +16,7 @@ import {
     type QueueDoc, ensureQueueIndexes, markReadestMastered, readestConfigured, syncReadestForUser,
 } from './readest';
 import {
-    type SongDoc, type UserSongDoc, analyzeSongWithAi, attachWordRanks, ensureSongIndexes,
+    type SongDoc, type UserSongDoc, analyzeSongWithAi, attachWordRanks, detectLyricsLang, ensureSongIndexes,
     extractYoutubeId, fetchYoutubeMeta, parsePlainLyrics, searchLrclib,
 } from './songs';
 import {chooseIDS, FIRST_REVIEW, PROBE, posterior, summarize, type Evidence} from './vocab';
@@ -1327,10 +1327,43 @@ async function getSongById(req: FastifyRequest) {
     if (!ObjectId.isValid(id)) throw Object.assign(new Error('Invalid song id'), {statusCode: 400});
     const database = await db();
     const uid = userId(req);
+    const user = await loadUser(database, uid);
+    const {nativeLanguage, explainVia} = settingsOf(user);
     const us = await database.collection<UserSongDoc>('user_songs').findOne({_id: new ObjectId(id), userId: uid});
     if (!us) throw Object.assign(new Error('Song not found'), {statusCode: 404});
-    const song = await database.collection<SongDoc>('songs').findOne({_id: us.songId});
+    const songsCol = database.collection<SongDoc>('songs');
+    let song = await songsCol.findOne({_id: us.songId});
     if (!song) throw Object.assign(new Error('Song data not found'), {statusCode: 404});
+
+    // jeśli użytkownik zmienił `explainVia` dla tego języka (np. de → pl), przełączamy na wersję w wybranym języku objaśnień
+    const targetLang: Lang = explainVia[song.lang] ?? nativeLanguage;
+    if (song.nativeLang !== targetLang) {
+        let translated = await songsCol.findOne({youtubeId: song.youtubeId, nativeLang: targetLang});
+        if (!translated) {
+            const rawLines = song.lines.map((l) => ({timeSec: l.timeSec, text: l.text}));
+            const ai = await analyzeSongWithAi(rawLines, targetLang, {artist: song.artist, title: song.title});
+            const vocab = await attachWordRanks(database, ai.lang, ai.vocab);
+            const now = new Date();
+            const doc: SongDoc = {
+                youtubeId: song.youtubeId,
+                nativeLang: targetLang,
+                lang: ai.lang,
+                title: song.title,
+                artist: song.artist,
+                thumbnailUrl: song.thumbnailUrl,
+                lyricsSource: song.lyricsSource,
+                lines: ai.lines,
+                vocab,
+                createdAt: now,
+                updatedAt: now,
+            };
+            const ins = await songsCol.insertOne(doc);
+            translated = {...doc, _id: ins.insertedId};
+        }
+        song = translated;
+        await database.collection<UserSongDoc>('user_songs').updateOne({_id: us._id}, {$set: {songId: song._id!, updatedAt: new Date()}});
+    }
+
     const state = await userSongState(database, uid, song.lang);
     return buildSongDetail(us, song, state);
 }
@@ -1343,55 +1376,76 @@ async function postSong(req: FastifyRequest, reply: FastifyReply) {
     const database = await db();
     const uid = userId(req);
     const user = await loadUser(database, uid);
-    const {nativeLanguage} = settingsOf(user);
+    const {nativeLanguage, explainVia} = settingsOf(user);
     const now = new Date();
 
     const songsCol = database.collection<SongDoc>('songs');
-    let song = await songsCol.findOne({youtubeId, nativeLang: nativeLanguage});
+    // najpierw sprawdzamy, czy znamy już ten utwór z dowolnej wersji (zna jego język → możemy od razu wybrać explainVia[lang])
+    const anyExisting = await songsCol.findOne({youtubeId}, {projection: {lang: 1, title: 1, artist: 1, thumbnailUrl: 1, lyricsSource: 1, lines: 1}});
+    const preferredTarget: Lang | null = anyExisting ? (explainVia[anyExisting.lang] ?? nativeLanguage) : null;
+    let song = preferredTarget ? await songsCol.findOne({youtubeId, nativeLang: preferredTarget}) : null;
 
     if (!song) {
-        const ytMeta = await fetchYoutubeMeta(youtubeId);
-        const artist = body.artist?.trim() || ytMeta.artist;
-        const title = body.title?.trim() || ytMeta.title;
-
+        let artist: string;
+        let title: string;
+        let thumbnailUrl: string;
         let rawLines: {timeSec: number | null; text: string}[];
         let lyricsSource: 'lrclib' | 'manual';
-        if (body.lyrics) {
-            rawLines = parsePlainLyrics(body.lyrics);
-            if (!rawLines.length) throw Object.assign(new Error('Provided lyrics are empty'), {statusCode: 400});
-            lyricsSource = 'manual';
+
+        if (anyExisting && !body.lyrics) {
+            artist = anyExisting.artist;
+            title = anyExisting.title;
+            thumbnailUrl = anyExisting.thumbnailUrl;
+            rawLines = anyExisting.lines.map((l) => ({timeSec: l.timeSec, text: l.text}));
+            lyricsSource = anyExisting.lyricsSource;
         } else {
-            const hit = await searchLrclib(artist, title);
-            if (!hit) {
-                return reply.code(422).send({
-                    code: 'LYRICS_NOT_FOUND',
-                    error: `Lyrics not found in LRCLIB for "${artist} - ${title}". You can adjust the title/artist or paste the lyrics manually.`,
-                    artist,
-                    title,
-                    youtubeId,
-                });
+            const ytMeta = await fetchYoutubeMeta(youtubeId);
+            artist = body.artist?.trim() || ytMeta.artist;
+            title = body.title?.trim() || ytMeta.title;
+            thumbnailUrl = ytMeta.thumbnailUrl;
+            if (body.lyrics) {
+                rawLines = parsePlainLyrics(body.lyrics);
+                if (!rawLines.length) throw Object.assign(new Error('Provided lyrics are empty'), {statusCode: 400});
+                lyricsSource = 'manual';
+            } else {
+                const hit = await searchLrclib(artist, title);
+                if (!hit) {
+                    return reply.code(422).send({
+                        code: 'LYRICS_NOT_FOUND',
+                        error: `Lyrics not found in LRCLIB for "${artist} - ${title}". You can adjust the title/artist or paste the lyrics manually.`,
+                        artist,
+                        title,
+                        youtubeId,
+                    });
+                }
+                rawLines = hit.lines;
+                lyricsSource = 'lrclib';
             }
-            rawLines = hit.lines;
-            lyricsSource = 'lrclib';
         }
 
-        const ai = await analyzeSongWithAi(rawLines, nativeLanguage, {artist, title});
-        const vocab = await attachWordRanks(database, ai.lang, ai.vocab);
-        const doc: SongDoc = {
-            youtubeId,
-            nativeLang: nativeLanguage,
-            lang: ai.lang,
-            title,
-            artist,
-            thumbnailUrl: ytMeta.thumbnailUrl,
-            lyricsSource,
-            lines: ai.lines,
-            vocab,
-            createdAt: now,
-            updatedAt: now,
-        };
-        const ins = await songsCol.insertOne(doc);
-        song = {...doc, _id: ins.insertedId};
+        const detectedHint = anyExisting?.lang ?? detectLyricsLang(rawLines);
+        const targetLang: Lang = (detectedHint ? explainVia[detectedHint] : undefined) ?? nativeLanguage;
+        // sprawdź cache jeszcze raz po rozpoznaniu języka docelowego
+        song = await songsCol.findOne({youtubeId, nativeLang: targetLang});
+        if (!song) {
+            const ai = await analyzeSongWithAi(rawLines, targetLang, {artist, title});
+            const vocab = await attachWordRanks(database, ai.lang, ai.vocab);
+            const doc: SongDoc = {
+                youtubeId,
+                nativeLang: targetLang,
+                lang: ai.lang,
+                title,
+                artist,
+                thumbnailUrl,
+                lyricsSource,
+                lines: ai.lines,
+                vocab,
+                createdAt: now,
+                updatedAt: now,
+            };
+            const ins = await songsCol.insertOne(doc);
+            song = {...doc, _id: ins.insertedId};
+        }
     }
 
     const userSongsCol = database.collection<UserSongDoc>('user_songs');

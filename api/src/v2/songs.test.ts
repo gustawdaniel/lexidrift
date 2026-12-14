@@ -1,5 +1,5 @@
 import {describe, it, expect} from 'vitest';
-import {cleanYoutubeMeta, extractYoutubeId, parseLrc, parsePlainLyrics} from './songs';
+import {cleanYoutubeMeta, detectLyricsLang, extractYoutubeId, parseLrc, parsePlainLyrics} from './songs';
 
 describe('extractYoutubeId', () => {
     it('extracts IDs from standard, short, music, shorts, embed, and bare inputs', () => {
@@ -43,5 +43,15 @@ describe('parseLrc & parsePlainLyrics', () => {
             {timeSec: null, text: 'Line one'},
             {timeSec: null, text: 'Line two'},
         ]);
+    });
+});
+
+describe('detectLyricsLang', () => {
+    it('detects German, English, Spanish, Polish, and Russian lyrics', () => {
+        expect(detectLyricsLang([{text: 'Sie sagen: Mel, du bist mir ein bisschen zu krass, ich schieße mich ab'}])).toBe('de');
+        expect(detectLyricsLang([{text: 'You know that this is not what you have from the start'}])).toBe('en');
+        expect(detectLyricsLang([{text: 'Cuando quiero todo con los ojos para esta noche'}])).toBe('es');
+        expect(detectLyricsLang([{text: 'Nie wiem jak się dzisiaj wszystko może skończyć tutaj'}])).toBe('pl');
+        expect(detectLyricsLang([{text: 'Она не знает что это всё для меня значит'}])).toBe('ru');
     });
 });

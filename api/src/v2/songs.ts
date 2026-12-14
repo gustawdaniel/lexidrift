@@ -210,6 +210,36 @@ export async function searchLrclib(
     return null;
 }
 
+const STOPWORDS: Record<QueueLang, Set<string>> = {
+    en: new Set(['the', 'and', 'you', 'that', 'with', 'this', 'from', 'have', 'not', 'but', 'what', 'your', 'just', 'like', 'know']),
+    de: new Set(['ich', 'und', 'nicht', 'das', 'die', 'der', 'ein', 'ist', 'mir', 'mich', 'dich', 'sind', 'denn', 'aber', 'auch', 'mein', 'bist', 'alles', 'muss']),
+    es: new Set(['que', 'los', 'las', 'por', 'para', 'con', 'una', 'pero', 'como', 'todo', 'esta', 'eres', 'cuando', 'quiero', 'tengo', 'donde']),
+    pl: new Set(['nie', 'się', 'jest', 'tak', 'jak', 'dla', 'ale', 'czy', 'już', 'tylko', 'mnie', 'tego', 'tutaj', 'może', 'wszystko', 'gdzie']),
+    ru: new Set(['что', 'это', 'как', 'меня', 'тебя', 'все', 'всё', 'она', 'они', 'нет', 'так', 'для', 'мой', 'твои', 'если']),
+};
+
+// Szybkie wykrywanie języka tekstu piosenki (zanim wywołamy AI, żeby od razu wybrać właściwy `explainVia[lang]`)
+export function detectLyricsLang(lines: {text: string}[]): QueueLang | null {
+    const sample = lines.slice(0, 40).map((l) => l.text).join(' ');
+    const cyr = (sample.match(/[а-яёА-ЯЁ]/g) ?? []).length;
+    if (cyr >= 15) return 'ru';
+
+    const scores: Record<QueueLang, number> = {en: 0, de: 0, es: 0, pl: 0, ru: 0};
+    const words = sample.toLowerCase().match(/\p{L}+/gu) ?? [];
+    for (const w of words) {
+        for (const l of ['en', 'de', 'es', 'pl', 'ru'] as const) {
+            if (STOPWORDS[l].has(w)) scores[l] += 2;
+        }
+    }
+    // znaki charakterystyczne jako bonus
+    if (/[ßäöüÄÖÜ]/.test(sample)) scores.de += 4;
+    if (/[ąćęłńóśźżĄĆĘŁŃÓŚŹŻ]/.test(sample)) scores.pl += 4;
+    if (/[ñ¿¡]/.test(sample)) scores.es += 4;
+
+    const ranked = (Object.entries(scores) as [QueueLang, number][]).sort((a, b) => b[1] - a[1]);
+    return ranked[0][1] >= 4 ? ranked[0][0] : null;
+}
+
 interface RawAiAnalysis {
     lang: string;
     lines: {index: number; translation: string; note?: string}[];
