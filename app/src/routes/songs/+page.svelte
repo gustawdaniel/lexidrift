@@ -7,8 +7,7 @@
 		type SongDetail,
 		type SongLine,
 		type SongSummary,
-		type SongVocabItem,
-		type SyncAnchor
+		type SongVocabItem
 	} from '#lib/state/api.js';
 	import { learn } from '#lib/state/learn.svelte.js';
 	import LangBadge from '#lib/ui/LangBadge.svelte';
@@ -34,6 +33,7 @@
 	let tab = $state<'lyrics' | 'vocab' | 'quiz'>('lyrics');
 	let showTranslations = $state(true);
 	let vocabFilter = $state<'new' | 'all'>('new');
+	let vocabSort = $state<'rare' | 'song' | 'common'>('rare');
 	let busyWord = $state<string | null>(null);
 
 	// stan quizu słownictwa dla wybranej piosenki
@@ -47,23 +47,12 @@
 		playVideo: () => void;
 		pauseVideo: () => void;
 		getCurrentTime: () => number;
-		getDuration: () => number;
 		getPlayerState: () => number;
 		destroy: () => void;
 	} | null = null;
 	let currentTime = $state(0);
-	let ytDuration = $state(0);
-	let syncing = $state(false);
 	let loopLineIndex = $state<number | null>(null);
 	let pollTimer: ReturnType<typeof setInterval> | null = null;
-
-	const hasTimedLines = $derived(Boolean(active?.lines.some((l) => l.timeSec !== null)));
-	const durationDiffSec = $derived.by(() => {
-		if (!active || !ytDuration) return 0;
-		const ref = active.lrcDurationSec ?? active.lines.reduce((m, l) => Math.max(m, l.rawTimeSec ?? l.timeSec ?? 0), 0);
-		return ref ? Math.round(ytDuration - ref) : 0;
-	});
-	const anchorSet = $derived(new Set((active?.syncAnchors ?? []).map((a) => a.lineIndex)));
 
 	function fmtTime(sec: number | null): string {
 		if (sec === null || !Number.isFinite(sec)) return '—';
@@ -81,17 +70,30 @@
 		return idx;
 	});
 
+	// Rzadkie / nieznane wg modelu (pKnow) na górze, najczęstsze funkcyjne (ich/und/der) na dole — zero ukrywania słów
+	function compareRarestFirst(a: SongVocabItem, b: SongVocabItem): number {
+		const pa = a.pKnow ?? null;
+		const pb = b.pKnow ?? null;
+		if (pa !== null && pb !== null && pa !== pb) return pa - pb;
+		return (b.rank ?? 999_999) - (a.rank ?? 999_999) || a.lineIndex - b.lineIndex;
+	}
+
 	const visibleVocab = $derived.by(() => {
 		if (!active) return [];
 		const list = vocabFilter === 'new' ? active.vocab.filter((v) => v.status === 'new' || v.status === 'queued') : active.vocab;
 		const order: Record<SongVocabItem['status'], number> = { new: 0, queued: 1, card: 2, known: 3 };
-		return [...list].sort((a, b) => order[a.status] - order[b.status] || (a.rank ?? 999_999) - (b.rank ?? 999_999));
+		return [...list].sort((a, b) => {
+			if (vocabSort === 'song') return a.lineIndex - b.lineIndex || a.word.localeCompare(b.word);
+			if (order[a.status] !== order[b.status]) return order[a.status] - order[b.status];
+			if (vocabSort === 'common') return (a.rank ?? 999_999) - (b.rank ?? 999_999);
+			return compareRarestFirst(a, b);
+		});
 	});
 
 	const quizPool = $derived.by(() => {
 		if (!active) return [];
 		const skipped = new Set(quizSkipped);
-		return active.vocab.filter((v) => v.status === 'new' && !skipped.has(v.word));
+		return active.vocab.filter((v) => v.status === 'new' && !skipped.has(v.word)).sort(compareRarestFirst);
 	});
 	const quizWord = $derived(quizPool[0] ?? null);
 
@@ -220,8 +222,26 @@
 			// ignoruj błąd przy odmontowaniu
 		}
 		ytPlayer = null;
-		ytDuration = 0;
 	}
+
+	// Gdy worker Whisper w tle dopasowuje timestampy do audio YouTube, odświeżamy po cichu co 4s
+	$effect(() => {
+		const songId = active?.id;
+		const pending = active?.syncStatus === 'pending';
+		if (!songId || !pending) return;
+		const timer = setInterval(async () => {
+			try {
+				const fresh = await api<SongDetail>(`/v2/songs/${songId}`);
+				if (active?.id === songId && fresh.syncStatus !== 'pending') {
+					active = fresh;
+					songs = songs.map((s) => (s.id === fresh.id ? { ...s, syncStatus: fresh.syncStatus } : s));
+				}
+			} catch {
+				// ignoruj chwilowy błąd sieci podczas odświeżania
+			}
+		}, 4_000);
+		return () => clearInterval(timer);
+	});
 
 	$effect(() => {
 		const vid = active?.youtubeId;
@@ -249,10 +269,6 @@
 				if (!ytPlayer || typeof ytPlayer.getCurrentTime !== 'function') return;
 				const t = ytPlayer.getCurrentTime() || 0;
 				currentTime = t;
-				if (!ytDuration && typeof ytPlayer.getDuration === 'function') {
-					const d = ytPlayer.getDuration() || 0;
-					if (d > 0) ytDuration = d;
-				}
 				// pętla na wybrany wers
 				if (loopLineIndex !== null && active) {
 					const cur = active.lines[loopLineIndex];
@@ -271,48 +287,6 @@
 			destroyPlayer();
 		};
 	});
-
-	async function saveAnchors(anchors: SyncAnchor[]) {
-		if (!active || syncing) return;
-		syncing = true;
-		error = null;
-		try {
-			active = await api<SongDetail>(`/v2/songs/${active.id}/sync`, {
-				method: 'PUT',
-				body: { anchors }
-			});
-		} catch (e) {
-			error = errorMessage(e);
-		} finally {
-			syncing = false;
-		}
-	}
-
-	// Ustawia kotwicę synchronizacji na tym wersie do bieżącego czasu z odtwarzacza YouTube
-	function syncLineHere(line: SongLine) {
-		if (!active || line.rawTimeSec === null || line.rawTimeSec === undefined) return;
-		const now = ytPlayer && typeof ytPlayer.getCurrentTime === 'function' ? ytPlayer.getCurrentTime() || 0 : currentTime;
-		const offsetSec = +(now - line.rawTimeSec).toFixed(2);
-		const prev = (active.syncAnchors ?? []).filter((a) => a.lineIndex !== line.index);
-		void saveAnchors([...prev, { lineIndex: line.index, offsetSec }]);
-	}
-
-	// Drobna korekta aktywnej kotwicy (-1s / -0.5s / +0.5s / +1s)
-	function nudgeSync(delta: number) {
-		if (!active) return;
-		const anchors = [...(active.syncAnchors ?? [])].sort((a, b) => a.lineIndex - b.lineIndex);
-		if (!anchors.length) {
-			void saveAnchors([{ lineIndex: 0, offsetSec: +delta.toFixed(2) }]);
-			return;
-		}
-		const targetIdx = activeLineIndex >= 0 ? activeLineIndex : 0;
-		let pick = 0;
-		for (let i = 0; i < anchors.length; i++) {
-			if (anchors[i].lineIndex <= targetIdx) pick = i;
-		}
-		anchors[pick] = { ...anchors[pick], offsetSec: +(anchors[pick].offsetSec + delta).toFixed(2) };
-		void saveAnchors(anchors);
-	}
 
 	function playLine(line: SongLine | undefined, toggleLoop = false) {
 		if (!line || line.timeSec === null || !ytPlayer) return;
@@ -460,43 +434,17 @@
 			</div>
 
 			{#if tab === 'lyrics'}
-				{#if hasTimedLines}
-					<div class="space-y-2 rounded-lg border border-line bg-panel px-3 py-2 text-xs">
-						<div class="flex flex-wrap items-center gap-2">
-							<span class="font-mono text-faint">
-								Sync:
-								{#if active.syncAnchors?.length}
-									<span class="text-ink">
-										{active.syncAnchors.map((a) => `L${a.lineIndex + 1} ${a.offsetSec >= 0 ? '+' : ''}${a.offsetSec.toFixed(1)}s`).join(' · ')}
-									</span>
-								{:else}
-									default
-								{/if}
-							</span>
-							<div class="ml-auto flex flex-wrap items-center gap-1">
-								<button type="button" class="btn h-6 px-1.5 font-mono text-[11px]" onclick={() => nudgeSync(-1)} disabled={syncing}>-1s</button>
-								<button type="button" class="btn h-6 px-1.5 font-mono text-[11px]" onclick={() => nudgeSync(-0.5)} disabled={syncing}>-0.5s</button>
-								<button type="button" class="btn h-6 px-1.5 font-mono text-[11px]" onclick={() => nudgeSync(0.5)} disabled={syncing}>+0.5s</button>
-								<button type="button" class="btn h-6 px-1.5 font-mono text-[11px]" onclick={() => nudgeSync(1)} disabled={syncing}>+1s</button>
-								{#if active.syncAnchors?.length}
-									<button type="button" class="btn h-6 px-2 text-[11px] text-faint hover:text-bad" onclick={() => saveAnchors([])} disabled={syncing}>Reset</button>
-								{/if}
-							</div>
-						</div>
-						{#if Math.abs(durationDiffSec) >= 8 && !active.syncAnchors?.length}
-							<p class="text-[11px] text-accent-ink">
-								YouTube video is {Math.abs(durationDiffSec)}s {durationDiffSec > 0 ? 'longer' : 'shorter'} than the album lyrics (likely a music video intro or break).
-								Play the video and tap <span class="font-mono font-semibold">⌖</span> on any line right when you hear it — you can add multiple anchors if there's a pause mid-video.
-							</p>
-						{/if}
-					</div>
+				{#if active.syncStatus === 'pending'}
+					<p class="flex items-center gap-2 rounded-lg border border-line bg-panel px-3 py-2 font-mono text-xs text-muted">
+						<span class="inline-block h-2 w-2 animate-pulse rounded-full bg-accent"></span>
+						Aligning lyrics automatically to YouTube audio…
+					</p>
 				{/if}
 
 				<ul class="divide-y divide-line-soft rounded-xl border border-line bg-panel">
 					{#each active.lines as line (line.index)}
 						{@const isCurrent = line.index === activeLineIndex}
 						{@const isLooped = line.index === loopLineIndex}
-						{@const isAnchored = anchorSet.has(line.index)}
 						<li class="flex items-start gap-2.5 px-3 py-2.5 transition-colors {isCurrent ? 'bg-accent-soft/60' : ''}">
 							{#if line.timeSec !== null}
 								<button
@@ -518,37 +466,38 @@
 								{/if}
 							</div>
 							{#if line.timeSec !== null}
-								<div class="flex shrink-0 items-center gap-1">
-									<button
-										type="button"
-										class="cursor-pointer rounded px-1.5 py-0.5 font-mono text-[11px] {isAnchored ? 'bg-accent-soft text-accent-ink ring-1 ring-accent' : 'text-faint hover:text-ink'}"
-										title="Sync lyrics from this line to current video time"
-										onclick={() => syncLineHere(line)}
-										disabled={syncing}
-									>
-										⌖
-									</button>
-									<button
-										type="button"
-										class="cursor-pointer rounded px-1.5 py-0.5 font-mono text-[11px] {isLooped ? 'bg-accent text-white' : 'text-faint hover:text-ink'}"
-										title="Loop this line"
-										onclick={() => playLine(line, true)}
-									>
-										↻
-									</button>
-								</div>
+								<button
+									type="button"
+									class="shrink-0 cursor-pointer rounded px-1.5 py-0.5 font-mono text-[11px] {isLooped ? 'bg-accent text-white' : 'text-faint hover:text-ink'}"
+									title="Loop this line"
+									onclick={() => playLine(line, true)}
+								>
+									↻
+								</button>
 							{/if}
 						</li>
 					{/each}
 				</ul>
 			{:else if tab === 'vocab'}
-				<div class="flex items-center gap-2 text-xs">
+				<div class="flex flex-wrap items-center gap-2 text-xs">
 					<button type="button" class="btn h-7 px-2.5 text-xs {vocabFilter === 'new' ? 'border-accent bg-accent-soft' : ''}" onclick={() => (vocabFilter = 'new')}>
-						To pick ({active.stats.newCount + active.stats.queuedCount})
+						To review ({active.stats.newCount + active.stats.queuedCount})
 					</button>
 					<button type="button" class="btn h-7 px-2.5 text-xs {vocabFilter === 'all' ? 'border-accent bg-accent-soft' : ''}" onclick={() => (vocabFilter = 'all')}>
 						All ({active.vocab.length})
 					</button>
+					<div class="ml-auto flex items-center gap-1">
+						<span class="font-mono text-[11px] text-faint">Sort:</span>
+						<button type="button" class="btn h-7 px-2 text-xs {vocabSort === 'rare' ? 'border-accent bg-accent-soft' : ''}" onclick={() => (vocabSort = 'rare')}>
+							Rarest
+						</button>
+						<button type="button" class="btn h-7 px-2 text-xs {vocabSort === 'song' ? 'border-accent bg-accent-soft' : ''}" onclick={() => (vocabSort = 'song')}>
+							In song
+						</button>
+						<button type="button" class="btn h-7 px-2 text-xs {vocabSort === 'common' ? 'border-accent bg-accent-soft' : ''}" onclick={() => (vocabSort = 'common')}>
+							Common
+						</button>
+					</div>
 				</div>
 
 				<ul class="divide-y divide-line-soft rounded-xl border border-line bg-panel">

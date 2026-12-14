@@ -1,5 +1,5 @@
 import {describe, it, expect} from 'vitest';
-import {applySyncAnchors, cleanYoutubeMeta, detectLyricsLang, extractYoutubeId, parseLrc, parsePlainLyrics} from './songs';
+import {alignLinesToWhisperWords, cleanYoutubeMeta, detectLyricsLang, extractUniqueTokens, extractYoutubeId, parseLrc, parsePlainLyrics} from './songs';
 
 describe('extractYoutubeId', () => {
     it('extracts IDs from standard, short, music, shorts, embed, and bare inputs', () => {
@@ -56,24 +56,77 @@ describe('detectLyricsLang', () => {
     });
 });
 
-describe('applySyncAnchors', () => {
-    const lines = [
-        {index: 0, timeSec: 0.04, text: 'line 0', translation: ''},
-        {index: 1, timeSec: 10.0, text: 'line 1', translation: ''},
-        {index: 2, timeSec: 72.39, text: 'Charakter ist perfekt', translation: ''},
-        {index: 3, timeSec: 75.24, text: 'line 3', translation: ''},
-    ];
-
-    it('shifts all lines by a single anchor (e.g. music video intro)', () => {
-        const res = applySyncAnchors(lines, [{lineIndex: 0, offsetSec: 10}]);
-        expect(res.map((l) => l.timeSec)).toEqual([10.04, 20, 82.39, 85.24]);
-    });
-
-    it('supports multiple anchors for mid-video breaks/skits', () => {
-        const res = applySyncAnchors(lines, [
-            {lineIndex: 0, offsetSec: 10},
-            {lineIndex: 2, offsetSec: 23},
+describe('extractUniqueTokens', () => {
+    it('extracts every unique word deterministically and strips vocal stutters', () => {
+        const tokens = extractUniqueTokens([
+            {text: 'E-E-Eckstein, Eckstein, alles muss versteckt sein'},
+            {text: 'Beuteschema vorbestraft, Schlagring im Gepäck, Fotze'},
+            {text: "Ich hab' kein'n Führerschein, A-a-a-ay"},
         ]);
-        expect(res.map((l) => l.timeSec)).toEqual([10.04, 20, 95.39, 98.24]);
+        const words = tokens.map((t) => t.token.toLowerCase());
+        expect(words).toContain('eckstein');
+        expect(words).not.toContain('e-e-eckstein');
+        expect(words).toContain('versteckt');
+        expect(words).toContain('beuteschema');
+        expect(words).toContain('vorbestraft');
+        expect(words).toContain('schlagring');
+        expect(words).toContain('gepäck');
+        expect(words).toContain('fotze');
+        expect(words).toContain("kein'n");
+        expect(words).toContain('führerschein');
+        // brak duplikatów
+        expect(new Set(words).size).toBe(words.length);
+    });
+});
+
+describe('alignLinesToWhisperWords', () => {
+    it('jumps over a 23.6s mid-video skit with spoken dialogue and handles Whisper typos & repeated choruses', () => {
+        const lines = [
+            {index: 0, timeSec: 5.0, text: 'Bikini grell und er ist zu knapp'},
+            {index: 1, timeSec: 8.5, text: 'Mein Specht klein aber Charakter ist perfekt'},
+            // w wersji albumowej refren wraca po 4s, w teledysku jest 23.6s przerwy/scenki
+            {index: 2, timeSec: 12.5, text: 'Bikini grell und er ist zu knapp'},
+            {index: 3, timeSec: 16.0, text: 'Mein Specht klein aber Charakter ist perfekt'},
+        ];
+        const whisperWords = [
+            // 0:05.1 — pierwszy refren (z literówką Whispera "Bikini Gray" i sklejonym "Spechtkleid")
+            {word: 'Bikini', start: 5.1, end: 5.5},
+            {word: 'Gray', start: 5.5, end: 5.9},
+            {word: 'und', start: 5.9, end: 6.1},
+            {word: 'er', start: 6.1, end: 6.3},
+            {word: 'ist', start: 6.3, end: 6.6},
+            {word: 'zu', start: 6.6, end: 6.8},
+            {word: 'knapp', start: 6.8, end: 7.3},
+            {word: 'Mein', start: 8.6, end: 8.9},
+            {word: 'Spechtkleid', start: 8.9, end: 9.5},
+            {word: 'aber', start: 9.5, end: 9.8},
+            {word: 'Charakter', start: 9.8, end: 10.3},
+            {word: 'ist', start: 10.3, end: 10.5},
+            {word: 'perfekt', start: 10.5, end: 11.1},
+            // 23.6s scenki w środku teledysku z gadaniem
+            {word: 'Hallo', start: 18.0, end: 18.5},
+            {word: 'was', start: 19.0, end: 19.4},
+            {word: 'geht', start: 19.4, end: 19.8},
+            {word: 'hier', start: 20.0, end: 20.4},
+            {word: 'ab', start: 20.4, end: 20.8},
+            // 0:36.1 — drugi refren po scence (+23.6s względem LRCLIB)
+            {word: 'Bikini', start: 36.1, end: 36.5},
+            {word: 'grell', start: 36.5, end: 36.9},
+            {word: 'und', start: 36.9, end: 37.1},
+            {word: 'er', start: 37.1, end: 37.3},
+            {word: 'ist', start: 37.3, end: 37.6},
+            {word: 'zu', start: 37.6, end: 37.8},
+            {word: 'knapp', start: 37.8, end: 38.3},
+            {word: 'Mein', start: 39.6, end: 39.9},
+            {word: 'Specht', start: 39.9, end: 40.3},
+            {word: 'klein', start: 40.3, end: 40.6},
+            {word: 'aber', start: 40.6, end: 40.9},
+            {word: 'Charakter', start: 40.9, end: 41.4},
+            {word: 'ist', start: 41.4, end: 41.6},
+            {word: 'perfekt', start: 41.6, end: 42.2},
+        ];
+
+        const aligned = alignLinesToWhisperWords(lines, whisperWords);
+        expect(aligned).toEqual([5.1, 8.6, 36.1, 39.6]);
     });
 });

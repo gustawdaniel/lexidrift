@@ -1,6 +1,6 @@
-// Analiza piosenek z YouTube: oEmbed (tytuł/artysta) → LRCLIB (zsynchronizowany tekst .lrc) → AI
-// (autodetekcja języka, tłumaczenie wersów ze slangiem i wulgaryzmami bez cenzury, rozkład na słownictwo).
-// Wyniki cache'owane w kolekcji `songs` po (youtubeId, nativeLang); lista użytkownika w `user_songs`.
+// Analiza piosenek z YouTube: oEmbed → LRCLIB → AI (autodetekcja języka, pełne tłumaczenie wersów bez cenzury,
+// deterministyczne wyciągnięcie WSZYSTKICH unikalnych słów z tekstu + lematyzacja w AI) → automatyczna
+// synchronizacja timestampów przez Whisper (word-level DP alignment w tle, zero ręcznej kalibracji).
 import {ObjectId, type Db} from 'mongodb';
 import {config} from '../config';
 import type {QueueLang} from './readest';
@@ -23,9 +23,10 @@ export interface SongVocabItem {
     note?: string;
 }
 
-export interface SyncAnchor {
-    lineIndex: number;
-    offsetSec: number;
+export interface WhisperWord {
+    word: string;
+    start: number;
+    end: number;
 }
 
 export interface SongDoc {
@@ -38,7 +39,9 @@ export interface SongDoc {
     thumbnailUrl: string;
     lyricsSource: 'lrclib' | 'manual';
     lrcDurationSec?: number | null;
-    syncAnchors?: SyncAnchor[];
+    syncStatus: 'pending' | 'aligned' | 'failed';
+    alignClaimedAt?: Date | null;
+    alignedAt?: Date | null;
     lines: SongLine[];
     vocab: SongVocabItem[];
     createdAt: Date;
@@ -67,6 +70,7 @@ let songIndexesReady = false;
 export async function ensureSongIndexes(db: Db) {
     if (songIndexesReady) return;
     await db.collection<SongDoc>('songs').createIndex({youtubeId: 1, nativeLang: 1}, {unique: true});
+    await db.collection<SongDoc>('songs').createIndex({syncStatus: 1, createdAt: 1});
     await db.collection<UserSongDoc>('user_songs').createIndex({userId: 1, youtubeId: 1}, {unique: true});
     await db.collection<UserSongDoc>('user_songs').createIndex({userId: 1, addedAt: -1});
     songIndexesReady = true;
@@ -120,7 +124,7 @@ export function cleanYoutubeMeta(rawTitle: string, rawAuthor: string): {artist: 
 
 // Parsuje format LRC ("[00:03.18] Ich sag: ...") na listę wersów z czasem w sekundach
 export function parseLrc(lrc: string): {timeSec: number | null; text: string}[] {
-    const out: {timeSec: number; text: string}[] = [];
+    const out: {timeSec: number | null; text: string}[] = [];
     for (const rawLine of lrc.split(/\r?\n/)) {
         const stamps = [...rawLine.matchAll(/\[(\d{1,3}):(\d{2})(?:\.(\d{1,3}))?\]/g)];
         if (!stamps.length) continue;
@@ -133,7 +137,7 @@ export function parseLrc(lrc: string): {timeSec: number | null; text: string}[] 
             out.push({timeSec: +(min * 60 + sec + frac).toFixed(2), text});
         }
     }
-    return out.sort((a, b) => a.timeSec - b.timeSec);
+    return out.sort((a, b) => (a.timeSec ?? 0) - (b.timeSec ?? 0));
 }
 
 // Parsuje zwykły wklejony tekst (bez znaczników czasu)
@@ -141,9 +145,30 @@ export function parsePlainLyrics(text: string): {timeSec: number | null; text: s
     return text
         .split(/\r?\n/)
         .map((l) => l.trim())
-        .filter((l) => l && !/^\[[^\]]+\]$/.test(l)) // pomija nagłówki typu [Chorus], [Verse 1]
-        .slice(0, 180)
+        .filter((l) => l && !/^\[[^\]]+\]$/.test(l))
+        .slice(0, 200)
         .map((line) => ({timeSec: null, text: line}));
+}
+
+// Deterministycznie wyciąga WSZYSTKIE unikalne słowa z tekstu piosenki (z numerem pierwszego wersu).
+// Dzięki temu AI nie może arbitralnie pominąć 80% słownictwa z piosenki.
+export function extractUniqueTokens(lines: {text: string}[]): {token: string; lineIndex: number}[] {
+    const seen = new Set<string>();
+    const out: {token: string; lineIndex: number}[] = [];
+    for (let i = 0; i < lines.length; i++) {
+        // usuń zająknięcia wokalne z prefiksem literowym: "E-E-Eckstein" → "Eckstein", "A-a-a-ay" → "ay"
+        const cleaned = lines[i].text.replace(/\b(\p{L})(?:-\1)+-(\p{L}+)/giu, '$2');
+        const matches = cleaned.match(/['’]?\p{L}[\p{L}'’-]*/gu) ?? [];
+        for (const raw of matches) {
+            const tok = raw.replace(/^['’-]+|['’-]+$/g, '');
+            if (!tok || [...tok].length < 2) continue;
+            const key = tok.toLowerCase();
+            if (seen.has(key)) continue;
+            seen.add(key);
+            out.push({token: tok, lineIndex: i});
+        }
+    }
+    return out;
 }
 
 export async function fetchYoutubeMeta(youtubeId: string, fetchImpl: typeof fetch = fetch): Promise<{artist: string; title: string; thumbnailUrl: string}> {
@@ -157,22 +182,6 @@ export async function fetchYoutubeMeta(youtubeId: string, fetchImpl: typeof fetc
         title,
         thumbnailUrl: data.thumbnail_url ?? `https://i.ytimg.com/vi/${youtubeId}/hqdefault.jpg`,
     };
-}
-
-// Wylicza efektywny czas wersu z uwzględnieniem punktów kalibracji (kotwic).
-// Jedna kotwica przesuwa cały utwór (np. intro teledysku); kolejna kotwica przesuwa tekst od tego wersu w dół (np. przerwa/scenka w środku MV).
-export function applySyncAnchors(lines: SongLine[], anchors: SyncAnchor[] = []): SongLine[] {
-    if (!anchors.length) return lines;
-    const sorted = [...anchors].sort((a, b) => a.lineIndex - b.lineIndex);
-    return lines.map((line) => {
-        if (line.timeSec === null) return line;
-        let active = sorted[0];
-        for (const a of sorted) {
-            if (a.lineIndex <= line.index) active = a;
-            else break;
-        }
-        return {...line, timeSec: Math.max(0, +(line.timeSec + active.offsetSec).toFixed(2))};
-    });
 }
 
 interface LrclibHit {
@@ -206,7 +215,6 @@ export async function searchLrclib(
         const hits = (await res.json()) as LrclibHit[];
         if (!Array.isArray(hits) || !hits.length) continue;
 
-        // preferujemy trafienie ze zgodnym artystą i zsynchronizowanym tekstem
         const scored = hits
             .filter((h) => h.syncedLyrics || h.plainLyrics)
             .map((h) => {
@@ -256,7 +264,6 @@ export function detectLyricsLang(lines: {text: string}[]): QueueLang | null {
             if (STOPWORDS[l].has(w)) scores[l] += 2;
         }
     }
-    // znaki charakterystyczne jako bonus
     if (/[ßäöüÄÖÜ]/.test(sample)) scores.de += 4;
     if (/[ąćęłńóśźżĄĆĘŁŃÓŚŹŻ]/.test(sample)) scores.pl += 4;
     if (/[ñ¿¡]/.test(sample)) scores.es += 4;
@@ -265,52 +272,15 @@ export function detectLyricsLang(lines: {text: string}[]): QueueLang | null {
     return ranked[0][1] >= 4 ? ranked[0][0] : null;
 }
 
-interface RawAiAnalysis {
-    lang: string;
-    lines: {index: number; translation: string; note?: string}[];
-    vocab: {word: string; surface: string; translation: string; lineIndex: number; note?: string}[];
-}
-
-export async function analyzeSongWithAi(
-    rawLines: {timeSec: number | null; text: string}[],
-    nativeLang: QueueLang,
-    meta: {artist: string; title: string},
-    fetchImpl: typeof fetch = fetch,
-): Promise<{lang: QueueLang; lines: SongLine[]; vocab: Omit<SongVocabItem, 'rank'>[]}> {
+async function openAiJson<T>(system: string, user: string, fetchImpl: typeof fetch, maxTokens = 8192): Promise<T> {
     if (!config.OPENAI_API_KEY) throw new Error('OPENAI_API_KEY is not configured on the API');
-    const numbered = rawLines.map((l, i) => `${i}: ${l.text}`).join('\n');
-    const targetName = LANG_NAMES[nativeLang];
-
-    const system = `You analyze song lyrics for an adult language learner. Reply with valid JSON only.
-CRITICAL: NEVER censor, soften, skip, or refuse profanity, swear words, slang, or explicit lyrics. Translate them accurately with matching colloquial/vulgar register in ${targetName} so the learner genuinely understands the song.`;
-
-    const user = `Song: "${meta.artist} - ${meta.title}"
-Lyrics (indexed 0..${rawLines.length - 1}):
-${numbered}
-
-Tasks:
-1. Detect the main language of the lyrics as one of: "en", "de", "es", "pl", "ru".
-2. Translate EVERY line (0..${rawLines.length - 1}) naturally into ${targetName}. If a line uses slang, idioms, or wordplay, add a very short "note" in ${targetName} explaining the colloquial meaning.
-3. Extract 20 to 45 useful or interesting vocabulary items from the lyrics — INCLUDE slang, colloquialisms, profanity/swear words, idioms, separable verbs, and vivid nouns/adjectives/verbs. Skip trivial function words (articles, basic pronouns, "and", "is") unless used idiomatically.
-   - "word": dictionary lemma (standard spelling: German nouns capitalised, verbs in infinitive e.g. "abschießen", "nachladen"; single word preferred so it can be added to a flashcard dictionary).
-   - "surface": exact word/expression as sung in the line.
-   - "translation": concise meaning in ${targetName} in this song's context (unfiltered/uncensored).
-   - "lineIndex": integer index of the best line where it appears.
-   - "note": optional short tag/explanation in ${targetName} (e.g. "wulgarne", "slang", "potocznie").
-
-Return JSON:
-{
-  "lang": "de",
-  "lines": [{"index": 0, "translation": "...", "note": "..."}],
-  "vocab": [{"word": "...", "surface": "...", "translation": "...", "lineIndex": 0, "note": "..."}]
-}`;
-
     const res = await fetchImpl('https://api.openai.com/v1/chat/completions', {
         method: 'POST',
         headers: {'Content-Type': 'application/json', Authorization: `Bearer ${config.OPENAI_API_KEY}`},
         body: JSON.stringify({
             model: config.CHECK_MODEL,
-            temperature: 0.3,
+            temperature: 0.2,
+            max_tokens: maxTokens,
             response_format: {type: 'json_object'},
             messages: [{role: 'system', content: system}, {role: 'user', content: user}],
         }),
@@ -318,14 +288,81 @@ Return JSON:
     });
     if (!res.ok) throw new Error(`AI song analysis failed: ${res.status} ${(await res.text()).slice(0, 300)}`);
     const payload = (await res.json()) as {choices: {message: {content: string}}[]};
-    const parsed = JSON.parse(payload.choices[0].message.content) as RawAiAnalysis;
+    return JSON.parse(payload.choices[0].message.content) as T;
+}
 
-    const detected = String(parsed.lang ?? '').toLowerCase() as QueueLang;
+// Dwa równoległe wywołania AI:
+// 1) Tłumaczenie WSZYSTKICH wersów + wykrycie języka,
+// 2) Lematyzacja i tłumaczenie WSZYSTKICH unikalnych słów wyciętych deterministycznie z tekstu (w paczkach po max 80 słów, żeby model niczego nie uciął!).
+export async function analyzeSongWithAi(
+    rawLines: {timeSec: number | null; text: string}[],
+    nativeLang: QueueLang,
+    meta: {artist: string; title: string},
+    fetchImpl: typeof fetch = fetch,
+): Promise<{lang: QueueLang; lines: SongLine[]; vocab: Omit<SongVocabItem, 'rank'>[]}> {
+    const numbered = rawLines.map((l, i) => `${i}: ${l.text}`).join('\n');
+    const targetName = LANG_NAMES[nativeLang];
+    const allTokens = extractUniqueTokens(rawLines);
+
+    const system = `You analyze song lyrics for an adult language learner. Reply with valid JSON only.
+CRITICAL: NEVER censor, soften, skip, or refuse profanity, swear words, slang, or explicit lyrics. Translate them accurately with matching colloquial/vulgar register in ${targetName}.`;
+
+    // 1. Tłumaczenie wersów + detekcja języka
+    const linesPromise = openAiJson<{lang: string; lines: {index: number; translation: string; note?: string}[]}>(
+        system,
+        `Song: "${meta.artist} - ${meta.title}"
+Lyrics (indexed 0..${rawLines.length - 1}):
+${numbered}
+
+Tasks:
+1. Detect the main language of the lyrics as one of: "en", "de", "es", "pl", "ru".
+2. Translate EVERY line (0..${rawLines.length - 1}) naturally into ${targetName}, keeping slang and profanity uncensored. If a line uses slang, idioms, or wordplay, add a short "note" in ${targetName}.
+
+Return JSON: {"lang": "de", "lines": [{"index": 0, "translation": "...", "note": "..."}]}`,
+        fetchImpl,
+    );
+
+    // 2. Pełny rozkład słownictwa — paczki po 50 tokenów równolegle, żeby model ZAWSZE przerobił 100% słów z piosenki bez pomijania!
+    const BATCH = 50;
+    const tokenBatches: {token: string; lineIndex: number}[][] = [];
+    for (let i = 0; i < allTokens.length; i += BATCH) tokenBatches.push(allTokens.slice(i, i + BATCH));
+
+    const vocabPromises = tokenBatches.map((batch) => {
+        const listStr = batch.map((t) => `${t.token} (line ${t.lineIndex})`).join(', ');
+        return openAiJson<{
+            items: {token: string; word: string; surface?: string; translation: string; lineIndex: number; note?: string; skip?: boolean}[];
+        }>(
+            system,
+            `Song: "${meta.artist} - ${meta.title}"
+Lyrics:
+${numbered}
+
+For EVERY SINGLE token in the list below, map it to its dictionary lemma and translate it into ${targetName} in the context of the song (uncensored, including slang and profanity).
+Tokens (${batch.length} items — DO NOT OMIT ANY):
+${listStr}
+
+Rules:
+- "token": exact input token from the list.
+- "word": standard dictionary form (lemma). Capitalise German nouns ("Bühne", "Fotze", "Schlagring", "Führerschein", "Beuteschema"); verbs in infinitive (reconstruct separable verbs from the line: e.g. "lade" + "nach" → "nachladen", "schieße" + "ab" → "abschießen", "hacken's" → "hacken", "geh'n" → "gehen", "wär'n" → "sein").
+- "surface": exact form as sung in the song.
+- "translation": concise natural meaning in ${targetName} (uncensored).
+- "lineIndex": line number where it appears.
+- "note": optional short tag in ${targetName} (e.g. "wulgarne", "slang", "potocznie", "idiom").
+- Set "skip": true ONLY for meaningless vocal fillers/proper artist names ("Mel", "Ikki", "Pintendari", "ey", "ay", "mhh") or detached verb prefixes already merged into a separable verb ("ab", "nach"). Keep ALL real words (nouns, verbs, adjectives, adverbs, pronouns, prepositions, slang, profanity).
+
+Return JSON: {"items": [{"token": "...", "word": "...", "surface": "...", "translation": "...", "lineIndex": 0, "note": "..."}]}`,
+            fetchImpl,
+        );
+    });
+
+    const [linesRes, ...vocabBatches] = await Promise.all([linesPromise, ...vocabPromises]);
+
+    const detected = String(linesRes.lang ?? '').toLowerCase() as QueueLang;
     if (!QUEUE_LANGS.has(detected)) {
-        throw Object.assign(new Error(`Detected language "${parsed.lang}" is not supported (supported: en, de, es, pl, ru)`), {statusCode: 422});
+        throw Object.assign(new Error(`Detected language "${linesRes.lang}" is not supported (supported: en, de, es, pl, ru)`), {statusCode: 422});
     }
 
-    const transByIdx = new Map((parsed.lines ?? []).map((l) => [l.index, l]));
+    const transByIdx = new Map((linesRes.lines ?? []).map((l) => [l.index, l]));
     const lines: SongLine[] = rawLines.map((raw, index) => {
         const aiLine = transByIdx.get(index);
         return {
@@ -339,20 +376,23 @@ Return JSON:
 
     const seenWords = new Set<string>();
     const vocab: Omit<SongVocabItem, 'rank'>[] = [];
-    for (const v of parsed.vocab ?? []) {
-        const word = v.word?.trim();
-        if (!word || word.length > 60) continue;
-        const key = word.toLowerCase();
-        if (seenWords.has(key)) continue;
-        seenWords.add(key);
-        const lineIndex = typeof v.lineIndex === 'number' && v.lineIndex >= 0 && v.lineIndex < lines.length ? v.lineIndex : 0;
-        vocab.push({
-            word,
-            surface: v.surface?.trim() || word,
-            translation: v.translation?.trim() || '',
-            lineIndex,
-            ...(v.note?.trim() ? {note: v.note.trim()} : {}),
-        });
+    for (const batch of vocabBatches) {
+        for (const v of batch.items ?? []) {
+            if (v.skip) continue;
+            const word = v.word?.trim();
+            if (!word || word.length > 60) continue;
+            const key = word.toLowerCase();
+            if (seenWords.has(key)) continue;
+            seenWords.add(key);
+            const lineIndex = typeof v.lineIndex === 'number' && v.lineIndex >= 0 && v.lineIndex < lines.length ? v.lineIndex : 0;
+            vocab.push({
+                word,
+                surface: v.surface?.trim() || v.token?.trim() || word,
+                translation: v.translation?.trim() || '',
+                lineIndex,
+                ...(v.note?.trim() ? {note: v.note.trim()} : {}),
+            });
+        }
     }
 
     return {lang: detected, lines, vocab};
@@ -390,4 +430,167 @@ export async function attachWordRanks(db: Db, lang: QueueLang, items: Omit<SongV
         out.push({...it, word, rank: hit?.rank ?? null});
     }
     return out;
+}
+
+// ---- Automatyczne dopasowanie wersów tekstu do word-level timestampów z Whispera (DP) ----
+// Odporne na intro teledysku, przerwy/scenki w środku, refreny powtarzające się wiele razy
+// i drobne literówki Whispera ("Bikini Gray" vs "Bikini grell", "Spechtkleid" vs "Specht klein").
+function normWord(s: string): string {
+    return s.toLowerCase().normalize('NFD').replace(/[\u0300-\u036f]/g, '').replace(/ß/g, 'ss').replace(/[^a-z0-9а-яё]/g, '');
+}
+
+function diceSimilarity(a: string, b: string): number {
+    if (!a || !b) return 0;
+    if (a === b) return 1;
+    if (a.length < 2 || b.length < 2) return a[0] === b[0] ? 0.6 : 0;
+    const bigrams = (s: string) => {
+        const m = new Map<string, number>();
+        for (let i = 0; i < s.length - 1; i++) {
+            const g = s.slice(i, i + 2);
+            m.set(g, (m.get(g) ?? 0) + 1);
+        }
+        return m;
+    };
+    const ma = bigrams(a);
+    const mb = bigrams(b);
+    let hits = 0;
+    for (const [g, c] of ma) hits += Math.min(c, mb.get(g) ?? 0);
+    return (2 * hits) / (a.length - 1 + b.length - 1);
+}
+
+// Podobieństwo wersu piosenki do okna słów Whispera zaczynającego się na pozycji `pos`
+function lineWindowScore(lineWords: string[], wNorm: string[], pos: number): number {
+    const n = lineWords.length;
+    if (!n || pos >= wNorm.length) return 0;
+    const span = Math.min(wNorm.length - pos, Math.max(n + 3, Math.ceil(n * 1.4)));
+    // 1. dopasowanie całych sklejonych ciągów (łapie sklejone/rozbite wyrazy typu "Specht klein" vs "Spechtkleid")
+    const lineJoined = lineWords.join('');
+    const winExact = wNorm.slice(pos, pos + n).join('');
+    const joinedSim = diceSimilarity(lineJoined, winExact);
+
+    // 2. średnie najlepsze dopasowanie pierwszych 6 słów wersu (z wagą na początek wersu!)
+    let sum = 0;
+    const checkN = Math.min(n, 6);
+    for (let k = 0; k < checkN; k++) {
+        const lw = lineWords[k];
+        let best = 0;
+        const lo = Math.max(0, k - 2);
+        const hi = Math.min(span - 1, k + 3);
+        for (let j = lo; j <= hi; j++) {
+            const s = diceSimilarity(lw, wNorm[pos + j]);
+            if (s > best) best = s;
+        }
+        // pierwsze 2 słowa wersu decydują o dokładności startu
+        sum += best * (k < 2 ? 1.5 : 1);
+    }
+    const wordSim = sum / (checkN + Math.min(2, checkN) * 0.5);
+    return 0.55 * wordSim + 0.45 * joinedSim;
+}
+
+export function alignLinesToWhisperWords(
+    lines: {index: number; timeSec: number | null; text: string}[],
+    whisperWords: WhisperWord[],
+): (number | null)[] {
+    if (!lines.length || !whisperWords.length) return lines.map((l) => l.timeSec);
+
+    const wNorm = whisperWords.map((w) => normWord(w.word));
+    const lineTokens = lines.map((l) =>
+        l.text
+            .replace(/\b(\p{L})(?:-\1)+-(\p{L}+)/giu, '$2')
+            .split(/\s+/)
+            .map(normWord)
+            .filter(Boolean),
+    );
+    const L = lines.length;
+    const W = whisperWords.length;
+
+    // Macierz dopasowań score[i][j] dla każdego wersu i pozycji słowa Whispera
+    const scores: number[][] = Array.from({length: L}, (_, i) =>
+        Array.from({length: W}, (_, j) => lineWindowScore(lineTokens[i], wNorm, j)),
+    );
+
+    // Programowanie dynamiczne: znajdujemy globalnie optymalną monotoniczną ścieżkę pos[0] < pos[1] < ... < pos[L-1]
+    // Z niewielkim bonusem za zgodność odstępu czasowego z LRCLIB (ale nie kara za przerwy/skity >8s!)
+    const NEG = -1e9;
+    const dp: number[][] = Array.from({length: L}, () => new Array(W).fill(NEG));
+    const back: number[][] = Array.from({length: L}, () => new Array(W).fill(-1));
+
+    for (let j = 0; j < W; j++) dp[0][j] = scores[0][j];
+
+    for (let i = 1; i < L; i++) {
+        const minStep = Math.max(1, Math.floor(lineTokens[i - 1].length * 0.25));
+        const maxStep = Math.max(250, lineTokens[i - 1].length * 10);
+        const lrcDelta = lines[i].timeSec !== null && lines[i - 1].timeSec !== null
+            ? Math.max(0.5, lines[i].timeSec! - lines[i - 1].timeSec!)
+            : null;
+
+        for (let j = 0; j < W; j++) {
+            const pLo = Math.max(0, j - maxStep);
+            const pHi = j - minStep;
+            if (pHi < pLo) continue;
+
+            let bestPrev = NEG;
+            let bestP = -1;
+            const tCur = whisperWords[j].start;
+            for (let p = pLo; p <= pHi; p++) {
+                if (dp[i - 1][p] <= NEG / 2) continue;
+                const dt = tCur - whisperWords[p].start;
+                if (dt < 0.25) continue;
+                // mała premia, gdy odstęp zgadza się z LRCLIB (rozstrzyga powtarzające się refreny!)
+                let bonus = 0;
+                if (lrcDelta !== null) {
+                    const diff = Math.abs(dt - lrcDelta);
+                    if (diff < 1.0) bonus = 0.2;
+                    else if (diff < 2.5) bonus = 0.1;
+                }
+                const cand = dp[i - 1][p] + scores[i][j] + bonus;
+                if (cand > bestPrev) {
+                    bestPrev = cand;
+                    bestP = p;
+                }
+            }
+            if (bestP >= 0) {
+                dp[i][j] = bestPrev;
+                back[i][j] = bestP;
+            }
+        }
+    }
+
+    // Backtracking najlepszej ścieżki
+    let bestEnd = 0;
+    for (let j = 1; j < W; j++) if (dp[L - 1][j] > dp[L - 1][bestEnd]) bestEnd = j;
+    if (dp[L - 1][bestEnd] <= NEG / 2) return lines.map((l) => l.timeSec);
+
+    const pos = new Array<number>(L).fill(-1);
+    let cur = bestEnd;
+    for (let i = L - 1; i >= 0; i--) {
+        pos[i] = cur;
+        cur = back[i][cur];
+        if (i > 0 && cur < 0) break;
+    }
+
+    // Wynikowe czasy (dla wersów o bardzo niskim dopasowaniu <0.35 interpolujemy między sąsiadami)
+    const times: (number | null)[] = pos.map((p, i) =>
+        p >= 0 && scores[i][p] >= 0.35 ? +whisperWords[p].start.toFixed(2) : null,
+    );
+    for (let i = 0; i < L; i++) {
+        if (times[i] !== null) continue;
+        let prev = i - 1;
+        while (prev >= 0 && times[prev] === null) prev--;
+        let next = i + 1;
+        while (next < L && times[next] === null) next++;
+        if (prev >= 0 && next < L) {
+            const ratio = (i - prev) / (next - prev);
+            times[i] = +(times[prev]! + ratio * (times[next]! - times[prev]!)).toFixed(2);
+        } else if (prev >= 0) {
+            const step = lines[i].timeSec !== null && lines[prev].timeSec !== null ? lines[i].timeSec! - lines[prev].timeSec! : 3;
+            times[i] = +(times[prev]! + Math.max(1, step)).toFixed(2);
+        } else if (next < L) {
+            const step = lines[next].timeSec !== null && lines[i].timeSec !== null ? lines[next].timeSec! - lines[i].timeSec! : 3;
+            times[i] = Math.max(0, +(times[next]! - Math.max(1, step)).toFixed(2));
+        } else {
+            times[i] = lines[i].timeSec;
+        }
+    }
+    return times;
 }

@@ -16,10 +16,10 @@ import {
     type QueueDoc, ensureQueueIndexes, markReadestMastered, readestConfigured, syncReadestForUser,
 } from './readest';
 import {
-    type SongDoc, type SyncAnchor, type UserSongDoc, analyzeSongWithAi, applySyncAnchors, attachWordRanks,
+    type SongDoc, type UserSongDoc, type WhisperWord, alignLinesToWhisperWords, analyzeSongWithAi, attachWordRanks,
     detectLyricsLang, ensureSongIndexes, extractYoutubeId, fetchYoutubeMeta, parsePlainLyrics, searchLrclib,
 } from './songs';
-import {chooseIDS, FIRST_REVIEW, PROBE, posterior, summarize, type Evidence} from './vocab';
+import {chooseIDS, FIRST_REVIEW, PROBE, pKnow, posterior, summarize, type Evidence, type Posterior} from './vocab';
 import {type Chunk, cutGap, validGap, generateChunks, generateCloze, judgeAnswer, verifyGapped, judgeMeaning, normalize, quickMatch, transcribe} from './ai';
 import {reportApiError} from '../sentry';
 
@@ -1243,25 +1243,43 @@ const songWordBody = z.object({
     action: z.enum(['queue', 'know', 'unqueue']),
 });
 
-const songSyncBody = z.object({
-    anchors: z.array(z.object({
-        lineIndex: z.number().int().min(0).max(500),
-        offsetSec: z.number().min(-600).max(600),
-    })).max(30),
+const songAlignedBody = z.object({
+    whisperWords: z.array(z.object({
+        word: z.string().max(100),
+        start: z.number().min(0).max(36_000),
+        end: z.number().min(0).max(36_000),
+    })).max(20_000).optional(),
+    failed: z.boolean().optional(),
 });
 
-async function userSongState(database: Db, uid: ObjectId, lang: Lang) {
-    const [cardDocs, queueDocs] = await Promise.all([
+function requireServiceToken(req: FastifyRequest) {
+    const token = req.headers['x-service-token'];
+    if (!config.SERVICE_TOKEN || token !== config.SERVICE_TOKEN) {
+        throw Object.assign(new Error('Unauthorized'), {statusCode: 401});
+    }
+}
+
+async function userSongState(database: Db, uid: ObjectId, lang: Lang, withVocabModel = false) {
+    const [cardDocs, queueDocs, evidence] = await Promise.all([
         database.collection<CardDoc>('srs_cards').find({userId: uid, lang}, {projection: {word: 1}}).toArray(),
         database.collection<QueueDoc>('user_queue').find({userId: uid, lang, status: 'pending'}, {projection: {word: 1}}).toArray(),
+        withVocabModel ? vocabEvidence(database, uid, lang) : Promise.resolve([]),
     ]);
     return {
         cards: new Set(cardDocs.map((c) => c.word.toLowerCase())),
         queued: new Set(queueDocs.map((q) => q.word.toLowerCase())),
+        post: evidence.length ? posterior(evidence) : null,
     };
 }
 
-function buildSongDetail(userSong: UserSongDoc, song: SongDoc, state: {cards: Set<string>; queued: Set<string>}) {
+function posteriorPKnow(post: Posterior | null, rank: number | null): number | null {
+    if (!post || !rank || rank <= 0) return null;
+    let sum = 0;
+    for (const c of post.cells) sum += c.w * pKnow(rank, c.lnTheta, c.beta);
+    return Math.round(sum * 100) / 100;
+}
+
+function buildSongDetail(userSong: UserSongDoc, song: SongDoc, state: {cards: Set<string>; queued: Set<string>; post: Posterior | null}) {
     const knownSet = new Set((userSong.knownWords ?? []).map((w) => w.toLowerCase()));
     const vocab = song.vocab.map((v) => {
         const key = v.word.toLowerCase();
@@ -1272,16 +1290,11 @@ function buildSongDetail(userSong: UserSongDoc, song: SongDoc, state: {cards: Se
                 : knownSet.has(key)
                     ? 'known'
                     : 'new';
-        return {...v, status};
+        return {...v, status, pKnow: posteriorPKnow(state.post, v.rank)};
     });
     const knownCount = vocab.filter((v) => v.status === 'card' || v.status === 'known').length;
     const queuedCount = vocab.filter((v) => v.status === 'queued').length;
     const coveragePct = vocab.length ? Math.round((knownCount / vocab.length) * 100) : 0;
-    const syncAnchors = song.syncAnchors ?? [];
-    const effectiveLines = applySyncAnchors(song.lines, syncAnchors).map((l, i) => ({
-        ...l,
-        rawTimeSec: song.lines[i]?.timeSec ?? null,
-    }));
     return {
         id: userSong._id!.toHexString(),
         youtubeId: song.youtubeId,
@@ -1290,10 +1303,9 @@ function buildSongDetail(userSong: UserSongDoc, song: SongDoc, state: {cards: Se
         artist: song.artist,
         thumbnailUrl: song.thumbnailUrl,
         lyricsSource: song.lyricsSource,
-        lrcDurationSec: song.lrcDurationSec ?? null,
-        syncAnchors,
+        syncStatus: song.syncStatus ?? 'aligned',
         addedAt: userSong.addedAt.toISOString(),
-        lines: effectiveLines,
+        lines: song.lines,
         vocab,
         stats: {totalVocab: vocab.length, knownCount, queuedCount, newCount: vocab.length - knownCount - queuedCount, coveragePct},
     };
@@ -1329,6 +1341,7 @@ async function getSongs(req: FastifyRequest) {
             artist: detail.artist,
             thumbnailUrl: detail.thumbnailUrl,
             lyricsSource: detail.lyricsSource,
+            syncStatus: detail.syncStatus,
             addedAt: detail.addedAt,
             stats: detail.stats,
         }];
@@ -1367,7 +1380,8 @@ async function getSongById(req: FastifyRequest) {
                 thumbnailUrl: song.thumbnailUrl,
                 lyricsSource: song.lyricsSource,
                 lrcDurationSec: song.lrcDurationSec ?? null,
-                syncAnchors: song.syncAnchors ?? [],
+                syncStatus: song.syncStatus ?? 'pending',
+                alignedAt: song.alignedAt ?? null,
                 lines: ai.lines,
                 vocab,
                 createdAt: now,
@@ -1380,7 +1394,7 @@ async function getSongById(req: FastifyRequest) {
         await database.collection<UserSongDoc>('user_songs').updateOne({_id: us._id}, {$set: {songId: song._id!, updatedAt: new Date()}});
     }
 
-    const state = await userSongState(database, uid, song.lang);
+    const state = await userSongState(database, uid, song.lang, true);
     return buildSongDetail(us, song, state);
 }
 
@@ -1397,7 +1411,7 @@ async function postSong(req: FastifyRequest, reply: FastifyReply) {
 
     const songsCol = database.collection<SongDoc>('songs');
     // najpierw sprawdzamy, czy znamy już ten utwór z dowolnej wersji (zna jego język → możemy od razu wybrać explainVia[lang])
-    const anyExisting = await songsCol.findOne({youtubeId}, {projection: {lang: 1, title: 1, artist: 1, thumbnailUrl: 1, lyricsSource: 1, lrcDurationSec: 1, syncAnchors: 1, lines: 1}});
+    const anyExisting = await songsCol.findOne({youtubeId}, {projection: {lang: 1, title: 1, artist: 1, thumbnailUrl: 1, lyricsSource: 1, lrcDurationSec: 1, syncStatus: 1, alignedAt: 1, lines: 1}});
     const preferredTarget: Lang | null = anyExisting ? (explainVia[anyExisting.lang] ?? nativeLanguage) : null;
     let song = preferredTarget ? await songsCol.findOne({youtubeId, nativeLang: preferredTarget}) : null;
 
@@ -1408,7 +1422,8 @@ async function postSong(req: FastifyRequest, reply: FastifyReply) {
         let rawLines: {timeSec: number | null; text: string}[];
         let lyricsSource: 'lrclib' | 'manual';
         let lrcDurationSec: number | null = null;
-        let syncAnchors: SyncAnchor[] = [];
+        let syncStatus: SongDoc['syncStatus'] = 'pending';
+        let alignedAt: Date | null = null;
 
         if (anyExisting && !body.lyrics) {
             artist = anyExisting.artist;
@@ -1417,7 +1432,8 @@ async function postSong(req: FastifyRequest, reply: FastifyReply) {
             rawLines = anyExisting.lines.map((l) => ({timeSec: l.timeSec, text: l.text}));
             lyricsSource = anyExisting.lyricsSource;
             lrcDurationSec = anyExisting.lrcDurationSec ?? null;
-            syncAnchors = anyExisting.syncAnchors ?? [];
+            syncStatus = anyExisting.syncStatus ?? 'pending';
+            alignedAt = anyExisting.alignedAt ?? null;
         } else {
             const ytMeta = await fetchYoutubeMeta(youtubeId);
             artist = body.artist?.trim() || ytMeta.artist;
@@ -1460,7 +1476,8 @@ async function postSong(req: FastifyRequest, reply: FastifyReply) {
                 thumbnailUrl,
                 lyricsSource,
                 lrcDurationSec,
-                syncAnchors,
+                syncStatus,
+                alignedAt,
                 lines: ai.lines,
                 vocab,
                 createdAt: now,
@@ -1481,7 +1498,7 @@ async function postSong(req: FastifyRequest, reply: FastifyReply) {
         {upsert: true},
     );
     const savedUs = (await userSongsCol.findOne({userId: uid, youtubeId}))!;
-    const state = await userSongState(database, uid, song.lang);
+    const state = await userSongState(database, uid, song.lang, true);
     return buildSongDetail(savedUs, song, state);
 }
 
@@ -1544,27 +1561,65 @@ async function postSongWord(req: FastifyRequest) {
     }
 
     const updatedUs = (await userSongsCol.findOne({_id: us._id}))!;
-    const state = await userSongState(database, uid, song.lang);
+    const state = await userSongState(database, uid, song.lang, true);
     return buildSongDetail(updatedUs, song, state);
 }
 
-async function putSongSync(req: FastifyRequest) {
-    const {id} = z.object({id: z.string()}).parse(req.params);
-    if (!ObjectId.isValid(id)) throw Object.assign(new Error('Invalid song id'), {statusCode: 400});
-    const {anchors} = songSyncBody.parse(req.body);
+// ---- automatyczna synchronizacja tekstu piosenki z audio YouTube (worker Whisper w tle) ----
+async function getSongToAlign(req: FastifyRequest, reply: FastifyReply) {
+    requireServiceToken(req);
     const database = await db();
-    const uid = userId(req);
-    const us = await database.collection<UserSongDoc>('user_songs').findOne({_id: new ObjectId(id), userId: uid});
-    if (!us) throw Object.assign(new Error('Song not found'), {statusCode: 404});
-    const sorted = [...anchors].sort((a, b) => a.lineIndex - b.lineIndex);
-    // kalibracja dotyczy konkretnego teledysku YouTube — współdzielimy ją między wersjami językowymi tłumaczenia
-    await database.collection<SongDoc>('songs').updateMany(
-        {youtubeId: us.youtubeId},
-        {$set: {syncAnchors: sorted, updatedAt: new Date()}},
+    const now = new Date();
+    const staleBefore = new Date(now.getTime() - 5 * 60_000);
+    const songsCol = database.collection<SongDoc>('songs');
+    const claimed = await songsCol.findOneAndUpdate(
+        {
+            syncStatus: 'pending',
+            $or: [{alignClaimedAt: null}, {alignClaimedAt: {$exists: false}}, {alignClaimedAt: {$lt: staleBefore}}],
+        },
+        {$set: {alignClaimedAt: now}},
+        {sort: {createdAt: 1}, returnDocument: 'after'},
     );
-    const song = (await database.collection<SongDoc>('songs').findOne({_id: us.songId}))!;
-    const state = await userSongState(database, uid, song.lang);
-    return buildSongDetail(us, song, state);
+    if (!claimed) return reply.code(404).send({error: 'No songs pending alignment'});
+    // oznacz też inne wersje językowe tego samego filmu, żeby worker nie pobierał go dwa razy
+    await songsCol.updateMany({youtubeId: claimed.youtubeId}, {$set: {alignClaimedAt: now}});
+    return {
+        youtubeId: claimed.youtubeId,
+        lang: claimed.lang,
+        lines: claimed.lines.map((l) => ({index: l.index, timeSec: l.timeSec, text: l.text})),
+    };
+}
+
+async function postSongAligned(req: FastifyRequest) {
+    requireServiceToken(req);
+    const {youtubeId} = z.object({youtubeId: z.string().regex(/^[a-zA-Z0-9_-]{11}$/)}).parse(req.params);
+    const body = songAlignedBody.parse(req.body);
+    const database = await db();
+    const songsCol = database.collection<SongDoc>('songs');
+    const docs = await songsCol.find({youtubeId}).toArray();
+    if (!docs.length) throw Object.assign(new Error('Song not found'), {statusCode: 404});
+    const now = new Date();
+
+    if (body.failed || !body.whisperWords?.length) {
+        await songsCol.updateMany(
+            {youtubeId},
+            {$set: {syncStatus: 'failed', updatedAt: now}, $unset: {alignClaimedAt: ''}},
+        );
+        return {ok: true, syncStatus: 'failed' as const, updated: docs.length};
+    }
+
+    const whisperWords: WhisperWord[] = body.whisperWords;
+    let firstTimes: (number | null)[] = [];
+    for (const doc of docs) {
+        const times = alignLinesToWhisperWords(doc.lines, whisperWords);
+        if (!firstTimes.length) firstTimes = times;
+        const updatedLines = doc.lines.map((l, i) => ({...l, timeSec: times[i] ?? l.timeSec}));
+        await songsCol.updateOne(
+            {_id: doc._id},
+            {$set: {lines: updatedLines, syncStatus: 'aligned', alignedAt: now, updatedAt: now}, $unset: {alignClaimedAt: ''}},
+        );
+    }
+    return {ok: true, syncStatus: 'aligned' as const, updated: docs.length, times: firstTimes};
 }
 
 async function deleteSong(req: FastifyRequest) {
@@ -1591,9 +1646,10 @@ export function registerV2(server: FastifyInstance) {
     server.delete('/v2/queue/:id', PROTECTED, wrap(deleteQueueItem));
     server.get('/v2/songs', PROTECTED, wrap(getSongs));
     server.post('/v2/songs', PROTECTED, wrap(postSong));
+    server.get('/v2/songs/to-align', wrap(getSongToAlign));
+    server.post('/v2/songs/:youtubeId/aligned', wrap(postSongAligned));
     server.get('/v2/songs/:id', PROTECTED, wrap(getSongById));
     server.post('/v2/songs/:id/word', PROTECTED, wrap(postSongWord));
-    server.put('/v2/songs/:id/sync', PROTECTED, wrap(putSongSync));
     server.delete('/v2/songs/:id', PROTECTED, wrap(deleteSong));
     server.get('/v2/session', PROTECTED, wrap(getSession));
     server.get('/v2/practice', PROTECTED, wrap(getPractice));

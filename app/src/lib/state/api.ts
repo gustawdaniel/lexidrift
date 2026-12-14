@@ -91,15 +91,9 @@ export interface QueueItem {
 export interface SongLine {
 	index: number;
 	timeSec: number | null;
-	rawTimeSec?: number | null;
 	text: string;
 	translation: string;
 	note?: string;
-}
-
-export interface SyncAnchor {
-	lineIndex: number;
-	offsetSec: number;
 }
 
 export interface SongVocabItem {
@@ -108,6 +102,7 @@ export interface SongVocabItem {
 	translation: string;
 	lineIndex: number;
 	rank: number | null;
+	pKnow?: number | null;
 	note?: string;
 	status: 'card' | 'queued' | 'known' | 'new';
 }
@@ -128,13 +123,12 @@ export interface SongSummary {
 	artist: string;
 	thumbnailUrl: string;
 	lyricsSource: 'lrclib' | 'manual';
+	syncStatus?: 'pending' | 'aligned' | 'failed';
 	addedAt: string;
 	stats: SongStats;
 }
 
 export interface SongDetail extends SongSummary {
-	lrcDurationSec?: number | null;
-	syncAnchors?: SyncAnchor[];
 	lines: SongLine[];
 	vocab: SongVocabItem[];
 }

@@ -12,6 +12,7 @@ process.env.S3_SECRET_ACCESS_KEY = 'test';
 process.env.S3_ACCESS_KEY_ID = 'test';
 process.env.VIDEO_GENERATOR_API_KEY = 'video-test-key';
 process.env.VIDEO_CONVERTER_LONG_POOLING_SEC = '1';
+process.env.SERVICE_TOKEN = 'service-test-token';
 // żadnych prawdziwych wywołań AI ani lexify w testach
 process.env.OPENAI_API_KEY = '';
 process.env.LEXIFY_URL = 'http://127.0.0.1:9';

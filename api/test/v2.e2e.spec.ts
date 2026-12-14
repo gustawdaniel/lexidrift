@@ -479,6 +479,7 @@ describe('stats log', () => {
             artist: 'Ikkimel',
             thumbnailUrl: 'https://i.ytimg.com/vi/iax855jAlak/hqdefault.jpg',
             lyricsSource: 'lrclib',
+            syncStatus: 'aligned',
             lines: [
                 {index: 0, timeSec: 0.04, text: 'El perro corre por la casa', translation: 'Pies biegnie przez dom'},
                 {index: 1, timeSec: 3.18, text: 'Quiero agua fría', translation: 'Chcę zimnej wody'},
@@ -522,6 +523,66 @@ describe('stats log', () => {
         const del = await app.inject({method: 'DELETE', url: `/v2/songs/${songId}`, headers: auth});
         expect(del.statusCode).toBe(200);
         expect((await app.inject({method: 'GET', url: '/v2/songs', headers: auth})).json().songs).toHaveLength(0);
+    });
+
+    it('aligns pending songs automatically via service-token worker endpoints', async () => {
+        const app = await testApp();
+        const now = new Date();
+        await db.collection('songs').insertOne({
+            youtubeId: 'abcDEF12345',
+            nativeLang: 'pl',
+            lang: 'es',
+            title: 'Test Song',
+            artist: 'Tester',
+            thumbnailUrl: 'https://i.ytimg.com/vi/abcDEF12345/hqdefault.jpg',
+            lyricsSource: 'lrclib',
+            syncStatus: 'pending',
+            lines: [
+                {index: 0, timeSec: 1.0, text: 'El perro corre por la casa', translation: 'Pies biegnie przez dom'},
+                {index: 1, timeSec: 5.0, text: 'Quiero agua fría hoy', translation: 'Chcę zimnej wody dziś'},
+            ],
+            vocab: [],
+            createdAt: now,
+            updatedAt: now,
+        });
+
+        // bez X-Service-Token → 401
+        expect((await app.inject({method: 'GET', url: '/v2/songs/to-align'})).statusCode).toBe(401);
+
+        const svcHeaders = {'x-service-token': 'service-test-token'};
+        const claim = await app.inject({method: 'GET', url: '/v2/songs/to-align', headers: svcHeaders});
+        expect(claim.statusCode).toBe(200);
+        expect(claim.json().youtubeId).toBe('abcDEF12345');
+
+        // drugie pobranie nie zwraca tej samej już pobranej piosenki
+        expect((await app.inject({method: 'GET', url: '/v2/songs/to-align', headers: svcHeaders})).statusCode).toBe(404);
+
+        const submit = await app.inject({
+            method: 'POST',
+            url: '/v2/songs/abcDEF12345/aligned',
+            headers: svcHeaders,
+            payload: {
+                whisperWords: [
+                    {word: 'El', start: 12.2, end: 12.4},
+                    {word: 'perro', start: 12.4, end: 12.8},
+                    {word: 'corre', start: 12.8, end: 13.1},
+                    {word: 'por', start: 13.1, end: 13.3},
+                    {word: 'la', start: 13.3, end: 13.5},
+                    {word: 'casa', start: 13.5, end: 14.0},
+                    {word: 'Quiero', start: 28.5, end: 28.9},
+                    {word: 'agua', start: 28.9, end: 29.3},
+                    {word: 'fría', start: 29.3, end: 29.7},
+                    {word: 'hoy', start: 29.7, end: 30.1},
+                ],
+            },
+        });
+        expect(submit.statusCode).toBe(200);
+        expect(submit.json()).toMatchObject({ok: true, syncStatus: 'aligned', times: [12.2, 28.5]});
+
+        const updated = await db.collection('songs').findOne({youtubeId: 'abcDEF12345'});
+        expect(updated!.syncStatus).toBe('aligned');
+        expect(updated!.lines.map((l: {timeSec: number}) => l.timeSec)).toEqual([12.2, 28.5]);
+        expect(updated!.lines[0].translation).toBe('Pies biegnie przez dom');
     });
 });
 
