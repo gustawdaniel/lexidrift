@@ -18,11 +18,14 @@
 	let creating = $state(false);
 
 	// stan natywnego odtwarzacza <audio>
+	const RATES = [0.9, 1, 1.15, 1.25, 1.35, 1.5] as const;
 	let audioEl = $state<HTMLAudioElement | null>(null);
 	let playing = $state(false);
 	let position = $state(0);
 	let duration = $state(0);
-	let rate = $state(1);
+	let rate = $state<number>(
+		typeof localStorage !== 'undefined' ? Number(localStorage.getItem('ld-listen-rate')) || 1.15 : 1.15
+	);
 
 	const active = $derived(tracks.find((t) => t.id === activeId && t.status === 'ready') ?? null);
 	const hasPending = $derived(tracks.some((t) => t.status === 'pending' || t.status === 'rendering'));
@@ -136,8 +139,10 @@
 		seekTo(position + delta);
 	}
 
-	function cycleRate() {
-		rate = rate === 1 ? 1.15 : rate === 1.15 ? 0.9 : 1;
+	function setRate(next: number) {
+		rate = next;
+		if (audioEl) audioEl.playbackRate = next;
+		if (typeof localStorage !== 'undefined') localStorage.setItem('ld-listen-rate', String(next));
 	}
 
 	async function createMix(e: SubmitEvent) {
@@ -236,12 +241,18 @@
 			bind:this={audioEl}
 			src={active.audioUrl}
 			preload="metadata"
-			onplay={() => (playing = true)}
+			onplay={() => {
+				playing = true;
+				if (audioEl) audioEl.playbackRate = rate;
+			}}
 			onpause={() => (playing = false)}
 			onended={() => (playing = false)}
 			ontimeupdate={() => (position = audioEl?.currentTime ?? 0)}
 			onloadedmetadata={() => {
-				if (audioEl && Number.isFinite(audioEl.duration)) duration = audioEl.duration;
+				if (audioEl) {
+					audioEl.playbackRate = rate;
+					if (Number.isFinite(audioEl.duration)) duration = audioEl.duration;
+				}
 			}}
 		></audio>
 
@@ -309,9 +320,17 @@
 					</button>
 					<button type="button" class="btn px-2.5 font-mono text-xs" onclick={() => seekBy(-15)}>-15s</button>
 					<button type="button" class="btn px-2.5 font-mono text-xs" onclick={() => seekBy(15)}>+15s</button>
-					<button type="button" class="btn px-2.5 font-mono text-xs" onclick={cycleRate} title="Playback speed">
-						{rate}×
-					</button>
+					<div class="flex items-center gap-0.5 rounded-lg border border-line bg-panel p-0.5" role="group" aria-label="Playback speed">
+						{#each RATES as r (r)}
+							<button
+								type="button"
+								class="cursor-pointer rounded px-1.5 py-0.5 font-mono text-[11px] transition-colors {rate === r ? 'bg-accent text-white' : 'text-muted hover:text-ink'}"
+								onclick={() => setRate(r)}
+							>
+								{r}×
+							</button>
+						{/each}
+					</div>
 					<a
 						href={active.audioUrl}
 						download={`lexidrift-${active.dayKey ?? active.id}.mp3`}

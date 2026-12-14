@@ -446,14 +446,15 @@ function addRiser(L: Float32Array, R: Float32Array, sr: number, tSec: number, du
     let band = 0;
     for (let i = 0; i < len && start + i < L.length; i++) {
         const p = i / len;
-        const cut = 400 * (6000 / 400) ** p;
-        const f = Math.min(0.9, 2 * Math.sin((Math.PI * cut) / sr));
+        // delikatny, nienachalny szum w tle przerwy na przypomnienie (bez ostrego syczenia 4–6 kHz)
+        const cut = 350 * (2400 / 350) ** p;
+        const f = Math.min(0.85, 2 * Math.sin((Math.PI * cut) / sr));
         const x = rnd();
         low += f * band;
-        const high = x - low - 0.45 * band;
+        const high = x - low - 0.9 * band;
         band += f * high;
         const env = p < 0.95 ? (p / 0.95) ** 2 : (1 - p) / 0.05;
-        const s = band * env * 0.14;
+        const s = band * env * 0.032;
         L[start + i] += s;
         R[start + i] += s;
     }
@@ -484,7 +485,7 @@ export function synthesizePcm(
             const t = t0 + q * beat;
             const fullKick = kind === 'full' || kind === 'drop' || (kind === 'intro' && b >= 2) || (kind === 'outro' && b < plan.bars.length - 2);
             if (fullKick) addKick(musicL, musicR, sampleRate, t);
-            if (kind !== 'intro' || b >= 1) addHat(musicL, musicR, sampleRate, t + beat / 2, q % 2 === 1, kind === 'break' ? 0.14 : 0.24, rnd);
+            if (kind !== 'intro' || b >= 1) addHat(musicL, musicR, sampleRate, t + beat / 2, q % 2 === 1, kind === 'break' ? 0.09 : 0.24, rnd);
             if (kind !== 'break') addHat(musicL, musicR, sampleRate, t, false, 0.08, rnd);
             if ((kind === 'drop' || kind === 'full') && (q === 1 || q === 3) && b % 2 === 1) addClap(musicL, musicR, sampleRate, t, rnd);
             if (kind === 'full' || kind === 'drop' || (kind === 'outro' && b < plan.bars.length - 2)) {
