@@ -168,6 +168,14 @@
 
 	<ReadingQueue />
 
+	<div class="flex items-center justify-between gap-3 rounded-xl border border-line bg-panel p-4">
+		<div>
+			<p class="text-sm font-medium">AI Tutor prompt & MCP server</p>
+			<p class="mt-0.5 text-xs text-muted">Export your mistakes for ChatGPT / Claude or create a personal MCP token for <code>api.lexidrift.com/mcp</code>.</p>
+		</div>
+		<a href="/stats/tutor" class="btn shrink-0 text-xs">Open →</a>
+	</div>
+
 	<div class="flex items-center gap-3">
 		<button class="btn-primary" onclick={save} disabled={saving || learning.filter((l) => l !== native).length === 0}>{saving ? 'Saving…' : 'Save'}</button>
 		{#if message}<span class="text-sm {message.ok ? 'text-ok' : 'text-bad'}">{message.text}</span>{/if}

@@ -624,6 +624,62 @@ describe('stats log', () => {
         const after = await app.inject({method: 'GET', url: '/v2/listen/tracks', headers: auth});
         expect(after.json().tracks).toHaveLength(1);
     });
+
+    it('exports AI tutor prompt with confusion pairs and serves authenticated MCP tools/prompts at POST /mcp', async () => {
+        const app = await testApp();
+        const {id: uid, auth} = await seedUser(db, {language: 'pl'});
+        const now = new Date();
+        await db.collection('srs_cards').insertOne({
+            userId: uid, definitionId: defs.get('perro')!, word: 'perro', lang: LANG,
+            state: 2, due: now, stability: 2, difficulty: 8, elapsed_days: 1, scheduled_days: 2,
+            learning_steps: 0, reps: 4, lapses: 3, createdAt: now, updatedAt: now,
+        });
+        await db.collection('srs_reviews').insertMany([
+            {userId: uid, definitionId: defs.get('perro')!, word: 'perro', lang: LANG, mode: 'chunk', correct: false, expected: 'perro', answer: 'gato', timeTakenMs: 12_000, reviewedAt: now},
+            {userId: uid, definitionId: defs.get('perro')!, word: 'perro', lang: LANG, mode: 'chunk', correct: false, expected: 'perro', answer: 'gato', timeTakenMs: 9_000, reviewedAt: now},
+        ]);
+
+        // 1. Prompt wsadowy dla przeglądarki
+        const pRes = await app.inject({method: 'GET', url: '/v2/tutor/prompt?langs=es&focus=grammar&promptLang=pl', headers: auth});
+        expect(pRes.statusCode).toBe(200);
+        expect(pRes.json().prompt).toContain('**perro** → `gato` (2×');
+        expect(pRes.json().diagnostic.confusionPairs).toHaveLength(1);
+
+        // 2. Osobisty token MCP + wywołania JSON-RPC 2.0 na POST /mcp
+        expect((await app.inject({method: 'POST', url: '/mcp', payload: {jsonrpc: '2.0', id: 1, method: 'initialize'}})).statusCode).toBe(401);
+
+        const tokRes = await app.inject({method: 'POST', url: '/v2/tokens', headers: auth, payload: {name: 'Claude Desktop'}});
+        expect(tokRes.statusCode).toBe(200);
+        const mcpAuth = {authorization: `Bearer ${tokRes.json().token}`};
+
+        const initRes = await app.inject({method: 'POST', url: '/mcp', headers: mcpAuth, payload: {jsonrpc: '2.0', id: 1, method: 'initialize', params: {protocolVersion: '2025-03-26'}}});
+        expect(initRes.statusCode).toBe(200);
+        expect(initRes.json().result.serverInfo.name).toBe('lexidrift');
+
+        const toolsRes = await app.inject({method: 'POST', url: '/mcp', headers: mcpAuth, payload: {jsonrpc: '2.0', id: 2, method: 'tools/list'}});
+        expect(toolsRes.json().result.tools.map((t: {name: string}) => t.name)).toContain('get_problem_words');
+
+        const callRes = await app.inject({
+            method: 'POST', url: '/mcp', headers: mcpAuth,
+            payload: {jsonrpc: '2.0', id: 3, method: 'tools/call', params: {name: 'get_problem_words', arguments: {langs: ['es']}}},
+        });
+        expect(callRes.statusCode).toBe(200);
+        const payloadText = callRes.json().result.content[0].text;
+        expect(JSON.parse(payloadText).confusionPairs[0]).toMatchObject({expected: 'perro', typed: 'gato', count: 2});
+
+        // dodawanie słowa do kolejki przez MCP
+        const addQueue = await app.inject({
+            method: 'POST', url: '/mcp', headers: mcpAuth,
+            payload: {jsonrpc: '2.0', id: 4, method: 'tools/call', params: {name: 'add_word_to_queue', arguments: {lang: 'es', word: 'casa', contextSentence: 'Mi casa es tu casa.'}}},
+        });
+        expect(addQueue.statusCode).toBe(200);
+        expect(await db.collection('user_queue').countDocuments({userId: uid, word: 'casa', status: 'pending'})).toBe(1);
+
+        // unieważnienie tokenu natychmiast blokuje dostęp do /mcp
+        const delTok = await app.inject({method: 'DELETE', url: `/v2/tokens/${tokRes.json().id}`, headers: auth});
+        expect(delTok.statusCode).toBe(200);
+        expect((await app.inject({method: 'POST', url: '/mcp', headers: mcpAuth, payload: {jsonrpc: '2.0', id: 5, method: 'ping'}})).statusCode).toBe(401);
+    });
 });
 
 describe('video worker routes', () => {

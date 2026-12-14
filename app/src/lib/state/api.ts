@@ -182,6 +182,58 @@ export interface ListenTrack {
 	createdAt: string;
 }
 
+export interface TutorConfusionPair {
+	lang: Lang;
+	expected: string;
+	typed: string;
+	count: number;
+	modes: string[];
+}
+
+export interface TutorPromptResponse {
+	prompt: string;
+	diagnostic: {
+		generatedAt: string;
+		nativeLanguage: Lang;
+		selectedLangs: Lang[];
+		learningLanguages: Lang[];
+		days: number;
+		totals: {
+			cards: number;
+			answers: number;
+			accuracyPct: number | null;
+			studyMinutes: number;
+			activeDays: number;
+			chunkTimePct: number;
+		};
+		confusionPairs: TutorConfusionPair[];
+		problemWords: {
+			lang: Lang;
+			word: string;
+			translation: string;
+			functionWord: boolean;
+			lapses: number;
+			wrong: number;
+			attempts: number;
+			accuracyPct: number;
+			minutesSpent: number;
+		}[];
+		recentMistakes: { lang: Lang; word: string; mode: string; expected: string; answer: string }[];
+	};
+}
+
+export interface ApiTokenItem {
+	id: string;
+	name: string;
+	prefix: string;
+	createdAt: string;
+	lastUsedAt: string | null;
+}
+
+export interface CreatedApiToken extends ApiTokenItem {
+	token: string;
+}
+
 export interface QueueResponse {
 	readestConfigured: boolean;
 	readestConnected: boolean;

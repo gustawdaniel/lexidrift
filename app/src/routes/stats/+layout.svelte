@@ -8,6 +8,7 @@
 
 	const tabs = [
 		{ href: '/stats', label: 'Overview' },
+		{ href: '/stats/tutor', label: 'AI Tutor & MCP' },
 		{ href: '/stats/map', label: 'Word map' },
 		{ href: '/stats/vocabulary', label: 'Vocabulary & dynamics' },
 		{ href: '/stats/time', label: 'Response time' },
@@ -15,7 +16,7 @@
 		{ href: '/stats/science', label: 'Memory science' },
 		{ href: '/stats/words', label: 'Words' }
 	];
-	const onLogTab = $derived(page.url.pathname !== '/stats');
+	const onLogTab = $derived(page.url.pathname !== '/stats' && page.url.pathname !== '/stats/tutor');
 
 	$effect(() => {
 		if (onLogTab) void stats.load();

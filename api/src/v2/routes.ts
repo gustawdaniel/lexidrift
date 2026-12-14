@@ -22,6 +22,8 @@ import {
 import {
     type ListenTrackDoc, ensureDailyTrack, ensureListenIndexes, formatTrackTitle, triggerListenDrain,
 } from './listen';
+import {buildLearningDiagnostic, renderTutorPrompt} from './tutor';
+import {type ApiTokenDoc, createApiToken, ensureApiTokenIndexes} from './mcp';
 import {S3Adapter} from '../helpers/storage/s3';
 import {chooseIDS, FIRST_REVIEW, PROBE, pKnow, posterior, summarize, type Evidence, type Posterior} from './vocab';
 import {type Chunk, cutGap, validGap, generateChunks, generateCloze, judgeAnswer, verifyGapped, judgeMeaning, normalize, quickMatch, transcribe} from './ai';
@@ -72,6 +74,7 @@ async function db(): Promise<Db> {
         await ensureQueueIndexes(database);
         await ensureSongIndexes(database);
         await ensureListenIndexes(database);
+        await ensureApiTokenIndexes(database);
         await database.collection('push_subscriptions').createIndex({endpoint: 1}, {unique: true});
         await database.collection('push_subscriptions').createIndex({userId: 1});
     })();
@@ -1772,6 +1775,72 @@ async function deleteListenTrack(req: FastifyRequest) {
     return {ok: true};
 }
 
+// ---- AI Tutor prompt export (wsad do ChatGPT / Claude z przeglądarki) + osobiste tokeny MCP ----
+const tutorPromptQuery = z.object({
+    langs: z.string().max(40).optional(),
+    focus: z.enum(['grammar', 'vocab', 'full']).default('grammar'),
+    promptLang: z.enum(['pl', 'en']).optional(),
+    days: z.coerce.number().int().min(1).max(365).default(30),
+    limit: z.coerce.number().int().min(5).max(40).default(18),
+});
+
+async function getTutorPrompt(req: FastifyRequest) {
+    const q = tutorPromptQuery.parse(req.query);
+    const database = await db();
+    const uid = userId(req);
+    const langs = q.langs ? q.langs.split(',').map((s) => s.trim()).filter(Boolean) : undefined;
+    const diagnostic = await buildLearningDiagnostic(database, uid, {langs, days: q.days, limit: q.limit});
+    const prompt = renderTutorPrompt(diagnostic, {focus: q.focus, promptLang: q.promptLang});
+    return {prompt, diagnostic};
+}
+
+const createTokenBody = z.object({
+    name: z.string().trim().min(1).max(60).default('MCP client'),
+});
+
+async function getApiTokens(req: FastifyRequest) {
+    const database = await db();
+    const uid = userId(req);
+    const docs = await database.collection<ApiTokenDoc>('api_tokens')
+        .find({userId: uid})
+        .sort({createdAt: -1})
+        .limit(20)
+        .toArray();
+    return {
+        tokens: docs.map((d) => ({
+            id: d._id!.toHexString(),
+            name: d.name,
+            prefix: d.prefix,
+            createdAt: d.createdAt.toISOString(),
+            lastUsedAt: d.lastUsedAt ? d.lastUsedAt.toISOString() : null,
+        })),
+    };
+}
+
+async function postApiToken(req: FastifyRequest) {
+    const body = createTokenBody.parse(req.body ?? {});
+    const database = await db();
+    const uid = userId(req);
+    const {token, doc} = await createApiToken(database, uid, body.name);
+    return {
+        id: doc._id!.toHexString(),
+        name: doc.name,
+        prefix: doc.prefix,
+        token,
+        createdAt: doc.createdAt.toISOString(),
+        lastUsedAt: null,
+    };
+}
+
+async function deleteApiToken(req: FastifyRequest) {
+    const {id} = z.object({id: z.string()}).parse(req.params);
+    if (!ObjectId.isValid(id)) throw Object.assign(new Error('Invalid token id'), {statusCode: 400});
+    const database = await db();
+    const res = await database.collection<ApiTokenDoc>('api_tokens').deleteOne({_id: new ObjectId(id), userId: userId(req)});
+    if (!res.deletedCount) throw Object.assign(new Error('Token not found'), {statusCode: 404});
+    return {ok: true};
+}
+
 export function registerV2(server: FastifyInstance) {
     server.get('/v2/me', PROTECTED, wrap(getMe));
     server.get('/v2/push/key', PROTECTED, wrap(async () => ({publicKey: pushConfigured() ? config.VAPID_PUBLIC_KEY : null})));
@@ -1795,6 +1864,10 @@ export function registerV2(server: FastifyInstance) {
     server.get('/v2/listen/tracks', PROTECTED, wrap(getListenTracks));
     server.post('/v2/listen/tracks', PROTECTED, wrap(postListenTrack));
     server.delete('/v2/listen/tracks/:id', PROTECTED, wrap(deleteListenTrack));
+    server.get('/v2/tutor/prompt', PROTECTED, wrap(getTutorPrompt));
+    server.get('/v2/tokens', PROTECTED, wrap(getApiTokens));
+    server.post('/v2/tokens', PROTECTED, wrap(postApiToken));
+    server.delete('/v2/tokens/:id', PROTECTED, wrap(deleteApiToken));
     server.get('/v2/session', PROTECTED, wrap(getSession));
     server.get('/v2/practice', PROTECTED, wrap(getPractice));
     server.post('/v2/review', PROTECTED, wrap(postReview));
