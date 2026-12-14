@@ -500,6 +500,11 @@ describe('stats log', () => {
         const songId = addRes.json().id;
         expect(addRes.json().stats).toEqual({totalVocab: 2, knownCount: 0, queuedCount: 0, newCount: 2, coveragePct: 0});
 
+        // backup w języku ojczystym użytkownika (tu en == nativeLang, więc zwraca od razu bez AI)
+        const backupRes = await app.inject({method: 'GET', url: `/v2/songs/${songId}/backup`, headers: auth});
+        expect(backupRes.statusCode).toBe(200);
+        expect(backupRes.json()).toMatchObject({lang: 'en', vocab: {perro: 'pies', agua: 'woda'}});
+
         // kolejkowanie "perro" + oznaczenie "agua" jako znane
         const qWord = await app.inject({method: 'POST', url: `/v2/songs/${songId}/word`, headers: auth, payload: {word: 'perro', action: 'queue'}});
         expect(qWord.statusCode).toBe(200);

@@ -9,6 +9,7 @@ import {QUEUE_LANGS} from './readest';
 export interface SongLine {
     index: number;
     timeSec: number | null;
+    endSec?: number | null;
     text: string;
     translation: string;
     note?: string;

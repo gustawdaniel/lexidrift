@@ -62,10 +62,11 @@
 
 <section class="space-y-6">
 	<div>
-		<p class="label-caps mb-2">I speak (default language for explanations)</p>
+		<p class="label-caps mb-2">Native language (default explanations + optional backup translations)</p>
 		<select class="field max-w-xs" bind:value={native}>
 			{#each LANGS as l (l)}<option value={l}>{LANG_FLAG[l]} {LANG_NAME[l]}</option>{/each}
 		</select>
+		<p class="mt-1.5 text-xs text-faint">When you study a language through another one (e.g. German via English), you can reveal a backup translation in your native language with one tap on hard words or song lines.</p>
 	</div>
 
 	<div>

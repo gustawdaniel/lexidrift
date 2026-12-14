@@ -1284,7 +1284,12 @@ function posteriorPKnow(post: Posterior | null, rank: number | null): number | n
     return Math.round(sum * 100) / 100;
 }
 
-function buildSongDetail(userSong: UserSongDoc, song: SongDoc, state: {cards: Set<string>; queued: Set<string>; post: Posterior | null}) {
+function buildSongDetail(
+    userSong: UserSongDoc,
+    song: SongDoc,
+    state: {cards: Set<string>; queued: Set<string>; post: Posterior | null},
+    nativeLanguage?: Lang,
+) {
     const knownSet = new Set((userSong.knownWords ?? []).map((w) => w.toLowerCase()));
     const vocab = song.vocab.map((v) => {
         const key = v.word.toLowerCase();
@@ -1300,10 +1305,13 @@ function buildSongDetail(userSong: UserSongDoc, song: SongDoc, state: {cards: Se
     const knownCount = vocab.filter((v) => v.status === 'card' || v.status === 'known').length;
     const queuedCount = vocab.filter((v) => v.status === 'queued').length;
     const coveragePct = vocab.length ? Math.round((knownCount / vocab.length) * 100) : 0;
+    const backupLang = nativeLanguage && nativeLanguage !== song.nativeLang && nativeLanguage !== song.lang ? nativeLanguage : null;
     return {
         id: userSong._id!.toHexString(),
         youtubeId: song.youtubeId,
         lang: song.lang,
+        translationLang: song.nativeLang,
+        backupLang,
         title: song.title,
         artist: song.artist,
         thumbnailUrl: song.thumbnailUrl,
@@ -1314,6 +1322,42 @@ function buildSongDetail(userSong: UserSongDoc, song: SongDoc, state: {cards: Se
         vocab,
         stats: {totalVocab: vocab.length, knownCount, queuedCount, newCount: vocab.length - knownCount - queuedCount, coveragePct},
     };
+}
+
+// Bezpieczny insert wersji językowej piosenki — odporny na wyścig dwóch równoległych żądań (E11000)
+async function getOrCreateSongTranslation(database: Db, base: SongDoc, targetLang: Lang): Promise<SongDoc & {_id: ObjectId}> {
+    const songsCol = database.collection<SongDoc>('songs');
+    const existing = await songsCol.findOne({youtubeId: base.youtubeId, nativeLang: targetLang});
+    if (existing) return existing;
+
+    const rawLines = base.lines.map((l) => ({timeSec: l.timeSec, text: l.text}));
+    const ai = await analyzeSongWithAi(rawLines, targetLang, {artist: base.artist, title: base.title});
+    const vocab = await attachWordRanks(database, ai.lang, ai.vocab);
+    const now = new Date();
+    const doc: SongDoc = {
+        youtubeId: base.youtubeId,
+        nativeLang: targetLang,
+        lang: ai.lang,
+        title: base.title,
+        artist: base.artist,
+        thumbnailUrl: base.thumbnailUrl,
+        lyricsSource: base.lyricsSource,
+        lrcDurationSec: base.lrcDurationSec ?? null,
+        syncStatus: base.syncStatus ?? 'pending',
+        alignedAt: base.alignedAt ?? null,
+        lines: ai.lines,
+        vocab,
+        createdAt: now,
+        updatedAt: now,
+    };
+    try {
+        const ins = await songsCol.insertOne(doc);
+        return {...doc, _id: ins.insertedId};
+    } catch {
+        const raced = await songsCol.findOne({youtubeId: base.youtubeId, nativeLang: targetLang});
+        if (raced) return raced;
+        throw new Error('Failed to save song translation');
+    }
 }
 
 async function getSongs(req: FastifyRequest) {
@@ -1370,37 +1414,33 @@ async function getSongById(req: FastifyRequest) {
     // jeśli użytkownik zmienił `explainVia` dla tego języka (np. de → pl), przełączamy na wersję w wybranym języku objaśnień
     const targetLang: Lang = explainVia[song.lang] ?? nativeLanguage;
     if (song.nativeLang !== targetLang) {
-        let translated = await songsCol.findOne({youtubeId: song.youtubeId, nativeLang: targetLang});
-        if (!translated) {
-            const rawLines = song.lines.map((l) => ({timeSec: l.timeSec, text: l.text}));
-            const ai = await analyzeSongWithAi(rawLines, targetLang, {artist: song.artist, title: song.title});
-            const vocab = await attachWordRanks(database, ai.lang, ai.vocab);
-            const now = new Date();
-            const doc: SongDoc = {
-                youtubeId: song.youtubeId,
-                nativeLang: targetLang,
-                lang: ai.lang,
-                title: song.title,
-                artist: song.artist,
-                thumbnailUrl: song.thumbnailUrl,
-                lyricsSource: song.lyricsSource,
-                lrcDurationSec: song.lrcDurationSec ?? null,
-                syncStatus: song.syncStatus ?? 'pending',
-                alignedAt: song.alignedAt ?? null,
-                lines: ai.lines,
-                vocab,
-                createdAt: now,
-                updatedAt: now,
-            };
-            const ins = await songsCol.insertOne(doc);
-            translated = {...doc, _id: ins.insertedId};
-        }
-        song = translated;
+        song = await getOrCreateSongTranslation(database, song, targetLang);
         await database.collection<UserSongDoc>('user_songs').updateOne({_id: us._id}, {$set: {songId: song._id!, updatedAt: new Date()}});
     }
 
     const state = await userSongState(database, uid, song.lang, true);
-    return buildSongDetail(us, song, state);
+    return buildSongDetail(us, song, state, nativeLanguage);
+}
+
+// Opcjonalne zapasowe tłumaczenie piosenki w języku ojczystym użytkownika (`nativeLanguage`), gdy uczy się przez inny język (np. DE → EN, a backup PL)
+async function getSongBackup(req: FastifyRequest) {
+    const {id} = z.object({id: z.string()}).parse(req.params);
+    if (!ObjectId.isValid(id)) throw Object.assign(new Error('Invalid song id'), {statusCode: 400});
+    const database = await db();
+    const uid = userId(req);
+    const user = await loadUser(database, uid);
+    const {nativeLanguage} = settingsOf(user);
+    const us = await database.collection<UserSongDoc>('user_songs').findOne({_id: new ObjectId(id), userId: uid});
+    if (!us) throw Object.assign(new Error('Song not found'), {statusCode: 404});
+    const base = await database.collection<SongDoc>('songs').findOne({_id: us.songId});
+    if (!base) throw Object.assign(new Error('Song data not found'), {statusCode: 404});
+
+    const backup = base.nativeLang === nativeLanguage ? base : await getOrCreateSongTranslation(database, base, nativeLanguage);
+    return {
+        lang: backup.nativeLang,
+        lines: backup.lines.map((l) => ({index: l.index, translation: l.translation, ...(l.note ? {note: l.note} : {})})),
+        vocab: Object.fromEntries(backup.vocab.map((v) => [v.word.toLowerCase(), v.translation])),
+    };
 }
 
 async function postSong(req: FastifyRequest, reply: FastifyReply) {
@@ -1488,8 +1528,12 @@ async function postSong(req: FastifyRequest, reply: FastifyReply) {
                 createdAt: now,
                 updatedAt: now,
             };
-            const ins = await songsCol.insertOne(doc);
-            song = {...doc, _id: ins.insertedId};
+            try {
+                const ins = await songsCol.insertOne(doc);
+                song = {...doc, _id: ins.insertedId};
+            } catch {
+                song = (await songsCol.findOne({youtubeId, nativeLang: targetLang}))!;
+            }
         }
     }
 
@@ -1504,7 +1548,7 @@ async function postSong(req: FastifyRequest, reply: FastifyReply) {
     );
     const savedUs = (await userSongsCol.findOne({userId: uid, youtubeId}))!;
     const state = await userSongState(database, uid, song.lang, true);
-    return buildSongDetail(savedUs, song, state);
+    return buildSongDetail(savedUs, song, state, nativeLanguage);
 }
 
 async function postSongWord(req: FastifyRequest) {
@@ -1566,8 +1610,9 @@ async function postSongWord(req: FastifyRequest) {
     }
 
     const updatedUs = (await userSongsCol.findOne({_id: us._id}))!;
+    const user = await loadUser(database, uid);
     const state = await userSongState(database, uid, song.lang, true);
-    return buildSongDetail(updatedUs, song, state);
+    return buildSongDetail(updatedUs, song, state, settingsOf(user).nativeLanguage);
 }
 
 // ---- automatyczna synchronizacja tekstu piosenki z audio YouTube (worker Whisper w tle) ----
@@ -1744,6 +1789,7 @@ export function registerV2(server: FastifyInstance) {
     server.get('/v2/songs/to-align', wrap(getSongToAlign));
     server.post('/v2/songs/:youtubeId/aligned', wrap(postSongAligned));
     server.get('/v2/songs/:id', PROTECTED, wrap(getSongById));
+    server.get('/v2/songs/:id/backup', PROTECTED, wrap(getSongBackup));
     server.post('/v2/songs/:id/word', PROTECTED, wrap(postSongWord));
     server.delete('/v2/songs/:id', PROTECTED, wrap(deleteSong));
     server.get('/v2/listen/tracks', PROTECTED, wrap(getListenTracks));

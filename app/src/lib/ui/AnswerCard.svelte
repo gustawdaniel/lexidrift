@@ -1,7 +1,8 @@
 <script lang="ts">
 	import { api, ApiError, errorMessage, type AnswerMode, type AnswerPayload, type Chunk, type Chunks, type Cloze, type Definition, type Verdict } from '../state/api';
 	import * as Sentry from '@sentry/browser';
-	import type { Lang } from '../langs';
+	import { LANG_FLAG, type Lang } from '../langs';
+	import { session } from '../state/session.svelte';
 	import LangBadge from './LangBadge.svelte';
 	import Speak from './Speak.svelte';
 	import WordImage from './WordImage.svelte';
@@ -13,6 +14,17 @@
 	import { ActiveTimer, type TimingSnapshot } from '../timer';
 	import { autoSpeak, stopSpeaking } from '../media';
 	import { prefs } from '../state/prefs.svelte';
+
+	let showBackup = $state(false);
+	const backupLang = $derived.by(() => {
+		const nl = session.me?.nativeLanguage;
+		if (!nl || nl === via || nl === definition.lang) return null;
+		return definition.translation[nl] ? nl : null;
+	});
+	$effect(() => {
+		definition.id;
+		showBackup = false;
+	});
 
 	// Każde pytanie wymaga odpowiedzi (wpisanej albo powiedzianej) — bez samooceny.
 	// recognize: słowo → znaczenie; produce: znaczenie → słowo; cloze: luka w zdaniu; chunk: luka w typowym zwrocie.
@@ -573,11 +585,25 @@
 		<!-- jeden obraz na słowo (z cache), nie na zdanie; słowa funkcyjne nie mają sensownego obrazu -->
 		{#if !definition.functionWord}<WordImage prompt={example?.image_prompt} />{/if}
 		<div class="space-y-1 rounded-md border border-line-soft bg-sunken p-3 text-sm">
-			<div class="flex items-center gap-2">
+			<div class="flex flex-wrap items-center gap-2">
 				<span class="text-base font-semibold">{definition.word}</span>
 				<Speak lang={definition.lang} text={definition.word} />
 				{#if bridge}<span class="text-accent-ink">{definition.translation[native]}</span>{/if}
+				{#if backupLang && !showBackup}
+					<button
+						type="button"
+						class="ml-auto cursor-pointer rounded border border-line bg-panel px-1.5 py-0.5 font-mono text-[10px] text-faint hover:border-accent hover:text-ink"
+						onclick={() => (showBackup = true)}
+					>
+						{LANG_FLAG[backupLang]} {backupLang.toUpperCase()}
+					</button>
+				{/if}
 			</div>
+			{#if backupLang && showBackup}
+				<p class="text-xs text-muted">
+					<span class="mr-1">{LANG_FLAG[backupLang]}</span><span class="font-medium text-ink">{definition.translation[backupLang]}</span>{#if definition.definition[backupLang]} — {definition.definition[backupLang]}{/if}
+				</p>
+			{/if}
 			{#if mono || !bridge}<p class="text-muted">{target}</p>{/if}
 			{#if mode === 'chunk' && chunk}
 				<div class="flex items-center gap-2"><span>{chunk.text}</span><Speak lang={definition.lang} text={chunk.text} label="Play phrase" /></div>

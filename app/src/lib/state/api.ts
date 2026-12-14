@@ -91,9 +91,16 @@ export interface QueueItem {
 export interface SongLine {
 	index: number;
 	timeSec: number | null;
+	endSec?: number | null;
 	text: string;
 	translation: string;
 	note?: string;
+}
+
+export interface SongBackup {
+	lang: Lang;
+	lines: { index: number; translation: string; note?: string }[];
+	vocab: Record<string, string>;
 }
 
 export interface SongVocabItem {
@@ -129,6 +136,8 @@ export interface SongSummary {
 }
 
 export interface SongDetail extends SongSummary {
+	translationLang?: Lang;
+	backupLang?: Lang | null;
 	lines: SongLine[];
 	vocab: SongVocabItem[];
 }

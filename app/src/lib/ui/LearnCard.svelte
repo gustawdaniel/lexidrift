@@ -1,6 +1,7 @@
 <script lang="ts">
 	import { api, errorMessage, type Chunks, type Definition, type QueuedMeta } from '../state/api';
-	import type { Lang } from '../langs';
+	import { LANG_FLAG, type Lang } from '../langs';
+	import { session } from '../state/session.svelte';
 	import LangBadge from './LangBadge.svelte';
 	import Speak from './Speak.svelte';
 	import WordImage from './WordImage.svelte';
@@ -20,6 +21,19 @@
 	let chunks = $state<Chunks | null>(null);
 	let chunksError = $state<string | null>(null);
 	let busy = $state(false);
+	let showBackup = $state(false);
+
+	// opcjonalny podgląd w języku ojczystym użytkownika (np. PL gdy uczysz się DE → EN)
+	const backupLang = $derived.by(() => {
+		const nl = session.me?.nativeLanguage;
+		if (!nl || nl === via || nl === definition.lang) return null;
+		return definition.translation[nl] ? nl : null;
+	});
+
+	$effect(() => {
+		definition.id;
+		showBackup = false;
+	});
 
 	$effect(() => {
 		if (!definition.functionWord) return;
@@ -100,6 +114,29 @@
 	{:else}
 		<p class="text-lg text-accent-ink">{definition.translation[native]}</p>
 		<p class="text-muted">{definition.definition[native]}</p>
+	{/if}
+	{#if backupLang}
+		{#if showBackup}
+			<div class="rounded-md border border-line-soft bg-sunken/70 px-3 py-2 text-sm">
+				<p class="font-medium text-ink">
+					<span class="mr-1.5 text-xs">{LANG_FLAG[backupLang]}</span>{definition.translation[backupLang]}
+				</p>
+				{#if definition.definition[backupLang]}
+					<p class="mt-0.5 text-xs text-muted">{definition.definition[backupLang]}</p>
+				{/if}
+				{#if example?.[backupLang]}
+					<p class="mt-1 text-xs text-faint">“{example[backupLang]}”</p>
+				{/if}
+			</div>
+		{:else}
+			<button
+				type="button"
+				class="cursor-pointer rounded border border-line bg-sunken px-2 py-0.5 font-mono text-[11px] text-faint hover:border-accent hover:text-ink"
+				onclick={() => (showBackup = true)}
+			>
+				{LANG_FLAG[backupLang]} Show in {backupLang.toUpperCase()}
+			</button>
+		{/if}
 	{/if}
 
 	{#if queued?.contextSentence}

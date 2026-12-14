@@ -4,11 +4,13 @@
 		ApiError,
 		api,
 		errorMessage,
+		type SongBackup,
 		type SongDetail,
 		type SongLine,
 		type SongSummary,
 		type SongVocabItem
 	} from '#lib/state/api.js';
+	import { LANG_FLAG } from '#lib/langs.js';
 	import { learn } from '#lib/state/learn.svelte.js';
 	import LangBadge from '#lib/ui/LangBadge.svelte';
 	import Kbd from '#lib/ui/Kbd.svelte';
@@ -36,11 +38,18 @@
 	let vocabSort = $state<'rare' | 'song' | 'common'>('rare');
 	let busyWord = $state<string | null>(null);
 
+	// opcjonalne zapasowe tłumaczenie w języku ojczystym (np. PL gdy uczysz się DE → EN)
+	let backup = $state<SongBackup | null>(null);
+	let loadingBackup = $state(false);
+	let showBackupAll = $state(false);
+	let peekedLines = $state<number[]>([]);
+	let peekedWords = $state<string[]>([]);
+
 	// stan quizu słownictwa dla wybranej piosenki
 	let quizRevealed = $state(false);
 	let quizSkipped = $state<string[]>([]);
 
-	// odtwarzacz YouTube IFrame API: przewijanie do wersu, podświetlanie aktywnego wersu i pętla na wers
+	// odtwarzacz YouTube IFrame API: przewijanie, pauza/wznowienie, pętla na wers i pomijanie długich przerw bez tekstu
 	let playerEl = $state<HTMLDivElement | null>(null);
 	let ytPlayer: {
 		seekTo: (sec: number, allowSeekAhead: boolean) => void;
@@ -51,8 +60,73 @@
 		destroy: () => void;
 	} | null = null;
 	let currentTime = $state(0);
+	let isPlaying = $state(false);
 	let loopLineIndex = $state<number | null>(null);
+	let skipGaps = $state(typeof localStorage !== 'undefined' ? localStorage.getItem('ld-song-skip-gaps') !== '0' : true);
+	let skipNotice = $state<string | null>(null);
+	let lastSkipAt = 0;
+	let skipNoticeTimer: ReturnType<typeof setTimeout> | null = null;
 	let pollTimer: ReturnType<typeof setInterval> | null = null;
+
+	function toggleSkipGaps() {
+		skipGaps = !skipGaps;
+		if (typeof localStorage !== 'undefined') localStorage.setItem('ld-song-skip-gaps', skipGaps ? '1' : '0');
+	}
+
+	function estimateLineEnd(line: SongLine, nextStart: number | null): number | null {
+		if (line.timeSec === null) return null;
+		if (line.endSec != null && line.endSec > line.timeSec) return line.endSec;
+		const words = line.text.trim().split(/\s+/).filter(Boolean).length;
+		const est = line.timeSec + Math.max(3.2, Math.min(7.5, words * 0.48));
+		return nextStart !== null ? Math.min(nextStart, est) : est;
+	}
+
+	const backupLineByIdx = $derived(new Map((backup?.lines ?? []).map((l) => [l.index, l])));
+
+	async function ensureBackup(): Promise<SongBackup | null> {
+		if (!active?.backupLang) return null;
+		if (backup && backup.lang === active.backupLang) return backup;
+		if (loadingBackup) return null;
+		loadingBackup = true;
+		error = null;
+		try {
+			backup = await api<SongBackup>(`/v2/songs/${active.id}/backup`);
+			return backup;
+		} catch (e) {
+			error = errorMessage(e);
+			return null;
+		} finally {
+			loadingBackup = false;
+		}
+	}
+
+	async function toggleBackupAll() {
+		if (showBackupAll) {
+			showBackupAll = false;
+			return;
+		}
+		const b = await ensureBackup();
+		if (b) showBackupAll = true;
+	}
+
+	async function peekLine(index: number) {
+		if (peekedLines.includes(index)) {
+			peekedLines = peekedLines.filter((i) => i !== index);
+			return;
+		}
+		const b = await ensureBackup();
+		if (b) peekedLines = [...peekedLines, index];
+	}
+
+	async function peekWord(word: string) {
+		const k = word.toLowerCase();
+		if (peekedWords.includes(k)) {
+			peekedWords = peekedWords.filter((w) => w !== k);
+			return;
+		}
+		const b = await ensureBackup();
+		if (b) peekedWords = [...peekedWords, k];
+	}
 
 	function fmtTime(sec: number | null): string {
 		if (sec === null || !Number.isFinite(sec)) return '—';
@@ -115,6 +189,10 @@
 		loopLineIndex = null;
 		quizRevealed = false;
 		quizSkipped = [];
+		backup = null;
+		showBackupAll = false;
+		peekedLines = [];
+		peekedWords = [];
 		try {
 			active = await api<SongDetail>(`/v2/songs/${id}`);
 			tab = 'lyrics';
@@ -147,6 +225,10 @@
 			manualLyrics = '';
 			quizRevealed = false;
 			quizSkipped = [];
+			backup = null;
+			showBackupAll = false;
+			peekedLines = [];
+			peekedWords = [];
 			await loadList();
 		} catch (err) {
 			if (err instanceof ApiError && err.data && typeof err.data === 'object' && 'code' in err.data && err.data.code === 'LYRICS_NOT_FOUND') {
@@ -222,6 +304,7 @@
 			// ignoruj błąd przy odmontowaniu
 		}
 		ytPlayer = null;
+		isPlaying = false;
 	}
 
 	// Gdy worker Whisper w tle dopasowuje timestampy do audio YouTube, odświeżamy po cichu co 4s
@@ -263,20 +346,60 @@
 				videoId: vid,
 				width: '100%',
 				height: '100%',
-				playerVars: { rel: 0, modestbranding: 1, playsinline: 1 }
+				playerVars: { rel: 0, modestbranding: 1, playsinline: 1 },
+				events: {
+					onStateChange: (ev: { data: number }) => {
+						isPlaying = ev.data === 1;
+					}
+				}
 			});
 			pollTimer = setInterval(() => {
 				if (!ytPlayer || typeof ytPlayer.getCurrentTime !== 'function') return;
 				const t = ytPlayer.getCurrentTime() || 0;
 				currentTime = t;
-				// pętla na wybrany wers
-				if (loopLineIndex !== null && active) {
+				const playingNow = typeof ytPlayer.getPlayerState === 'function' ? ytPlayer.getPlayerState() === 1 : isPlaying;
+				isPlaying = playingNow;
+				if (!active) return;
+
+				// 1. pętla na wybrany wers
+				if (loopLineIndex !== null) {
 					const cur = active.lines[loopLineIndex];
 					const next = active.lines.slice(loopLineIndex + 1).find((l) => l.timeSec !== null);
 					const start = cur?.timeSec ?? null;
 					const end = next?.timeSec ?? (start !== null ? start + 5 : null);
 					if (start !== null && end !== null && t >= end - 0.1) {
 						ytPlayer.seekTo(Math.max(0, start - 0.2), true);
+					}
+					return;
+				}
+
+				// 2. płynne pomijanie długich przerw instrumentalnych / scenek w teledysku (>6s bez śpiewu)
+				if (skipGaps && playingNow && Date.now() - lastSkipAt > 2_000) {
+					const timed = active.lines.filter((l) => l.timeSec !== null);
+					if (!timed.length) return;
+					const first = timed[0];
+					if (first.timeSec! >= 8 && t < first.timeSec! - 4) {
+						const skipped = Math.round(first.timeSec! - t);
+						lastSkipAt = Date.now();
+						ytPlayer.seekTo(Math.max(0, first.timeSec! - 0.5), true);
+						showSkipBanner(`Skipped ${skipped}s intro → ${fmtTime(first.timeSec)}`);
+						return;
+					}
+					let pos = -1;
+					for (let i = 0; i < timed.length; i++) {
+						if (timed[i].timeSec! <= t + 0.1) pos = i;
+					}
+					const cur = pos >= 0 ? timed[pos] : null;
+					const next = pos >= 0 && pos + 1 < timed.length ? timed[pos + 1] : null;
+					if (cur && next) {
+						const curEnd = estimateLineEnd(cur, next.timeSec)!;
+						const gapSec = next.timeSec! - curEnd;
+						if (gapSec >= 6 && t >= curEnd + 0.7 && t < next.timeSec! - 2.0) {
+							const skipped = Math.round(next.timeSec! - t);
+							lastSkipAt = Date.now();
+							ytPlayer.seekTo(Math.max(0, next.timeSec! - 0.5), true);
+							showSkipBanner(`Skipped ${skipped}s break → ${fmtTime(next.timeSec)}`);
+						}
 					}
 				}
 			}, 250);
@@ -288,8 +411,31 @@
 		};
 	});
 
+	function showSkipBanner(msg: string) {
+		skipNotice = msg;
+		if (skipNoticeTimer) clearTimeout(skipNoticeTimer);
+		skipNoticeTimer = setTimeout(() => (skipNotice = null), 3_000);
+	}
+
+	function togglePlayback() {
+		if (!ytPlayer) return;
+		if (isPlaying) {
+			ytPlayer.pauseVideo();
+			isPlaying = false;
+		} else {
+			ytPlayer.playVideo();
+			isPlaying = true;
+		}
+	}
+
 	function playLine(line: SongLine | undefined, toggleLoop = false) {
 		if (!line || line.timeSec === null || !ytPlayer) return;
+		// kliknięcie w przycisk aktywnego, aktualnie granego wersu → pauza (żeby na spokojnie rozkminić wers)
+		if (!toggleLoop && isPlaying && activeLineIndex === line.index && Math.abs(currentTime - line.timeSec) < 8) {
+			ytPlayer.pauseVideo();
+			isPlaying = false;
+			return;
+		}
 		if (toggleLoop) {
 			loopLineIndex = loopLineIndex === line.index ? null : line.index;
 		} else if (loopLineIndex !== null && loopLineIndex !== line.index) {
@@ -297,11 +443,18 @@
 		}
 		ytPlayer.seekTo(Math.max(0, line.timeSec - 0.2), true);
 		ytPlayer.playVideo();
+		isPlaying = true;
 	}
 
 	function onKey(e: KeyboardEvent) {
-		if (tab !== 'quiz' || !quizWord || busyWord) return;
 		if (e.target instanceof HTMLInputElement || e.target instanceof HTMLTextAreaElement || e.metaKey || e.ctrlKey) return;
+		// Spacja na zakładce Lyrics = pauza / wznowienie odtwarzania
+		if (tab === 'lyrics' && active && ytPlayer && e.key === ' ') {
+			e.preventDefault();
+			togglePlayback();
+			return;
+		}
+		if (tab !== 'quiz' || !quizWord || busyWord) return;
 		if (!quizRevealed && (e.key === ' ' || e.key === 'Enter')) {
 			e.preventDefault();
 			quizRevealed = true;
@@ -426,10 +579,23 @@
 					Quiz me ({active.stats.newCount})
 				</button>
 				{#if tab === 'lyrics'}
-					<label class="ml-auto flex items-center gap-1.5 text-xs text-muted">
-						<input type="checkbox" bind:checked={showTranslations} />
-						Show translations
-					</label>
+					<div class="ml-auto flex flex-wrap items-center gap-3">
+						{#if active.backupLang}
+							<button
+								type="button"
+								class="btn h-7 px-2 font-mono text-[11px] {showBackupAll ? 'border-accent bg-accent-soft text-accent-ink' : ''}"
+								onclick={toggleBackupAll}
+								disabled={loadingBackup}
+								title="Show backup translations in your native language ({active.backupLang.toUpperCase()})"
+							>
+								{loadingBackup ? '…' : `${LANG_FLAG[active.backupLang]} +${active.backupLang.toUpperCase()}`}
+							</button>
+						{/if}
+						<label class="flex items-center gap-1.5 text-xs text-muted">
+							<input type="checkbox" bind:checked={showTranslations} />
+							Translations
+						</label>
+					</div>
 				{/if}
 			</div>
 
@@ -441,19 +607,45 @@
 					</p>
 				{/if}
 
+				<!-- Pasek sterowania odtwarzaniem (przyklejony podczas przewijania tekstu) -->
+				<div class="sticky top-2 z-10 flex flex-wrap items-center gap-2 rounded-xl border border-line bg-panel/95 px-3 py-2 shadow-sm backdrop-blur">
+					<button type="button" class="btn-primary h-7 px-3 text-xs" onclick={togglePlayback}>
+						{isPlaying ? '⏸ Pause' : '▶ Play'} <Kbd k="Space" />
+					</button>
+					<button
+						type="button"
+						class="btn h-7 px-2.5 text-xs {skipGaps ? 'border-accent bg-accent-soft text-accent-ink' : 'text-muted'}"
+						onclick={toggleSkipGaps}
+						title="Automatically jump over long instrumental breaks or music-video skits (>6s without lyrics)"
+					>
+						⏭ Skip breaks {skipGaps ? 'on' : 'off'}
+					</button>
+					<span class="font-mono text-[11px] text-faint">{fmtTime(currentTime)}</span>
+					{#if skipNotice}
+						<span class="rounded bg-accent-soft px-2 py-0.5 font-mono text-[11px] text-accent-ink">{skipNotice}</span>
+					{/if}
+					{#if loopLineIndex !== null}
+						<button type="button" class="ml-auto font-mono text-[11px] text-accent-ink underline" onclick={() => (loopLineIndex = null)}>
+							stop loop
+						</button>
+					{/if}
+				</div>
+
 				<ul class="divide-y divide-line-soft rounded-xl border border-line bg-panel">
 					{#each active.lines as line (line.index)}
 						{@const isCurrent = line.index === activeLineIndex}
 						{@const isLooped = line.index === loopLineIndex}
+						{@const showLineBackup = showBackupAll || peekedLines.includes(line.index)}
+						{@const lineBackup = backupLineByIdx.get(line.index)}
 						<li class="flex items-start gap-2.5 px-3 py-2.5 transition-colors {isCurrent ? 'bg-accent-soft/60' : ''}">
 							{#if line.timeSec !== null}
 								<button
 									type="button"
-									class="mt-0.5 shrink-0 cursor-pointer rounded border border-line bg-sunken px-1.5 py-0.5 font-mono text-[11px] text-muted hover:border-accent hover:text-ink"
-									title="Jump to {fmtTime(line.timeSec)}"
+									class="mt-0.5 shrink-0 cursor-pointer rounded border bg-sunken px-1.5 py-0.5 font-mono text-[11px] hover:border-accent hover:text-ink {isCurrent && isPlaying ? 'border-accent text-accent-ink' : 'border-line text-muted'}"
+									title={isCurrent && isPlaying ? 'Pause' : `Jump to ${fmtTime(line.timeSec)}`}
 									onclick={() => playLine(line)}
 								>
-									▶ {fmtTime(line.timeSec)}
+									{isCurrent && isPlaying ? '⏸' : '▶'} {fmtTime(line.timeSec)}
 								</button>
 							{/if}
 							<div class="min-w-0 flex-1">
@@ -461,20 +653,38 @@
 								{#if showTranslations && line.translation}
 									<p class="mt-0.5 text-sm text-muted">{line.translation}</p>
 								{/if}
+								{#if showLineBackup && lineBackup?.translation}
+									<p class="mt-0.5 text-xs text-faint">
+										<span class="mr-1 font-mono text-[10px] uppercase">{active.backupLang}</span>{lineBackup.translation}
+									</p>
+								{/if}
 								{#if showTranslations && line.note}
 									<p class="mt-0.5 font-mono text-[11px] text-accent-ink">↳ {line.note}</p>
 								{/if}
 							</div>
-							{#if line.timeSec !== null}
-								<button
-									type="button"
-									class="shrink-0 cursor-pointer rounded px-1.5 py-0.5 font-mono text-[11px] {isLooped ? 'bg-accent text-white' : 'text-faint hover:text-ink'}"
-									title="Loop this line"
-									onclick={() => playLine(line, true)}
-								>
-									↻
-								</button>
-							{/if}
+							<div class="flex shrink-0 items-center gap-1">
+								{#if active.backupLang && !showBackupAll}
+									<button
+										type="button"
+										class="cursor-pointer rounded px-1.5 py-0.5 font-mono text-[10px] {peekedLines.includes(line.index) ? 'bg-accent-soft text-accent-ink' : 'text-faint hover:text-ink'}"
+										title="Peek {active.backupLang.toUpperCase()} translation for this line"
+										onclick={() => peekLine(line.index)}
+										disabled={loadingBackup}
+									>
+										{active.backupLang.toUpperCase()}
+									</button>
+								{/if}
+								{#if line.timeSec !== null}
+									<button
+										type="button"
+										class="cursor-pointer rounded px-1.5 py-0.5 font-mono text-[11px] {isLooped ? 'bg-accent text-white' : 'text-faint hover:text-ink'}"
+										title="Loop this line"
+										onclick={() => playLine(line, true)}
+									>
+										↻
+									</button>
+								{/if}
+							</div>
 						</li>
 					{/each}
 				</ul>
@@ -503,6 +713,8 @@
 				<ul class="divide-y divide-line-soft rounded-xl border border-line bg-panel">
 					{#each visibleVocab as v (v.word)}
 						{@const line = active.lines[v.lineIndex]}
+						{@const wordBackup = backup?.vocab[v.word.toLowerCase()]}
+						{@const showWordBackup = showBackupAll || peekedWords.includes(v.word.toLowerCase())}
 						<li class="flex flex-wrap items-start gap-3 px-3.5 py-2.5">
 							<div class="min-w-0 flex-1">
 								<div class="flex flex-wrap items-baseline gap-2">
@@ -511,6 +723,19 @@
 										<span class="font-mono text-xs text-faint">({v.surface})</span>
 									{/if}
 									<span class="text-sm text-accent-ink">{v.translation}</span>
+									{#if showWordBackup && wordBackup}
+										<span class="text-xs text-faint">· {active.backupLang?.toUpperCase()}: {wordBackup}</span>
+									{:else if active.backupLang}
+										<button
+											type="button"
+											class="cursor-pointer rounded px-1 py-0.5 font-mono text-[10px] text-faint hover:bg-sunken hover:text-ink"
+											onclick={() => peekWord(v.word)}
+											disabled={loadingBackup}
+											title="Show {active.backupLang.toUpperCase()} backup translation"
+										>
+											{active.backupLang.toUpperCase()}
+										</button>
+									{/if}
 									{#if v.note}
 										<span class="rounded bg-sunken px-1.5 py-0.5 font-mono text-[10px] text-muted">{v.note}</span>
 									{/if}
@@ -579,8 +804,25 @@
 						{/if}
 
 						{#if quizRevealed}
+							{@const qBackup = backup?.vocab[quizWord.word.toLowerCase()]}
+							{@const qShowBackup = showBackupAll || peekedWords.includes(quizWord.word.toLowerCase())}
 							<div class="rounded-md border border-accent-line bg-accent-soft/50 p-3">
-								<p class="text-lg font-medium text-accent-ink">{quizWord.translation}</p>
+								<div class="flex items-baseline justify-between gap-2">
+									<p class="text-lg font-medium text-accent-ink">{quizWord.translation}</p>
+									{#if active.backupLang && !qShowBackup}
+										<button
+											type="button"
+											class="btn h-6 px-1.5 font-mono text-[10px]"
+											onclick={() => peekWord(quizWord.word)}
+											disabled={loadingBackup}
+										>
+											{LANG_FLAG[active.backupLang]} {active.backupLang.toUpperCase()}
+										</button>
+									{/if}
+								</div>
+								{#if qShowBackup && qBackup}
+									<p class="mt-0.5 text-sm text-muted">{LANG_FLAG[active.backupLang!]} {qBackup}</p>
+								{/if}
 								{#if quizWord.note}<p class="mt-0.5 font-mono text-xs text-muted">{quizWord.note}</p>{/if}
 							</div>
 							<div class="flex flex-wrap gap-2">
