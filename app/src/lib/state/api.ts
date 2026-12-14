@@ -6,7 +6,8 @@ export const API_URL: string = import.meta.env.VITE_API_URL ?? 'https://api.lexi
 export class ApiError extends Error {
 	constructor(
 		message: string,
-		public status: number
+		public status: number,
+		public data?: unknown
 	) {
 		super(message);
 	}
@@ -40,7 +41,7 @@ export async function api<T>(path: string, init: { method?: string; body?: unkno
 	if (!res.ok) {
 		if (res.status === 401) session.logout();
 		const msg = (data && typeof data === 'object' && ('error' in data ? data.error : 'message' in data ? data.message : null)) || text || res.statusText;
-		throw new ApiError(String(msg), res.status);
+		throw new ApiError(String(msg), res.status, data);
 	}
 	return data as T;
 }
@@ -70,7 +71,7 @@ export type AnswerMode = Exclude<Mode, 'learn'>;
 
 export interface QueuedMeta {
 	id: string;
-	source: 'readest' | 'manual';
+	source: 'readest' | 'song' | 'manual';
 	bookTitle?: string;
 	contextSentence?: string;
 }
@@ -79,12 +80,55 @@ export interface QueueItem {
 	id: string;
 	lang: Lang;
 	word: string;
-	source: 'readest' | 'manual';
+	source: 'readest' | 'song' | 'manual';
 	bookTitle: string | null;
 	contextSentence: string | null;
 	status: 'pending' | 'started' | 'dismissed';
 	addedAt: string;
 	startedAt: string | null;
+}
+
+export interface SongLine {
+	index: number;
+	timeSec: number | null;
+	text: string;
+	translation: string;
+	note?: string;
+}
+
+export interface SongVocabItem {
+	word: string;
+	surface: string;
+	translation: string;
+	lineIndex: number;
+	rank: number | null;
+	note?: string;
+	status: 'card' | 'queued' | 'known' | 'new';
+}
+
+export interface SongStats {
+	totalVocab: number;
+	knownCount: number;
+	queuedCount: number;
+	newCount: number;
+	coveragePct: number;
+}
+
+export interface SongSummary {
+	id: string;
+	youtubeId: string;
+	lang: Lang;
+	title: string;
+	artist: string;
+	thumbnailUrl: string;
+	lyricsSource: 'lrclib' | 'manual';
+	addedAt: string;
+	stats: SongStats;
+}
+
+export interface SongDetail extends SongSummary {
+	lines: SongLine[];
+	vocab: SongVocabItem[];
 }
 
 export interface QueueResponse {

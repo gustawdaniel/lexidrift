@@ -14,6 +14,7 @@
 
 	const nav = [
 		{ href: '/', label: 'Learn', key: 'g l' },
+		{ href: '/songs', label: 'Songs', key: 'g m' },
 		{ href: '/stats', label: 'Stats', key: 'g s' },
 		{ href: '/listen', label: 'Listen', key: 'g t' },
 		{ href: '/settings', label: 'Settings', key: 'g ,' }
@@ -46,6 +47,7 @@
 		if (pendingG) {
 			pendingG = false;
 			if (e.key === 'l') void goto('/');
+			if (e.key === 'm') void goto('/songs');
 			if (e.key === 's') void goto('/stats');
 			if (e.key === 't') void goto('/listen');
 			if (e.key === ',') void goto('/settings');
@@ -63,7 +65,7 @@
 {:else if session.loggedIn}
 	<div class="min-h-dvh pb-[env(safe-area-inset-bottom,0px)]">
 		<header class="border-b border-line bg-panel pt-[env(safe-area-inset-top,0px)]">
-			<div class="mx-auto flex h-11 {page.url.pathname.startsWith('/stats') ? 'max-w-5xl' : 'max-w-2xl'} items-center gap-2 px-3 sm:h-12 sm:gap-4 sm:px-4">
+			<div class="mx-auto flex h-11 {page.url.pathname.startsWith('/stats') ? 'max-w-5xl' : page.url.pathname.startsWith('/songs') ? 'max-w-4xl' : 'max-w-2xl'} items-center gap-2 px-3 sm:h-12 sm:gap-4 sm:px-4">
 				<a href="/" class="shrink-0 font-mono text-[15px] font-medium tracking-tight" aria-label="lexidrift">
 					<span class="sm:hidden">l<span class="text-accent">d</span></span><span class="hidden sm:inline">lexi<span class="text-accent">drift</span></span>
 				</a>
@@ -103,7 +105,7 @@
 				</div>
 			</div>
 		</header>
-		<main class="mx-auto {page.url.pathname.startsWith('/stats') ? 'max-w-5xl' : 'max-w-2xl'} px-3 py-2.5 sm:px-4 sm:py-5">
+		<main class="mx-auto {page.url.pathname.startsWith('/stats') ? 'max-w-5xl' : page.url.pathname.startsWith('/songs') ? 'max-w-4xl' : 'max-w-2xl'} px-3 py-2.5 sm:px-4 sm:py-5">
 			{#if meError}
 				<p class="mb-4 rounded-md border border-bad/40 bg-bad-soft px-3 py-2 text-sm text-bad">Could not load your profile: {meError}</p>
 			{/if}

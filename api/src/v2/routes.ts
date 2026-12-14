@@ -15,6 +15,10 @@ import {type PushSubscriptionDoc, type Reminder, parseTime, pushConfigured, send
 import {
     type QueueDoc, ensureQueueIndexes, markReadestMastered, readestConfigured, syncReadestForUser,
 } from './readest';
+import {
+    type SongDoc, type UserSongDoc, analyzeSongWithAi, attachWordRanks, ensureSongIndexes,
+    extractYoutubeId, fetchYoutubeMeta, parsePlainLyrics, searchLrclib,
+} from './songs';
 import {chooseIDS, FIRST_REVIEW, PROBE, posterior, summarize, type Evidence} from './vocab';
 import {type Chunk, cutGap, validGap, generateChunks, generateCloze, judgeAnswer, verifyGapped, judgeMeaning, normalize, quickMatch, transcribe} from './ai';
 import {reportApiError} from '../sentry';
@@ -62,6 +66,7 @@ async function db(): Promise<Db> {
         await database.collection('ai_exercises').createIndex({definitionId: 1, nativeLang: 1, kind: 1});
         await database.collection('ai_exercises').createIndex({definitionId: 1, kind: 1, answer: 1});
         await ensureQueueIndexes(database);
+        await ensureSongIndexes(database);
         await database.collection('push_subscriptions').createIndex({endpoint: 1}, {unique: true});
         await database.collection('push_subscriptions').createIndex({userId: 1});
     })();
@@ -211,7 +216,7 @@ export async function learnCostFor(database: Db, uid: ObjectId, lang: string): P
     return words >= 5 ? rows.length / words : 4;
 }
 
-type QueuedMeta = { id: string; source: 'readest' | 'manual'; bookTitle?: string; contextSentence?: string };
+type QueuedMeta = { id: string; source: 'readest' | 'song' | 'manual'; bookTitle?: string; contextSentence?: string };
 
 // Następne nowe słowa: najpierw kolejka użytkownika (np. z Readest — bez quick-checka),
 // potem model znajomości słownictwa (vocab.ts / IDS). Brakujące definicje dorabia lexify.
@@ -1103,10 +1108,10 @@ async function getStatsDetail(req: FastifyRequest) {
     return detailedStats(database, uid, learningLanguages, tz);
 }
 
-function wrap(handler: (req: FastifyRequest) => Promise<unknown>) {
+function wrap(handler: (req: FastifyRequest, reply: FastifyReply) => Promise<unknown>) {
     return async (req: FastifyRequest, reply: FastifyReply) => {
         try {
-            return await handler(req);
+            return await handler(req, reply);
         } catch (error) {
             if (error instanceof z.ZodError) {
                 const message = error.issues.map((i) => `${i.path.join('.')}: ${i.message}`).join('; ');
@@ -1225,6 +1230,257 @@ async function deleteQueueItem(req: FastifyRequest) {
     return {ok: true};
 }
 
+// ---- piosenki (YouTube + LRCLIB + AI analiza tekstu i słownictwa) ----
+const addSongBody = z.object({
+    url: z.string().trim().min(5).max(500),
+    lyrics: z.string().trim().max(20_000).optional(),
+    artist: z.string().trim().max(160).optional(),
+    title: z.string().trim().max(200).optional(),
+});
+
+const songWordBody = z.object({
+    word: z.string().trim().min(1).max(80),
+    action: z.enum(['queue', 'know', 'unqueue']),
+});
+
+async function userSongState(database: Db, uid: ObjectId, lang: Lang) {
+    const [cardDocs, queueDocs] = await Promise.all([
+        database.collection<CardDoc>('srs_cards').find({userId: uid, lang}, {projection: {word: 1}}).toArray(),
+        database.collection<QueueDoc>('user_queue').find({userId: uid, lang, status: 'pending'}, {projection: {word: 1}}).toArray(),
+    ]);
+    return {
+        cards: new Set(cardDocs.map((c) => c.word.toLowerCase())),
+        queued: new Set(queueDocs.map((q) => q.word.toLowerCase())),
+    };
+}
+
+function buildSongDetail(userSong: UserSongDoc, song: SongDoc, state: {cards: Set<string>; queued: Set<string>}) {
+    const knownSet = new Set((userSong.knownWords ?? []).map((w) => w.toLowerCase()));
+    const vocab = song.vocab.map((v) => {
+        const key = v.word.toLowerCase();
+        const status: 'card' | 'queued' | 'known' | 'new' = state.cards.has(key)
+            ? 'card'
+            : state.queued.has(key)
+                ? 'queued'
+                : knownSet.has(key)
+                    ? 'known'
+                    : 'new';
+        return {...v, status};
+    });
+    const knownCount = vocab.filter((v) => v.status === 'card' || v.status === 'known').length;
+    const queuedCount = vocab.filter((v) => v.status === 'queued').length;
+    const coveragePct = vocab.length ? Math.round((knownCount / vocab.length) * 100) : 0;
+    return {
+        id: userSong._id!.toHexString(),
+        youtubeId: song.youtubeId,
+        lang: song.lang,
+        title: song.title,
+        artist: song.artist,
+        thumbnailUrl: song.thumbnailUrl,
+        lyricsSource: song.lyricsSource,
+        addedAt: userSong.addedAt.toISOString(),
+        lines: song.lines,
+        vocab,
+        stats: {totalVocab: vocab.length, knownCount, queuedCount, newCount: vocab.length - knownCount - queuedCount, coveragePct},
+    };
+}
+
+async function getSongs(req: FastifyRequest) {
+    const database = await db();
+    const uid = userId(req);
+    const userSongs = await database.collection<UserSongDoc>('user_songs')
+        .find({userId: uid})
+        .sort({addedAt: -1})
+        .limit(100)
+        .toArray();
+    if (!userSongs.length) return {songs: []};
+
+    const songIds = userSongs.map((u) => u.songId);
+    const songsById = new Map(
+        (await database.collection<SongDoc>('songs').find({_id: {$in: songIds}}).toArray())
+            .map((s) => [s._id!.toHexString(), s]),
+    );
+    const langs = [...new Set(userSongs.map((u) => u.lang))];
+    const states = new Map(await Promise.all(langs.map(async (l) => [l, await userSongState(database, uid, l)] as const)));
+
+    const list = userSongs.flatMap((us) => {
+        const song = songsById.get(us.songId.toHexString());
+        if (!song) return [];
+        const detail = buildSongDetail(us, song, states.get(us.lang)!);
+        return [{
+            id: detail.id,
+            youtubeId: detail.youtubeId,
+            lang: detail.lang,
+            title: detail.title,
+            artist: detail.artist,
+            thumbnailUrl: detail.thumbnailUrl,
+            lyricsSource: detail.lyricsSource,
+            addedAt: detail.addedAt,
+            stats: detail.stats,
+        }];
+    });
+    return {songs: list};
+}
+
+async function getSongById(req: FastifyRequest) {
+    const {id} = z.object({id: z.string()}).parse(req.params);
+    if (!ObjectId.isValid(id)) throw Object.assign(new Error('Invalid song id'), {statusCode: 400});
+    const database = await db();
+    const uid = userId(req);
+    const us = await database.collection<UserSongDoc>('user_songs').findOne({_id: new ObjectId(id), userId: uid});
+    if (!us) throw Object.assign(new Error('Song not found'), {statusCode: 404});
+    const song = await database.collection<SongDoc>('songs').findOne({_id: us.songId});
+    if (!song) throw Object.assign(new Error('Song data not found'), {statusCode: 404});
+    const state = await userSongState(database, uid, song.lang);
+    return buildSongDetail(us, song, state);
+}
+
+async function postSong(req: FastifyRequest, reply: FastifyReply) {
+    const body = addSongBody.parse(req.body);
+    const youtubeId = extractYoutubeId(body.url);
+    if (!youtubeId) throw Object.assign(new Error('Please paste a valid YouTube video URL'), {statusCode: 400});
+
+    const database = await db();
+    const uid = userId(req);
+    const user = await loadUser(database, uid);
+    const {nativeLanguage} = settingsOf(user);
+    const now = new Date();
+
+    const songsCol = database.collection<SongDoc>('songs');
+    let song = await songsCol.findOne({youtubeId, nativeLang: nativeLanguage});
+
+    if (!song) {
+        const ytMeta = await fetchYoutubeMeta(youtubeId);
+        const artist = body.artist?.trim() || ytMeta.artist;
+        const title = body.title?.trim() || ytMeta.title;
+
+        let rawLines: {timeSec: number | null; text: string}[];
+        let lyricsSource: 'lrclib' | 'manual';
+        if (body.lyrics) {
+            rawLines = parsePlainLyrics(body.lyrics);
+            if (!rawLines.length) throw Object.assign(new Error('Provided lyrics are empty'), {statusCode: 400});
+            lyricsSource = 'manual';
+        } else {
+            const hit = await searchLrclib(artist, title);
+            if (!hit) {
+                return reply.code(422).send({
+                    code: 'LYRICS_NOT_FOUND',
+                    error: `Lyrics not found in LRCLIB for "${artist} - ${title}". You can adjust the title/artist or paste the lyrics manually.`,
+                    artist,
+                    title,
+                    youtubeId,
+                });
+            }
+            rawLines = hit.lines;
+            lyricsSource = 'lrclib';
+        }
+
+        const ai = await analyzeSongWithAi(rawLines, nativeLanguage, {artist, title});
+        const vocab = await attachWordRanks(database, ai.lang, ai.vocab);
+        const doc: SongDoc = {
+            youtubeId,
+            nativeLang: nativeLanguage,
+            lang: ai.lang,
+            title,
+            artist,
+            thumbnailUrl: ytMeta.thumbnailUrl,
+            lyricsSource,
+            lines: ai.lines,
+            vocab,
+            createdAt: now,
+            updatedAt: now,
+        };
+        const ins = await songsCol.insertOne(doc);
+        song = {...doc, _id: ins.insertedId};
+    }
+
+    const userSongsCol = database.collection<UserSongDoc>('user_songs');
+    await userSongsCol.updateOne(
+        {userId: uid, youtubeId},
+        {
+            $setOnInsert: {userId: uid, youtubeId, knownWords: [], addedAt: now},
+            $set: {songId: song._id!, lang: song.lang, title: song.title, artist: song.artist, updatedAt: now},
+        },
+        {upsert: true},
+    );
+    const savedUs = (await userSongsCol.findOne({userId: uid, youtubeId}))!;
+    const state = await userSongState(database, uid, song.lang);
+    return buildSongDetail(savedUs, song, state);
+}
+
+async function postSongWord(req: FastifyRequest) {
+    const {id} = z.object({id: z.string()}).parse(req.params);
+    if (!ObjectId.isValid(id)) throw Object.assign(new Error('Invalid song id'), {statusCode: 400});
+    const {word: rawWord, action} = songWordBody.parse(req.body);
+    const database = await db();
+    const uid = userId(req);
+    const us = await database.collection<UserSongDoc>('user_songs').findOne({_id: new ObjectId(id), userId: uid});
+    if (!us) throw Object.assign(new Error('Song not found'), {statusCode: 404});
+    const song = await database.collection<SongDoc>('songs').findOne({_id: us.songId});
+    if (!song) throw Object.assign(new Error('Song data not found'), {statusCode: 404});
+
+    const match = song.vocab.find((v) => v.word.toLowerCase() === rawWord.toLowerCase());
+    const word = match?.word ?? rawWord;
+    const now = new Date();
+    const userSongsCol = database.collection<UserSongDoc>('user_songs');
+    const queueCol = database.collection<QueueDoc>('user_queue');
+
+    if (action === 'queue') {
+        const existingCard = await database.collection<CardDoc>('srs_cards').findOne({userId: uid, lang: song.lang, word}, {projection: {_id: 1}});
+        if (!existingCard) {
+            const line = match ? song.lines[match.lineIndex] : undefined;
+            const songLabel = song.artist ? `${song.artist} — ${song.title}` : song.title;
+            await queueCol.updateOne(
+                {userId: uid, lang: song.lang, word},
+                {
+                    $setOnInsert: {userId: uid, lang: song.lang, word, addedAt: now},
+                    $set: {
+                        status: 'pending',
+                        source: 'song',
+                        sourceId: `yt:${song.youtubeId}`,
+                        bookTitle: songLabel,
+                        ...(line?.text ? {contextSentence: line.text} : {}),
+                        updatedAt: now,
+                    },
+                    $unset: {dismissedAt: ''},
+                },
+                {upsert: true},
+            );
+            // w tle wstępnie wygeneruj definicję, żeby karta czekała gotowa na sesję
+            void database.collection('definitions').findOne({lang: song.lang, style: 'wordup', word}, {projection: {_id: 1}})
+                .then((exists) => (exists ? null : lexifyDefine(word, song.lang)))
+                .catch(() => {});
+        }
+        await userSongsCol.updateOne({_id: us._id}, {$pull: {knownWords: word}, $set: {updatedAt: now}});
+    } else if (action === 'know') {
+        await userSongsCol.updateOne({_id: us._id}, {$addToSet: {knownWords: word}, $set: {updatedAt: now}});
+        await queueCol.updateMany(
+            {userId: uid, lang: song.lang, word, status: 'pending'},
+            {$set: {status: 'dismissed', dismissedAt: now, updatedAt: now}},
+        );
+    } else {
+        await userSongsCol.updateOne({_id: us._id}, {$pull: {knownWords: word}, $set: {updatedAt: now}});
+        await queueCol.updateMany(
+            {userId: uid, lang: song.lang, word, status: 'pending'},
+            {$set: {status: 'dismissed', dismissedAt: now, updatedAt: now}},
+        );
+    }
+
+    const updatedUs = (await userSongsCol.findOne({_id: us._id}))!;
+    const state = await userSongState(database, uid, song.lang);
+    return buildSongDetail(updatedUs, song, state);
+}
+
+async function deleteSong(req: FastifyRequest) {
+    const {id} = z.object({id: z.string()}).parse(req.params);
+    if (!ObjectId.isValid(id)) throw Object.assign(new Error('Invalid song id'), {statusCode: 400});
+    const database = await db();
+    const uid = userId(req);
+    const res = await database.collection<UserSongDoc>('user_songs').deleteOne({_id: new ObjectId(id), userId: uid});
+    if (!res.deletedCount) throw Object.assign(new Error('Song not found'), {statusCode: 404});
+    return {ok: true};
+}
+
 export function registerV2(server: FastifyInstance) {
     server.get('/v2/me', PROTECTED, wrap(getMe));
     server.get('/v2/push/key', PROTECTED, wrap(async () => ({publicKey: pushConfigured() ? config.VAPID_PUBLIC_KEY : null})));
@@ -1237,6 +1493,11 @@ export function registerV2(server: FastifyInstance) {
     server.post('/v2/queue', PROTECTED, wrap(postQueue));
     server.post('/v2/queue/sync', PROTECTED, wrap(postQueueSync));
     server.delete('/v2/queue/:id', PROTECTED, wrap(deleteQueueItem));
+    server.get('/v2/songs', PROTECTED, wrap(getSongs));
+    server.post('/v2/songs', PROTECTED, wrap(postSong));
+    server.get('/v2/songs/:id', PROTECTED, wrap(getSongById));
+    server.post('/v2/songs/:id/word', PROTECTED, wrap(postSongWord));
+    server.delete('/v2/songs/:id', PROTECTED, wrap(deleteSong));
     server.get('/v2/session', PROTECTED, wrap(getSession));
     server.get('/v2/practice', PROTECTED, wrap(getPractice));
     server.post('/v2/review', PROTECTED, wrap(postReview));

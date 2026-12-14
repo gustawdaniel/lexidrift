@@ -13,7 +13,7 @@ export interface QueueDoc {
     userId: ObjectId;
     lang: QueueLang;
     word: string;
-    source: 'readest' | 'manual';
+    source: 'readest' | 'song' | 'manual';
     sourceId?: string;
     bookTitle?: string;
     contextSentence?: string;

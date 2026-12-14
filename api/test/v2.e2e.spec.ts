@@ -466,6 +466,63 @@ describe('stats log', () => {
         expect(qAfter.json().items).toHaveLength(0);
         expect(qAfter.json().recent.map((x: {word: string}) => x.word)).toEqual(['perro']);
     });
+
+    it('serves cached songs, supports queueing/marking known words, and feeds song lines into /v2/session', async () => {
+        const app = await testApp();
+        const {auth} = await seedUser(db, {newPerDay: 2});
+        const now = new Date();
+        await db.collection('songs').insertOne({
+            youtubeId: 'iax855jAlak',
+            nativeLang: 'en',
+            lang: LANG,
+            title: 'BIKINI GRELL',
+            artist: 'Ikkimel',
+            thumbnailUrl: 'https://i.ytimg.com/vi/iax855jAlak/hqdefault.jpg',
+            lyricsSource: 'lrclib',
+            lines: [
+                {index: 0, timeSec: 0.04, text: 'El perro corre por la casa', translation: 'Pies biegnie przez dom'},
+                {index: 1, timeSec: 3.18, text: 'Quiero agua fría', translation: 'Chcę zimnej wody'},
+            ],
+            vocab: [
+                {word: 'perro', surface: 'perro', translation: 'pies', lineIndex: 0, rank: 5},
+                {word: 'agua', surface: 'agua', translation: 'woda', lineIndex: 1, rank: 4},
+            ],
+            createdAt: now,
+            updatedAt: now,
+        });
+
+        const addRes = await app.inject({
+            method: 'POST', url: '/v2/songs', headers: auth,
+            payload: {url: 'https://www.youtube.com/watch?v=iax855jAlak'},
+        });
+        expect(addRes.statusCode).toBe(200);
+        const songId = addRes.json().id;
+        expect(addRes.json().stats).toEqual({totalVocab: 2, knownCount: 0, queuedCount: 0, newCount: 2, coveragePct: 0});
+
+        // kolejkowanie "perro" + oznaczenie "agua" jako znane
+        const qWord = await app.inject({method: 'POST', url: `/v2/songs/${songId}/word`, headers: auth, payload: {word: 'perro', action: 'queue'}});
+        expect(qWord.statusCode).toBe(200);
+        const kWord = await app.inject({method: 'POST', url: `/v2/songs/${songId}/word`, headers: auth, payload: {word: 'agua', action: 'know'}});
+        expect(kWord.statusCode).toBe(200);
+        expect(kWord.json().stats).toEqual({totalVocab: 2, knownCount: 1, queuedCount: 1, newCount: 0, coveragePct: 50});
+
+        const list = await app.inject({method: 'GET', url: '/v2/songs', headers: auth});
+        expect(list.json().songs).toHaveLength(1);
+        expect(list.json().songs[0].stats.coveragePct).toBe(50);
+
+        // "perro" trafia na pierwszą pozycję w sesji ze źródłem "song" i wersem z piosenki
+        const sess = await app.inject({method: 'GET', url: '/v2/session?limit=5&lang=es', headers: auth});
+        expect(sess.json().items[0].definition.word).toBe('perro');
+        expect(sess.json().items[0].queued).toMatchObject({
+            source: 'song',
+            bookTitle: 'Ikkimel — BIKINI GRELL',
+            contextSentence: 'El perro corre por la casa',
+        });
+
+        const del = await app.inject({method: 'DELETE', url: `/v2/songs/${songId}`, headers: auth});
+        expect(del.statusCode).toBe(200);
+        expect((await app.inject({method: 'GET', url: '/v2/songs', headers: auth})).json().songs).toHaveLength(0);
+    });
 });
 
 describe('video worker routes', () => {

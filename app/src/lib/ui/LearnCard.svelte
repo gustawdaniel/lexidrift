@@ -84,7 +84,7 @@
 <article class="space-y-4">
 	<div class="flex items-center justify-between">
 		<span class="label-caps">
-			new word · #{definition.rank}{definition.functionWord ? ' · learn it in phrases' : ''}{#if queued} · from {queued.bookTitle ?? (queued.source === 'readest' ? 'Readest' : 'queue')}{/if}
+			new word · #{definition.rank}{definition.functionWord ? ' · learn it in phrases' : ''}{#if queued} · from {queued.bookTitle ?? (queued.source === 'readest' ? 'Readest' : queued.source === 'song' ? 'song' : 'queue')}{/if}
 		</span>
 		<LangBadge lang={definition.lang} />
 	</div>
