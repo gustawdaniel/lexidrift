@@ -1,5 +1,5 @@
 # Stage 1: Build
-FROM node:26-alpine AS builder
+FROM node:26.15.1-alpine AS builder
 
 # Enable pnpm via npm
 RUN npm install -g pnpm@9.15.4
@@ -20,7 +20,7 @@ COPY . .
 RUN pnpm build
 
 # Stage 2: Runtime
-FROM node:26-alpine
+FROM node:26.15.1-alpine
 
 # Enable pnpm in runtime stage for managing dependencies (optional)
 RUN npm install -g pnpm@9.15.4
