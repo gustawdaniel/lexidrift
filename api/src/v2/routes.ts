@@ -69,6 +69,8 @@ async function db(): Promise<Db> {
         await database.collection('srs_cards').createIndex({userId: 1, definitionId: 1}, {unique: true});
         await database.collection('srs_cards').createIndex({userId: 1, lang: 1, due: 1});
         await database.collection('srs_reviews').createIndex({userId: 1, reviewedAt: -1});
+        // ta sama odpowiedź ponowiona po zaniku sieci nie może zapisać się drugi raz
+        await database.collection('srs_reviews').createIndex({userId: 1, clientEventId: 1}, {unique: true, partialFilterExpression: {clientEventId: {$type: 'string'}}});
         await database.collection('ai_exercises').createIndex({definitionId: 1, nativeLang: 1, kind: 1});
         await database.collection('ai_exercises').createIndex({definitionId: 1, kind: 1, answer: 1});
         await ensureQueueIndexes(database);
@@ -732,12 +734,53 @@ const reviewBody = z.object({
     variant: z.string().max(32).optional(),
     // pierwsze zetknięcie z nowym słowem jako pytanie (bez nauki) — dowód dla modelu znajomości słownictwa
     probe: z.boolean().optional(),
+    // identyfikator odpowiedzi nadany przez aplikację: ponowienie z tym samym id zwraca zapisany wynik
+    clientEventId: z.string().min(8).max(64).optional(),
+    // odpowiedź czekała na telefonie/komputerze na powrót sieci: liczy się chwila odpowiedzi (answeredAt), nie wysłania
+    delayed: z.boolean().optional(),
 });
+
+// ponowienie może przyjść, gdy pierwsze żądanie jeszcze trwa (timeout po stronie klienta) — czekamy na jego wynik
+const reviewsInFlight = new Map<string, ReturnType<typeof saveReview>>();
 
 async function postReview(req: FastifyRequest) {
     const body = reviewBody.parse(req.body);
-    const database = await db();
     const uid = userId(req);
+    if (!body.clientEventId) return saveReview(uid, body);
+    const key = `${uid.toHexString()}:${body.clientEventId}`;
+    const running = reviewsInFlight.get(key);
+    if (running) return running;
+    const saving = saveReview(uid, body).finally(() => reviewsInFlight.delete(key));
+    reviewsInFlight.set(key, saving);
+    return saving;
+}
+
+const MAX_REVIEW_DELAY_MS = 7 * 86_400_000;
+
+// Chwila odpowiedzi dla FSRS. Zegar klienta ograniczamy: nie w przyszłości, nie dawniej niż tydzień, nie przed poprzednią powtórką.
+function reviewTime(body: {delayed?: boolean; answeredAt?: string}, lastReview: Date | undefined): Date {
+    const now = Date.now();
+    if (!body.delayed || !body.answeredAt) return new Date(now);
+    const earliest = Math.max(now - MAX_REVIEW_DELAY_MS, lastReview?.getTime() ?? 0);
+    return new Date(Math.min(now, Math.max(earliest, new Date(body.answeredAt).getTime())));
+}
+
+function reviewResult(score: number | null, rating: number, committed: boolean, card: CardDoc | null) {
+    return {
+        score, rating, committed,
+        card: card ? {state: card.state, stability: card.stability, due: card.due.toISOString(), reps: card.reps, lapses: card.lapses} : null,
+    };
+}
+
+async function saveReview(uid: ObjectId, body: z.infer<typeof reviewBody>) {
+    const database = await db();
+    if (body.clientEventId) {
+        const done = await database.collection('srs_reviews').findOne({userId: uid, clientEventId: body.clientEventId});
+        if (done) {
+            const card = await database.collection<CardDoc>('srs_cards').findOne({userId: uid, definitionId: done.definitionId});
+            return reviewResult(done.score, done.rating ?? Rating.Good, done.committed, card);
+        }
+    }
     const definition = await database.collection<DefinitionDoc>('definitions').findOne({_id: new ObjectId(body.definitionId)});
     if (!definition) throw Object.assign(new Error('Definition not found'), {statusCode: 404});
 
@@ -749,10 +792,10 @@ async function postReview(req: FastifyRequest) {
     });
     const rating = (body.rating ?? (score === null ? Rating.Good : ratingFromScore(score))) as Grade;
 
-    const now = new Date();
     const cards = database.collection<CardDoc>('srs_cards');
     const definitionOid = definition._id;
     const existing = await cards.findOne({userId: uid, definitionId: definitionOid});
+    const now = reviewTime(body, existing?.last_review);
     let card: CardDoc | null = existing;
     if (body.commit && body.event === 'answer') {
         const next = review(existing, rating, now);
@@ -795,12 +838,10 @@ async function postReview(req: FastifyRequest) {
         elapsedDaysBefore: existing?.last_review ? (now.getTime() - existing.last_review.getTime()) / 86_400_000 : null,
         stabilityBefore: existing?.stability ?? null, difficultyBefore: existing?.difficulty ?? null,
         stabilityAfter: card?.stability ?? null, dueAfter: card?.due ?? null, reviewedAt: now,
+        ...(body.clientEventId ? {clientEventId: body.clientEventId, delayed: body.delayed ?? false} : {}),
     });
 
-    return {
-        score, rating, committed: body.commit && body.event === 'answer',
-        card: card ? {state: card.state, stability: card.stability, due: card.due.toISOString(), reps: card.reps, lapses: card.lapses} : null,
-    };
+    return reviewResult(score, rating, body.commit && body.event === 'answer', card);
 }
 
 function clozeFromExamples(definition: DefinitionDoc, nativeLang: Lang) {

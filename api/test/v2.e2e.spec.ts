@@ -205,6 +205,43 @@ describe('review → FSRS', () => {
         expect(log).toMatchObject({word: 'casa', mode: 'learn', committed: true, correct: true, sessionId: 's1', attempt: 3, gapCards: 2, retrievabilityBefore: null});
     });
 
+    it('a retried answer (same clientEventId) is saved once, also when both requests overlap', async () => {
+        const app = await testApp();
+        const {id, auth} = await seedUser(db);
+        const send = (clientEventId: string) => app.inject({method: 'POST', url: '/v2/review', headers: auth,
+            payload: {definitionId: defs.get('casa')!.toHexString(), mode: 'recognize', correct: true, timeTakenMs: 2000, clientEventId}});
+        const [a, b] = await Promise.all([send('event-0001'), send('event-0001')]);
+        const later = await send('event-0001');
+        expect([a.statusCode, b.statusCode, later.statusCode]).toEqual([200, 200, 200]);
+        expect(b.json()).toEqual(a.json());
+        expect(later.json()).toEqual(a.json());
+        expect(await db.collection('srs_reviews').countDocuments({userId: id})).toBe(1);
+        expect(await db.collection('srs_cards').findOne({userId: id})).toMatchObject({reps: 1});
+
+        await send('event-0002');
+        expect(await db.collection('srs_reviews').countDocuments({userId: id})).toBe(2);
+    });
+
+    it('an answer delayed by a lost connection counts from the moment it was given, within sane limits', async () => {
+        const app = await testApp();
+        const {id, auth} = await seedUser(db);
+        const send = (word: string, answeredAt: Date, clientEventId: string) => app.inject({method: 'POST', url: '/v2/review', headers: auth,
+            payload: {definitionId: defs.get(word)!.toHexString(), mode: 'recognize', correct: true, timeTakenMs: 2000, clientEventId, delayed: true, answeredAt: answeredAt.toISOString()}});
+        const card = (word: string) => db.collection('srs_cards').findOne({userId: id, word});
+        const hours = (n: number) => new Date(Date.now() + n * 3_600_000);
+
+        const yesterday = hours(-20);
+        expect((await send('casa', yesterday, 'late-0001')).statusCode).toBe(200);
+        expect((await card('casa'))!.last_review).toEqual(yesterday);
+        expect((await db.collection('srs_reviews').findOne({clientEventId: 'late-0001'}))!.reviewedAt).toEqual(yesterday);
+
+        // zegar klienta w przyszłości albo sprzed poprzedniej powtórki nie psuje harmonogramu
+        await send('perro', hours(48), 'late-0002');
+        expect((await card('perro'))!.last_review.getTime()).toBeLessThanOrEqual(Date.now());
+        await send('casa', hours(-60), 'late-0003');
+        expect((await card('casa'))!.last_review).toEqual(yesterday);
+    });
+
     it('an uncommitted in-session repeat is logged but does not touch the schedule', async () => {
         const app = await testApp();
         const {id, auth} = await seedUser(db);
