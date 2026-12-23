@@ -130,20 +130,19 @@ describe('session queue', () => {
         expect(items).toHaveLength(1);
     });
 
-    it('a word known in a quick check uses a quarter of a daily slot and still gets a review date', async () => {
+    it('a word known in a quick check uses a full daily slot, so new cards (and later reviews) never exceed the limit', async () => {
         const app = await testApp();
-        const {id, auth} = await seedUser(db, {newPerDay: 2});
-        const known = (word: string) => app.inject({method: 'POST', url: '/v2/review', headers: auth,
-            payload: {definitionId: defs.get(word)!.toHexString(), mode: 'recognize', correct: true, commit: true, rating: 4, probe: true, timeTakenMs: 2000}});
+        const {id, auth} = await seedUser(db, {newPerDay: 3});
         const newLeft = async () => (await app.inject({method: 'GET', url: '/v2/session?limit=20', headers: auth})).json().stats.newLeft[LANG];
-        for (const word of ['casa', 'perro', 'agua', 'libro']) expect((await known(word)).statusCode).toBe(200);
-        expect(await newLeft()).toBe(1); // 2 − 4 × ¼
+        for (const [i, word] of ['casa', 'perro', 'agua'].entries()) {
+            const res = await app.inject({method: 'POST', url: '/v2/review', headers: auth,
+                payload: {definitionId: defs.get(word)!.toHexString(), mode: 'recognize', correct: true, commit: true, rating: 4, probe: true, timeTakenMs: 2000}});
+            expect(res.statusCode).toBe(200);
+            expect(await newLeft()).toBe(2 - i);
+        }
+        // znane słowo wraca w zwykłych powtórkach
         const card = await db.collection('srs_cards').findOne({userId: id, word: 'casa'});
         expect(card!.due.getTime()).toBeGreaterThan(Date.now() + 86_400_000);
-
-        // zwykłe nowe słowo wciąż liczy się w całości
-        await app.inject({method: 'POST', url: '/v2/review', headers: auth, payload: {definitionId: defs.get('que')!.toHexString(), mode: 'chunk', correct: true, commit: true, timeTakenMs: 2000}});
-        expect(await newLeft()).toBe(0);
     });
 
     it('counts words introduced today and pending ones against the daily limit', async () => {

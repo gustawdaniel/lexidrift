@@ -482,9 +482,6 @@ async function postSessionSync(req: FastifyRequest) {
     return {staleIds, stats: {dueTotal}, today};
 }
 
-// Słowo znane już w quick checku kosztuje jedną odpowiedź zamiast ok. czterech, więc zużywa ¼ miejsca w dziennym limicie nowych słów
-const KNOWN_CHECK_COST = 0.25;
-
 async function getSession(req: FastifyRequest) {
     const {limit, exclude, pending, lang: focusLang} = sessionQuery.parse(req.query);
     const excluded = exclude.split(',').filter(Boolean);
@@ -522,13 +519,8 @@ async function getSession(req: FastifyRequest) {
     const freeSlots = Math.max(0, limit - dueCards.length);
     const perLangSlots = Math.max(1, Math.ceil(Math.max(freeSlots, Math.ceil(limit * 0.3)) / activeLangs.length));
     for (const lang of activeLangs) {
-        const probesToday = (query: object) => database.collection('srs_reviews').countDocuments({userId: uid, lang, probe: true, reviewedAt: {$gte: today}, ...query});
-        const [created, failedChecks, knownChecks] = await Promise.all([
-            cards.countDocuments({userId: uid, lang, createdAt: {$gte: today}}),
-            probesToday({correct: false}),
-            probesToday({committed: true}), // znane słowo: karta powstała od razu, bez nauki
-        ]);
-        const introducedToday = created + failedChecks - knownChecks * (1 - KNOWN_CHECK_COST);
+        const introducedToday = await cards.countDocuments({userId: uid, lang, createdAt: {$gte: today}})
+            + await database.collection('srs_reviews').countDocuments({userId: uid, lang, probe: true, correct: false, reviewedAt: {$gte: today}});
         const langLimit = newPerDayByLang[lang] ?? newPerDay;
         const allowance = Math.floor(Math.max(0, langLimit - introducedToday - (pendingNew[lang] ?? 0)) * throttle);
         newLeft[lang] = allowance;
