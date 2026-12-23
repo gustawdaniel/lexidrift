@@ -1,6 +1,7 @@
-import {afterAll, beforeEach, describe, expect, it, vi} from 'vitest';
+import {afterAll, afterEach, beforeEach, describe, expect, it, vi} from 'vitest';
 import jwt from 'jsonwebtoken';
 import {ObjectId, type Db} from 'mongodb';
+import {config} from '../src/config';
 import {closeDb} from '../src/db';
 import {LANG, WORDS, noonOffset, resetDb, seedUser, seedWordsAndDefinitions, testApp} from './helpers';
 
@@ -297,6 +298,64 @@ describe('answer check (without AI)', () => {
         expect(await check('Qué')).toMatchObject({correct: true, by: 'exact'});
         expect(await check('Espero que me entiendas')).toMatchObject({correct: true, by: 'exact'});
         expect(await check('   ')).toMatchObject({correct: false, by: 'empty'});
+    });
+});
+
+describe('answer check (AI answers mocked)', () => {
+    const sentence = {text: 'Espero que me entiendas.', gapped: 'Espero ___ me entiendas.', answer: 'que', translation: 'I hope you understand me.'};
+    let replies: {judge: object; verifierOk: boolean};
+    let asked: {judge: number; verifier: number};
+
+    beforeEach(() => {
+        asked = {judge: 0, verifier: 0};
+        config.OPENAI_API_KEY = 'test';
+        vi.stubGlobal('fetch', async (_url: string, init: {body: string}) => {
+            const verifier = JSON.parse(init.body).messages[0].content.includes('proofreader');
+            asked[verifier ? 'verifier' : 'judge']++;
+            const content = JSON.stringify(verifier ? {results: [{i: 0, ok: replies.verifierOk}]} : replies.judge);
+            return new Response(JSON.stringify({choices: [{message: {content}}]}));
+        });
+    });
+    afterEach(() => {
+        config.OPENAI_API_KEY = '';
+        vi.unstubAllGlobals();
+    });
+
+    async function setup() {
+        const app = await testApp();
+        const {auth} = await seedUser(db);
+        await db.collection('ai_exercises').insertOne({definitionId: defs.get('que')!, nativeLang: 'en', kind: 'chunks', verified: true, exercise: {chunks: [sentence, {...sentence, text: 'Creo que sí.', gapped: 'Creo ___ sí.'}, {...sentence, text: 'Dice que no.', gapped: 'Dice ___ no.'}]}});
+        const check = async (answer: string, s = sentence) => (await app.inject({method: 'POST', url: '/v2/check', headers: auth,
+            payload: {definitionId: defs.get('que')!.toHexString(), answer, expected: 'que', prompt: s.gapped, direction: 'form', exercise: {kind: 'chunk', text: s.text}}})).json();
+        const chunks = async () => (await db.collection('ai_exercises').findOne({kind: 'chunks'}))!.exercise.chunks.length;
+        return {check, chunks};
+    }
+
+    it('a judge calling a good exercise broken neither deletes it nor voids the answer (reported: "by the time")', async () => {
+        const {check, chunks} = await setup();
+        replies = {judge: {exerciseBroken: true, correct: false, feedback: 'made-up rule', correctForm: 'como'}, verifierOk: true};
+        expect(await check('como')).toMatchObject({correct: false, exerciseBroken: false, correctForm: 'que', feedback: ''});
+        expect(await chunks()).toBe(3);
+        expect(await db.collection('exercise_reports').countDocuments({})).toBe(0);
+    });
+
+    it('an exercise that also fails the grammar check is removed and reported', async () => {
+        const {check, chunks} = await setup();
+        replies = {judge: {exerciseBroken: true, correct: false, feedback: '', correctForm: 'como'}, verifierOk: false};
+        expect(await check('como')).toMatchObject({exerciseBroken: true});
+        expect(await chunks()).toBe(2);
+        expect(await db.collection('exercise_reports').countDocuments({by: 'ai'})).toBe(1);
+    });
+
+    it('a verdict is reused for the same sentence only (reported: explanation of "mit" shown for "zu")', async () => {
+        const {check} = await setup();
+        replies = {judge: {correct: false, feedback: 'about the first sentence', correctForm: 'que'}, verifierOk: true};
+        await check('como');
+        const calls = asked.judge;
+        expect((await check('como')).cached).toBe(true);
+        expect(asked.judge).toBe(calls);
+        replies.judge = {correct: false, feedback: 'about the second sentence', correctForm: 'que'};
+        expect((await check('como', {...sentence, text: 'Creo que sí.', gapped: 'Creo ___ sí.'})).feedback).toBe('about the second sentence');
     });
 });
 

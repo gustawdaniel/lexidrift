@@ -25,6 +25,7 @@ import {
 import {buildLearningDiagnostic, renderTutorPrompt} from './tutor';
 import {type ApiTokenDoc, createApiToken, ensureApiTokenIndexes} from './mcp';
 import {S3Adapter} from '../helpers/storage/s3';
+import {isProperName} from './names';
 import {chooseWords, FIRST_REVIEW, PROBE, pKnow, posterior, summarize, type Evidence, type Posterior} from './vocab';
 import {type Chunk, cutGap, validGap, generateChunks, generateCloze, judgeAnswer, verifyGapped, judgeMeaning, normalize, quickMatch, transcribe} from './ai';
 import {reportApiError} from '../sentry';
@@ -228,6 +229,18 @@ export async function learnCostFor(database: Db, uid: ObjectId, lang: string): P
 
 type QueuedMeta = { id: string; source: 'readest' | 'song' | 'manual'; bookTitle?: string; contextSentence?: string };
 
+// Nazwy własne wśród zdefiniowanych słów (emerson, york) — nie uczymy ich; odświeżane jak lista słów
+const nameCache = new Map<string, {at: number; names: Set<string>}>();
+async function properNames(database: Db, lang: string): Promise<Set<string>> {
+    const hit = nameCache.get(lang);
+    if (hit && Date.now() - hit.at < 600_000) return hit.names;
+    const defs = await database.collection<DefinitionDoc>('definitions')
+        .find({lang: lang as Lang, style: 'wordup'}, {projection: {word: 1, lang: 1, translation: 1, examples: 1}}).toArray();
+    const names = new Set(defs.filter(isProperName).map((d) => d.word));
+    nameCache.set(lang, {at: Date.now(), names});
+    return names;
+}
+
 // Następne nowe słowa: najpierw kolejka użytkownika (np. z Readest — bez quick-checka),
 // potem model znajomości słownictwa (vocab.ts). Brakujące definicje dorabia lexify.
 async function nextNewDefinitions(database: Db, uid: ObjectId, lang: Lang, count: number, budget: { lexifyCalls: number }, excludedIds: string[] = []): Promise<{def: DefinitionDoc; probe: boolean; queued?: QueuedMeta}[]> {
@@ -280,7 +293,8 @@ async function nextNewDefinitions(database: Db, uid: ObjectId, lang: Lang, count
 
     // 2. Resztę slotów dopełnia model (vocab.ts) z listy frekwencyjnej 50k
     const wordAt = new Map(list.map((w) => [w.rank, w.word]));
-    const candidates = list.filter((w) => !started.has(w.word)).map((w) => w.rank);
+    const names = await properNames(database, lang);
+    const candidates = list.filter((w) => !started.has(w.word) && !names.has(w.word)).map((w) => w.rank);
     const evidence = await vocabEvidence(database, uid, lang);
     const post = posterior(evidence);
     // oblane sprawdzenie = obserwacja "nie znasz" dla tego słowa (P ≈ b), zostaje w puli i czeka na swoją kolej
@@ -301,6 +315,10 @@ async function nextNewDefinitions(database: Db, uid: ObjectId, lang: Lang, count
             if (!(await lexifyDefine(word, lang))) continue;
             def = await database.collection<DefinitionDoc>('definitions').findOne({lang, style: 'wordup', word});
             if (!def) continue;
+            if (isProperName(def)) { // świeża definicja: okazało się, że to nazwa własna
+                names.add(def.word);
+                continue;
+            }
         }
         result.push({def, probe: pick.probe});
     }
@@ -994,7 +1012,19 @@ function answeredInContext(answer: string, expected: string, gapped: string): bo
 }
 
 // v2: najpierw tani model z eskalacją, inne znaczenia słowa liczą się w rozpoznawaniu (can = be able to)
-const JUDGE_VERSION = 2;
+// v3: ocena zapamiętana osobno dla każdego zdania (wcześniej wyjaśnienie z "mit ___" trafiało do "zu ___ Park")
+const JUDGE_VERSION = 3;
+
+// Sędzia uznał zadanie za zepsute — sprawdzamy to osobną kontrolą gramatyki, zanim cokolwiek usuniemy.
+// Do 2026-12-23 sędzia usunął tak 9 zadań i wszystkie wyglądały na poprawne ("by the time", "Письмо для вас").
+async function confirmBroken(database: Db, definition: DefinitionDoc, exercise: {kind: 'chunk' | 'cloze'; text: string}): Promise<boolean> {
+    const docs = await database.collection('ai_exercises').find({definitionId: definition._id, kind: exercise.kind === 'chunk' ? 'chunks' : 'cloze'}).toArray();
+    const found = docs.flatMap((d): {gapped: string; answer: string; translation: string}[] => (exercise.kind === 'chunk'
+        ? (d.exercise.chunks as Chunk[]).filter((c) => c.text === exercise.text)
+        : d.exercise.sentence === exercise.text ? [{gapped: d.exercise.sentence, answer: d.exercise.answer, translation: d.exercise.translation}] : []))[0];
+    if (!found) return true; // zdanie spoza cache (przykład ze słownika): nie ma czego usuwać, odpowiedzi nie liczymy
+    return (await verifyCached(definition.lang, [found])) === false;
+}
 
 async function postCheck(req: FastifyRequest) {
     const body = checkBody.parse(req.body);
@@ -1021,16 +1051,22 @@ async function postCheck(req: FastifyRequest) {
         expected: normalize(body.expected), answer: normalize(body.answer),
         // wersja promptu sędziego: po zmianie zasad oceny stare werdykty z cache przestają obowiązywać
         judge: JUDGE_VERSION,
+        // to samo słowo i odpowiedź w innym zdaniu to inne pytanie
+        prompt: body.prompt.replace(/\s+/g, ' ').trim(),
     };
     const cached = await cache.findOne(cacheKey);
     if (cached) return {...cached.exercise, by: 'ai', cached: true};
     try {
-        const verdict = body.direction === 'meaning'
+        let verdict = body.direction === 'meaning'
             ? await judgeMeaning({
                 lang: definition.lang, nativeLang: nativeLanguage, word: definition.word, expected: body.expected,
                 definition: definition.definition[nativeLanguage] ?? '', answer: body.answer,
             })
             : await judgeAnswer({lang: definition.lang, nativeLang: nativeLanguage, expected: body.expected, answer: body.answer, prompt: body.prompt});
+        if (verdict.exerciseBroken && body.exercise && !(await confirmBroken(database, definition, body.exercise))) {
+            // zadanie jest dobre: zwykła ocena, bez wyjaśnienia sędziego (dotyczyło rzekomego błędu)
+            verdict = {...verdict, exerciseBroken: false, correctForm: body.expected, feedback: ''};
+        }
         if (verdict.exerciseBroken && body.exercise) {
             // zepsute zadanie: nie liczymy, usuwamy z cache, zapisujemy do przeglądu
             await removeExercise(database, definition._id, body.exercise.kind, body.exercise.text);
