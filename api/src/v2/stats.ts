@@ -272,7 +272,7 @@ export async function statsLog(database: Db, uid: ObjectId) {
         answer?: string | null; expected?: string | null;
     }>('srs_reviews')
         .find({userId: uid, correct: {$in: [true, false]}}, {projection: {userId: 0}})
-        .sort({reviewedAt: -1}).limit(LOG_LIMIT).toArray();
+        .sort({reviewedAt: -1, _id: -1}).limit(LOG_LIMIT).toArray();
     rows.reverse();
     const cards = await database.collection<CardDoc>('srs_cards').find({userId: uid}).toArray();
 
