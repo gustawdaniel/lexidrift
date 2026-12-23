@@ -2,7 +2,7 @@
 import 'dotenv/config';
 process.env.MONGO_URI = process.env.PROD_MONGO_URI;
 import {MongoClient} from 'mongodb';
-import {chooseIDS, posterior, PROBE, summarize} from '../src/v2/vocab';
+import {chooseWords, posterior, PROBE, summarize} from '../src/v2/vocab';
 (async () => {
     const {vocabEvidence, learnCostFor, wordList} = await import('../src/v2/routes');
     const c = await MongoClient.connect(process.env.PROD_MONGO_URI!);
@@ -16,7 +16,7 @@ import {chooseIDS, posterior, PROBE, summarize} from '../src/v2/vocab';
         const cost = await learnCostFor(db, uid, lang);
         const rankOf = new Map(list.map((w) => [w.word, w.rank]));
         const probes = ev.filter((e) => e.kind === 'probe');
-        const picks = chooseIDS(post, list.filter((w) => !started.has(w.word)).map((w) => w.rank), 10, {
+        const picks = chooseWords(post, list.filter((w) => !started.has(w.word)).map((w) => w.rank), 10, {
             learnCost: cost, observed: new Map(probes.filter((e) => !e.ok).map((e) => [e.rank, PROBE.b])), noProbe: new Set(probes.map((e) => rankOf.get(e.word) ?? e.rank)),
         });
         const wordAt = new Map(list.map((w) => [w.rank, w.word]));

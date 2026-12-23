@@ -6,7 +6,7 @@
 	import { LANG_FLAG, LANG_NAME, LANGS, type Lang } from '#lib/langs.js';
 	import LangBadge from './LangBadge.svelte';
 
-	// Kolejka słówek z czytania (Readest + dodawanie ręczne): wchodzą przed IDS w ramach dziennego limitu.
+	// Kolejka słówek z czytania (Readest + dodawanie ręczne): wchodzą przed doborem z modelu w ramach dziennego limitu.
 	let items = $state<QueueItem[]>([]);
 	let readestConfigured = $state(false);
 	let readestConnected = $state(false);

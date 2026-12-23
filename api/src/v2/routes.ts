@@ -25,7 +25,7 @@ import {
 import {buildLearningDiagnostic, renderTutorPrompt} from './tutor';
 import {type ApiTokenDoc, createApiToken, ensureApiTokenIndexes} from './mcp';
 import {S3Adapter} from '../helpers/storage/s3';
-import {chooseIDS, FIRST_REVIEW, PROBE, pKnow, posterior, summarize, type Evidence, type Posterior} from './vocab';
+import {chooseWords, FIRST_REVIEW, PROBE, pKnow, posterior, summarize, type Evidence, type Posterior} from './vocab';
 import {type Chunk, cutGap, validGap, generateChunks, generateCloze, judgeAnswer, verifyGapped, judgeMeaning, normalize, quickMatch, transcribe} from './ai';
 import {reportApiError} from '../sentry';
 
@@ -229,7 +229,7 @@ export async function learnCostFor(database: Db, uid: ObjectId, lang: string): P
 type QueuedMeta = { id: string; source: 'readest' | 'song' | 'manual'; bookTitle?: string; contextSentence?: string };
 
 // Następne nowe słowa: najpierw kolejka użytkownika (np. z Readest — bez quick-checka),
-// potem model znajomości słownictwa (vocab.ts / IDS). Brakujące definicje dorabia lexify.
+// potem model znajomości słownictwa (vocab.ts). Brakujące definicje dorabia lexify.
 async function nextNewDefinitions(database: Db, uid: ObjectId, lang: Lang, count: number, budget: { lexifyCalls: number }, excludedIds: string[] = []): Promise<{def: DefinitionDoc; probe: boolean; queued?: QueuedMeta}[]> {
     if (count <= 0) return [];
     const list = await wordList(database, lang);
@@ -246,7 +246,7 @@ async function nextNewDefinitions(database: Db, uid: ObjectId, lang: Lang, count
 
     const result: {def: DefinitionDoc; probe: boolean; queued?: QueuedMeta}[] = [];
 
-    // 1. Słowa z kolejki czytania / dodane ręcznie (FIFO) — wchodzą przed IDS, bez quick-checka
+    // 1. Słowa z kolejki czytania / dodane ręcznie (FIFO) — wchodzą przed doborem z modelu, bez quick-checka
     const queuedRows = await database.collection<QueueDoc>('user_queue')
         .find({userId: uid, lang, status: 'pending'})
         .sort({addedAt: 1})
@@ -278,7 +278,7 @@ async function nextNewDefinitions(database: Db, uid: ObjectId, lang: Lang, count
     }
     if (result.length >= count) return result;
 
-    // 2. Resztę slotów dopełnia IDS z listy frekwencyjnej 50k
+    // 2. Resztę slotów dopełnia model (vocab.ts) z listy frekwencyjnej 50k
     const wordAt = new Map(list.map((w) => [w.rank, w.word]));
     const candidates = list.filter((w) => !started.has(w.word)).map((w) => w.rank);
     const evidence = await vocabEvidence(database, uid, lang);
@@ -291,7 +291,7 @@ async function nextNewDefinitions(database: Db, uid: ObjectId, lang: Lang, count
     const learnCost = await learnCostFor(database, uid, lang);
     const remaining = count - result.length;
     // z zapasem: część słów może nie mieć definicji (lexify odrzuci słowo albo skończy się budżet)
-    for (const pick of chooseIDS(post, candidates, remaining * 2, {learnCost, observed, noProbe})) {
+    for (const pick of chooseWords(post, candidates, remaining * 2, {learnCost, observed, noProbe})) {
         if (result.length >= count) break;
         const word = wordAt.get(pick.rank)!;
         let def = await database.collection<DefinitionDoc>('definitions').findOne({lang, style: 'wordup', word});

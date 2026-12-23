@@ -1,9 +1,8 @@
 // Model znajomości słownictwa jednego języka: P(znasz słowo o randze r) = 1 / (1 + exp(β · (ln r − ln θ))).
 // θ = ranga, przy której znasz słowo z prawdopodobieństwem 50% (estymowany zasób słownictwa), β = stromość krzywej.
 // Rozkład a posteriori liczony na siatce z prób (nowe słowo pokazane od razu jako pytanie, bez nauki).
-// Wybór nowych słów: Information-Directed Sampling (chooseIDS) — jeden strumień, który jednocześnie uczy
-// i mierzy; bez sztywnych progów i proporcji (początkujący → kolejność frekwencyjna, zaawansowany → pomiar
-// i nauka w okolicy granicy wiedzy, łatwe słowa sprawdzane jednym pytaniem zamiast pełnej nauki).
+// Wybór nowych słów (chooseWords): największa oczekiwana wartość nauki, bez sztywnych progów i proporcji — początkujący
+// dostaje kolejność frekwencyjną, zaawansowany słowa sprzed granicy wiedzy, sprawdzane jednym pytaniem zamiast nauki.
 
 // Dowód o znajomości słowa z jawnym modelem pomiaru: P(ok | znał) = a, P(ok | nie znał) = b.
 // - quick check (nowe słowo jako pytanie przed nauką): a = 0.95, b = 0.05 — mocny dowód,
@@ -73,27 +72,20 @@ export function sample(post: Posterior, rnd: () => number = Math.random): {lnThe
     return post.cells[post.cells.length - 1];
 }
 
-export const utility = (rank: number, p: number) => ((1 - p) + p * (1 - p)) / rank;
-
-// ---- wybór słów: Information-Directed Sampling (Russo i Van Roy) ----
-// Akcja = pokazanie słowa o randze r. Wartość nauki przy parametrach θ: v_θ(r) = (1 − p_θ(r)) / r
-// (szansa, że słowa nie znasz × jego częstość — prawo Zipfa). Oczekiwana strata wyboru r:
-// Δ(r) = E_θ[max_r' v_θ(r') − v_θ(r)] — dodatnia nawet dla "najlepszego" słowa, dopóki model jest niepewny.
-// Zysk informacji g(r) = I(Y_r; θ) — ile odpowiedź na pytanie o r zmniejszy niepewność (entropia na siatce).
-// Wybór: argmin Δ(r)² / g(r). Niepewny model → więcej pomiaru; pewny → prawie sama nauka.
-// Słowa z obserwacją (oblane sprawdzenie) mają P(znasz) z tej obserwacji, nie z krzywej.
-
-const H2 = (x: number) => (x <= 0 || x >= 1 ? 0 : -x * Math.log(x) - (1 - x) * Math.log(1 - x));
+// ---- wybór słów: największa oczekiwana wartość nauki ----
+// Wartość słowa o randze r: (1 − P(znasz)) / r — szansa, że go nie znasz × jego częstość (prawo Zipfa).
+// Bierzemy słowa o największej wartości. Gdy spora szansa, że słowo znasz, najpierw pytamy (quick check); oblane
+// sprawdzenie podnosi wartość słowa (P(znasz) ≈ 0.05), więc wraca do nauki przed kolejnymi, mniej pewnymi.
+// Osobnej premii za "informację" nie ma: sprawdzenia i tak wypadają tam, gdzie model jest niepewny, a premia
+// (Information-Directed Sampling, do 2026-12-23) ciągnęła do rang 10–40 tys. i prawie nigdy nie wracała do oblanych słów.
 
 export interface Pick {
     rank: number;
     probe: boolean;
     pKnow: number; // średnia a posteriori
-    regret: number;
-    info: number;
 }
 
-export function chooseIDS(post: Posterior, candidates: number[], count: number, opts: {
+export function chooseWords(post: Posterior, candidates: number[], count: number, opts: {
     learnCost?: number; // ile odpowiedzi kosztuje nauka nowego słowa (z historii); pytanie kosztuje 1
     observed?: Map<number, number>; // ranga → P(znasz) z obserwacji (np. oblane sprawdzenie ≈ 0.05)
     noProbe?: Set<number>; // rangi już sprawdzone — drugi raz nic nowego nie powiedzą
@@ -101,8 +93,9 @@ export function chooseIDS(post: Posterior, candidates: number[], count: number, 
     const learnCost = opts.learnCost ?? 4;
     const free = [...new Set(candidates)].sort((a, b) => a - b);
     if (!free.length) return [];
-    // kandydaci: najczęstsze nierozpoczęte (tam jest wartość) + rangi rozłożone logarytmicznie (tam jest informacja)
+    // kandydaci: najczęstsze nierozpoczęte + rangi rozłożone logarytmicznie + wszystkie oblane sprawdzenia
     const pool = new Set(free.slice(0, 150));
+    for (const r of free) if (opts.observed?.has(r)) pool.add(r);
     for (let k = 0; k < 90; k++) {
         const target = Math.exp((k / 89) * Math.log(50_000));
         let lo = 0, hi = free.length - 1;
@@ -114,37 +107,25 @@ export function chooseIDS(post: Posterior, candidates: number[], count: number, 
     }
     const ranks = [...pool];
     const cells = post.cells.filter((c) => c.w > 1e-7);
-    // P[c][i] = P(znasz r_i | θ_c); v = wartość nauki; best[c] = najlepsza wartość przy θ_c (nie zależy od wag)
-    const P = cells.map((c) => ranks.map((r) => opts.observed?.get(r) ?? pKnow(r, c.lnTheta, c.beta)));
-    const V = P.map((row) => row.map((q, i) => (1 - q) / ranks[i]));
-    const best = V.map((row) => Math.max(...row));
-    const blocked = ranks.map((r) => Boolean(opts.observed?.has(r) || opts.noProbe?.has(r)));
     const w = cells.map((c) => c.w);
+    const P = cells.map((c) => ranks.map((r) => opts.observed?.get(r) ?? pKnow(r, c.lnTheta, c.beta)));
     const out: Pick[] = [];
     const taken = new Set<number>();
-    for (let k = 0; k < count && taken.size < ranks.length; k++) {
-        let bi = -1, bestScore = Infinity, bRegret = 0, bInfo = 0, bP = 0;
+    while (out.length < count && taken.size < ranks.length) {
+        let bi = -1, bestValue = -Infinity, bP = 0;
         for (let i = 0; i < ranks.length; i++) {
             if (taken.has(i)) continue;
-            let regret = 0, pMean = 0, p1 = 0, condH = 0;
-            for (let c = 0; c < cells.length; c++) {
-                const q = P[c][i];
-                regret += w[c] * (best[c] - V[c][i]);
-                pMean += w[c] * q;
-                const py = q * PROBE.a + (1 - q) * PROBE.b;
-                p1 += w[c] * py;
-                condH += w[c] * H2(py);
-            }
-            const info = blocked[i] ? 0 : Math.max(0, H2(p1) - condH);
-            // bez informacji (g≈0) zostaje czysta eksploatacja: najmniejsza strata
-            const score = info > 1e-9 ? (regret * regret) / info : regret * 1e9;
-            if (score < bestScore) [bestScore, bi, bRegret, bInfo, bP] = [score, i, regret, info, pMean];
+            let p = 0;
+            for (let c = 0; c < cells.length; c++) p += w[c] * P[c][i];
+            const value = (1 - p) / ranks[i];
+            if (value > bestValue) [bestValue, bi, bP] = [value, i, p];
         }
         if (bi < 0) break;
         taken.add(bi);
         // pytanie przed nauką opłaca się, gdy oczekiwana oszczędność nauki przewyższa koszt pytania
-        const probe = !blocked[bi] && bP * learnCost > 1;
-        out.push({rank: ranks[bi], probe, pKnow: bP, regret: bRegret, info: bInfo});
+        const blocked = opts.observed?.has(ranks[bi]) || opts.noProbe?.has(ranks[bi]);
+        const probe = !blocked && bP * learnCost > 1;
+        out.push({rank: ranks[bi], probe, pKnow: bP});
         // "fantasy update": wynik losowany z rozkładu predykcyjnego, żeby kolejne wybory w tej porcji nie mierzyły tego samego
         if (probe) {
             const pyOf = (c: number) => P[c][bi] * PROBE.a + (1 - P[c][bi]) * PROBE.b;
