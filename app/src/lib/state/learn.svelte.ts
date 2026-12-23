@@ -1,6 +1,7 @@
 import { load, save } from './storage';
 import { session } from './session.svelte';
 import type { Lang } from '../langs';
+import { isTransient, outbox, type ReviewBody } from './outbox.svelte';
 import { api, ApiError, type AnswerMode, type AnswerPayload, type Mode, type ReviewResult, type SessionItem, type SessionResponse, type SessionSync, type Stats } from './api';
 
 // ---------------------------------------------------------------------------
@@ -302,12 +303,26 @@ class LearnState {
 
 	stop() {}
 
+	// odpowiedzi czekające na sieć
+	get waitingToSync(): number {
+		return outbox.count(ownerId());
+	}
+
+	// wróciła sieć / wracamy do aplikacji: najpierw zaległe odpowiedzi, potem uzgodnienie kolejki
+	async reconnect(): Promise<void> {
+		if (!(await outbox.flush(ownerId()))) return;
+		if (this.queue.length) await this.syncQueue();
+		else if (this.error) await this.fetchMore();
+	}
+
 	async fetchMore() {
 		if (this.loading) return;
 		this.loading = true;
 		this.error = null;
 		try {
-			const exclude = this.queue.map((e) => e.item.definition.id).join(',');
+			// zaległe odpowiedzi najpierw, żeby serwer nie podał znów kart, które już zrobiliśmy; te wciąż niewysłane wykluczamy
+			await outbox.flush(ownerId());
+			const exclude = [...new Set([...this.queue.map((e) => e.item.definition.id), ...outbox.definitionIds(ownerId())])].join(',');
 			const pendingByLang = new Map<string, number>();
 			for (const e of this.queue) if (e.isNew && !e.committed) pendingByLang.set(e.item.lang, (pendingByLang.get(e.item.lang) ?? 0) + 1);
 			const pending = [...pendingByLang].map(([l, n]) => `${l}:${n}`).join(',');
@@ -317,14 +332,16 @@ class LearnState {
 			this.today = res.today;
 			this.newLeft = Object.values(res.stats.newLeft).reduce((x, y) => x + y, 0);
 			this.dropStale(res.staleIds ?? []);
-			const have = new Set(this.queue.map((e) => e.item.definition.id));
+			const have = new Set([...this.queue.map((e) => e.item.definition.id), ...outbox.definitionIds(ownerId())]);
 			const fresh = res.items.filter((i) => !have.has(i.definition.id)).map((i) => this.wrap(i));
 			this.queue = [...this.queue, ...fresh];
 			this.done = this.visibleQueue().length === 0;
 			this.persist();
 			void this.prefetch([...this.queue]);
 		} catch (e) {
-			this.error = e instanceof Error ? e.message : String(e);
+			// bez sieci uczymy się dalej z tego, co jest w kolejce; błąd pokazujemy dopiero, gdy nie ma czego pokazać
+			if (isTransient(e) && this.visibleQueue().length) console.warn('session refill failed', e);
+			else this.error = e instanceof Error ? e.message : String(e);
 		} finally {
 			this.loading = false;
 		}
@@ -345,7 +362,7 @@ class LearnState {
 	// Powrót do aplikacji (telefon ↔ komputer): uzgodnij kolejkę z tym, co zrobiono gdzie indziej.
 	// Błąd sieci nie przeszkadza w nauce — kolejka uzgodni się przy następnym powrocie albo pobraniu kart.
 	async syncQueue(): Promise<void> {
-		if (this.syncing || this.loading || !this.queue.length) return;
+		if (this.syncing || this.loading || !this.queue.length || this.waitingToSync) return;
 		this.syncing = true;
 		try {
 			const ids = [...new Set(this.queue.filter((e) => !e.isPractice && !e.committed).map((e) => e.item.definition.id))];
@@ -430,9 +447,11 @@ class LearnState {
 	// Karta "nowe słowo": "Got it" = zaczynamy ćwiczyć, "Already know it" = od razu do FSRS jako Easy
 	// Zapis odpowiedzi. 404 = definicji już nie ma (np. scalony duplikat "Das" → "das") — karta z zapisanej kolejki
 	// znika zamiast blokować sesję; kanoniczna karta przyjdzie z serwera przy następnym pobraniu.
-	private async reviewOrDrop(entry: Entry, body: Record<string, unknown>): Promise<ReviewResult | null> {
+	// Bez sieci odpowiedź czeka w outboxie, a sesja idzie dalej z ostrożną oceną (dobrze → ×2, źle → wraca szybko).
+	private async reviewOrDrop(entry: Entry, body: ReviewBody): Promise<ReviewResult | null> {
 		try {
-			return await api<ReviewResult>('/v2/review', { method: 'POST', body });
+			const res = await outbox.send(ownerId(), body);
+			return res ?? { score: body.correct ? 0.75 : 0, rating: Number(body.rating ?? (body.correct ? 3 : 1)), committed: Boolean(body.commit), card: null };
 		} catch (e) {
 			if (!(e instanceof ApiError && e.status === 404)) throw e;
 			this.queue = this.take(entry);

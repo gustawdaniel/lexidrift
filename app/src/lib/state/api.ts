@@ -20,7 +20,7 @@ export function errorMessage(error: unknown): string {
 	return String(error);
 }
 
-export async function api<T>(path: string, init: { method?: string; body?: unknown; auth?: boolean } = {}): Promise<T> {
+export async function api<T>(path: string, init: { method?: string; body?: unknown; auth?: boolean; timeoutMs?: number } = {}): Promise<T> {
 	const headers: Record<string, string> = {};
 	if (init.body !== undefined) headers['Content-Type'] = 'application/json';
 	if (init.auth !== false && session.token) headers.Authorization = `Bearer ${session.token}`;
@@ -31,7 +31,8 @@ export async function api<T>(path: string, init: { method?: string; body?: unkno
 		res = await fetch(`${API_URL}${path}`, {
 			method: init.method ?? 'GET',
 			headers,
-			body: init.body === undefined ? undefined : JSON.stringify(init.body)
+			body: init.body === undefined ? undefined : JSON.stringify(init.body),
+			signal: init.timeoutMs ? AbortSignal.timeout(init.timeoutMs) : undefined
 		});
 	} catch (e) {
 		throw new ApiError(`Network error: ${errorMessage(e)}`, 0);

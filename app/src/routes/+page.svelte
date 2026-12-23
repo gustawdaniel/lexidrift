@@ -14,13 +14,15 @@
 	onMount(() => {
 		learn.start();
 		const onReturn = () => {
-			if (document.visibilityState !== 'hidden' && !learn.rolloverIfNeeded()) void learn.syncQueue();
+			if (document.visibilityState !== 'hidden' && !learn.rolloverIfNeeded()) void learn.reconnect();
 		};
 		document.addEventListener('visibilitychange', onReturn);
 		window.addEventListener('focus', onReturn);
+		window.addEventListener('online', onReturn);
 		return () => {
 			document.removeEventListener('visibilitychange', onReturn);
 			window.removeEventListener('focus', onReturn);
+			window.removeEventListener('online', onReturn);
 		};
 	});
 	onDestroy(() => learn.stop());
@@ -92,6 +94,11 @@
 			</button>
 		{/if}
 	</div>
+{/if}
+{#if learn.waitingToSync}
+	<p role="status" class="mb-2.5 font-mono text-[11px] text-faint" title="Saved on this device. They are sent as soon as the connection is back.">
+		{learn.waitingToSync} answer{learn.waitingToSync === 1 ? '' : 's'} waiting to sync
+	</p>
 {/if}
 {#if learn.practiceEmpty}
 	<p class="mb-2.5 rounded-md border border-line bg-sunken px-3 py-1.5 text-xs text-muted">{learn.practiceEmpty}</p>

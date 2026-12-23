@@ -31,6 +31,9 @@ const calls = (path: string) => api.mock.calls.filter(([p]) => String(p).startsW
 const saved = () => JSON.parse(store.get('ld.deck') ?? 'null');
 const reply = (correct: boolean): AnswerPayload => ({ correct, hintLevel: 0, answer: 'x', expected: 'x', timeTakenMs: 1000 });
 
+// dobieranie kart w tle skończone (kolejne akcje pomijają się, gdy trwa)
+const idle = (l: Learn) => vi.waitFor(() => expect(l.loading).toBe(false));
+
 // świeży moduł = nowe uruchomienie aplikacji (localStorage zostaje)
 async function openApp(sub = 'me'): Promise<Learn> {
 	vi.resetModules();
@@ -42,7 +45,7 @@ async function openApp(sub = 'me'): Promise<Learn> {
 async function started(sub?: string): Promise<Learn> {
 	const l = await openApp(sub);
 	l.start();
-	await vi.waitFor(() => expect(l.loading).toBe(false));
+	await idle(l);
 	return l;
 }
 
@@ -135,13 +138,14 @@ describe('persistence and day change', () => {
 		server.items = [item('casa'), item('perro')];
 		const l = await started();
 		await l.answer(l.queue[0], reply(false));
+		await idle(l);
 		const oldSession = saved().sessionId;
 		expect(l.rolloverIfNeeded()).toBe(false);
 
 		vi.setSystemTime(new Date(2026, 11, 24, 8, 0));
 		server.items = [item('casa')];
 		expect(l.rolloverIfNeeded()).toBe(true);
-		await vi.waitFor(() => expect(l.loading).toBe(false));
+		await idle(l);
 		expect(words(l)).toEqual(['casa']);
 		expect(saved().sessionId).not.toBe(oldSession);
 		await l.answer(l.queue[0], reply(true));
@@ -199,6 +203,7 @@ describe('queue sync between devices', () => {
 		server = { ...server, items: [item('casa'), item('perro')], practice: [item('lo', 'practice')], dueTotal: 2 };
 		const l = await started();
 		await l.answer(l.queue[0], reply(false)); // casa: zapisana tutaj, wraca w tej sesji
+		await idle(l);
 		await l.practice('today');
 		server.staleIds = ['id-casa', 'id-lo'];
 		await l.syncQueue();
@@ -214,5 +219,96 @@ describe('queue sync between devices', () => {
 		expect(words(l)).toEqual(['casa']);
 		expect(l.error).toBeNull();
 		expect(warn).toHaveBeenCalledOnce();
+	});
+});
+
+describe('answers without a connection', () => {
+	// ApiError z tego samego (świeżego) modułu, którego używa aplikacja — instanceof musi działać
+	const failure = async (status: number) => new (await import('./api')).ApiError('failed', status);
+	const reviews = () => calls('/v2/review').map(([, init]) => init.body);
+	const waiting = () => JSON.parse(store.get('ld.reviewOutbox') ?? '[]') as { body: { definitionId: string } }[];
+
+	async function offlineWith(names: string[], status = 0): Promise<{ l: Learn; online: () => void }> {
+		server = { ...server, items: names.map((w) => item(w)), dueTotal: names.length };
+		const l = await started();
+		const working = api.getMockImplementation()!;
+		const error = await failure(status);
+		vi.spyOn(console, 'warn').mockImplementation(() => undefined);
+		api.mockImplementation(async () => {
+			throw error;
+		});
+		return { l, online: () => void api.mockImplementation(working) };
+	}
+
+	it('keeps the session going, then sends answers once, in order', async () => {
+		const { l, online } = await offlineWith(['casa', 'perro', 'libro']);
+		await l.answer(l.queue[0], reply(true));
+		await l.answer(l.queue[0], reply(true));
+		expect(words(l)).toEqual(['libro']);
+		expect(l.error).toBeNull();
+		expect(l.waitingToSync).toBe(2);
+
+		online();
+		await idle(l);
+		api.mockClear();
+		await l.reconnect();
+		expect(l.waitingToSync).toBe(0);
+		expect(reviews().map((b) => [b.definitionId, b.delayed])).toEqual([['id-casa', true], ['id-perro', true]]);
+		expect(new Set(reviews().map((b) => b.clientEventId)).size).toBe(2);
+	});
+
+	it('survives a reload and does not serve the unsent card again', async () => {
+		const { l } = await offlineWith(['casa', 'perro']);
+		await l.answer(l.queue[0], reply(true));
+		await idle(l);
+		const again = await started();
+		expect(again.waitingToSync).toBe(1);
+		expect(words(again)).toEqual(['perro']);
+	});
+
+	it('sends waiting answers before a new one', async () => {
+		const { l, online } = await offlineWith(['casa', 'perro']);
+		await l.answer(l.queue[0], reply(true));
+		await idle(l);
+		online();
+		api.mockClear();
+		await l.answer(l.queue[0], reply(true));
+		expect(reviews().map((b) => b.definitionId)).toEqual(['id-casa', 'id-perro']);
+	});
+
+	it('sends waiting answers before asking for more cards', async () => {
+		const { l, online } = await offlineWith(['casa', 'perro']);
+		await l.answer(l.queue[0], reply(true));
+		await idle(l);
+		online();
+		api.mockClear();
+		await l.fetchMore();
+		expect(api.mock.calls.map(([p]) => String(p).split('?')[0])).toEqual(['/v2/review', '/v2/session']);
+		expect(l.waitingToSync).toBe(0);
+	});
+
+	it('does not retry a rejected answer forever, and still shows a real error for a new one', async () => {
+		const { l } = await offlineWith(['casa', 'perro']);
+		await l.answer(l.queue[0], reply(true));
+		await idle(l);
+		const rejected = await failure(400);
+		api.mockImplementation(async () => {
+			throw rejected;
+		});
+		await expect(l.answer(l.queue[0], reply(true))).rejects.toThrow('failed');
+		expect(waiting()).toEqual([]);
+		expect(words(l)).toEqual(['perro']);
+	});
+
+	it('never sends answers of another account', async () => {
+		const { l, online } = await offlineWith(['casa']);
+		await l.answer(l.queue[0], reply(true));
+		await idle(l);
+		online();
+		api.mockClear();
+		const other = await started('someone-else');
+		await other.reconnect();
+		expect(reviews()).toEqual([]);
+		expect(waiting()).toHaveLength(1);
 	});
 });
