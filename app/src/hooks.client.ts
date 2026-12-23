@@ -5,8 +5,11 @@ import type { HandleClientError } from '@sveltejs/kit/hooks';
 
 const DSN = 'https://46474e1e28b54bf3bb868fe6960c1920@lexidrift.bugsink.com/1';
 
+// lokalny `vite preview` to też build produkcyjny — jego błędy nie mogą trafiać do produkcyjnego Bugsinka
+const REPORTING_HOSTS = ['app.lexidrift.com'];
+
 export function init() {
-	if (!import.meta.env.PROD) return;
+	if (!import.meta.env.PROD || !REPORTING_HOSTS.includes(location.hostname)) return;
 	Sentry.init({
 		dsn: DSN,
 		environment: 'production',
