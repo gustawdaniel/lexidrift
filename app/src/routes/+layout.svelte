@@ -6,6 +6,7 @@
 	import { api, errorMessage, type Me } from '#lib/state/api.js';
 	import { session } from '#lib/state/session.svelte.js';
 	import { theme } from '#lib/state/theme.svelte.js';
+	import UpdateBanner from '#lib/ui/UpdateBanner.svelte';
 	import ThemeToggle from '#lib/ui/ThemeToggle.svelte';
 	import * as Sentry from '@sentry/browser';
 
@@ -105,6 +106,7 @@
 				</div>
 			</div>
 		</header>
+		<UpdateBanner />
 		<main class="mx-auto {page.url.pathname.startsWith('/stats') ? 'max-w-5xl' : page.url.pathname.startsWith('/songs') ? 'max-w-4xl' : 'max-w-2xl'} px-3 py-2.5 sm:px-4 sm:py-5">
 			{#if meError}
 				<p class="mb-4 rounded-md border border-bad/40 bg-bad-soft px-3 py-2 text-sm text-bad">Could not load your profile: {meError}</p>

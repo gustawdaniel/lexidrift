@@ -12,6 +12,11 @@ const SHELL = '/200.html';
 const abs = (p: string) => `/${p.replace(/^\//, '')}`;
 const PRECACHE = [...immutable.map((f) => abs(f.path)), ...assets.map((f) => abs(f.path)), SHELL];
 
+// najpierw bieżąca wersja, dopiero potem poprzednia (caches.match szuka od najstarszej)
+async function fromCache(req: Request | string): Promise<Response | undefined> {
+	return (await (await caches.open(CACHE)).match(req)) ?? caches.match(req);
+}
+
 sw.addEventListener('install', (event) => {
 	event.waitUntil(
 		caches
@@ -25,7 +30,8 @@ sw.addEventListener('activate', (event) => {
 	event.waitUntil(
 		caches
 			.keys()
-			.then((keys) => Promise.all(keys.filter((k) => k !== CACHE).map((k) => caches.delete(k))))
+			// poprzednia wersja zostaje: otwarta karta ze starą aplikacją wciąż dociąga swoje pliki (na serwerze już ich nie ma)
+			.then((keys) => Promise.all(keys.filter((k) => k !== CACHE).slice(0, -1).map((k) => caches.delete(k))))
 			.then(() => sw.clients.claim())
 	);
 });
@@ -37,15 +43,15 @@ sw.addEventListener('fetch', (event) => {
 
 	// pliki z hashem w nazwie nie zmieniają się: najpierw cache
 	if (url.pathname.startsWith('/_app/immutable/')) {
-		event.respondWith(caches.match(req).then((hit) => hit ?? fetch(req)));
+		event.respondWith(fromCache(req).then((hit) => hit ?? fetch(req)));
 		return;
 	}
 	// nawigacja: zawsze świeża wersja, a bez sieci — zapisana powłoka (SPA)
 	if (req.mode === 'navigate') {
-		event.respondWith(fetch(req).catch(async () => (await caches.match(SHELL)) ?? Response.error()));
+		event.respondWith(fetch(req).catch(async () => (await fromCache(SHELL)) ?? Response.error()));
 		return;
 	}
-	event.respondWith(fetch(req).catch(async () => (await caches.match(req)) ?? Response.error()));
+	event.respondWith(fetch(req).catch(async () => (await fromCache(req)) ?? Response.error()));
 });
 
 interface PushPayload {
