@@ -276,6 +276,24 @@ describe('answers without a connection', () => {
 		expect(reviews().map((b) => b.definitionId)).toEqual(['id-casa', 'id-perro']);
 	});
 
+	it('does not take back an unsent card when only saving fails', async () => {
+		server = { ...server, items: [item('casa'), item('perro')], dueTotal: 2 };
+		const l = await started();
+		const working = api.getMockImplementation()!;
+		const error = await failure(503);
+		vi.spyOn(console, 'warn').mockImplementation(() => undefined);
+		api.mockImplementation(async (path: string, init?: object) => {
+			if (path === '/v2/review') throw error;
+			return working(path, init);
+		});
+		await l.answer(l.queue[0], reply(true));
+		await idle(l);
+		server.items = [item('casa'), item('libro')]; // serwer nie wie jeszcze, że casa jest zrobiona
+		await l.fetchMore();
+		expect(words(l)).toEqual(['perro', 'libro']);
+		expect(calls('/v2/session').at(-1)![0]).toContain('id-casa');
+	});
+
 	it('sends waiting answers before asking for more cards', async () => {
 		const { l, online } = await offlineWith(['casa', 'perro']);
 		await l.answer(l.queue[0], reply(true));
