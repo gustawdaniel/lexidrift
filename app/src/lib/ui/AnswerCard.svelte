@@ -11,6 +11,7 @@
 	import RussianKeyboard from './RussianKeyboard.svelte';
 	import ReportDialog, { type ReportAction } from './ReportDialog.svelte';
 	import { applyInsertedText, convertAsciiBeforeCursor, deleteBeforeCursor, insertAtCursor } from '../russianKeyboard';
+	import { detectScriptMismatch } from '../script';
 	import { ActiveTimer, type TimingSnapshot } from '../timer';
 	import { autoSpeak, stopSpeaking } from '../media';
 	import { prefs } from '../state/prefs.svelte';
@@ -236,8 +237,17 @@
 		]);
 	});
 
+	// zły układ klawiatury: ostrzegamy przed oceną (nic nie wysyłamy, zegar chodzi dalej); znika po poprawieniu tekstu
+	let blockedAnswer = $state<string | null>(null);
+	const scriptMismatch = $derived(!verdict && blockedAnswer !== null && blockedAnswer === answer ? detectScriptMismatch(answer, answerLang, expected) : null);
+
 	async function check() {
 		if (checking || verdict || !ready) return;
+		if (detectScriptMismatch(answer, answerLang, expected)) {
+			blockedAnswer = answer;
+			if (!useTouchRuKeyboard) input?.focus();
+			return;
+		}
 		checking = true;
 		checkError = null;
 		timing ??= timer.freeze();
@@ -554,6 +564,13 @@
 				{/each}
 			</div>
 		{/if}
+	{/if}
+
+	{#if scriptMismatch}
+		<p role="alert" class="rounded-md border border-warn/40 bg-warn-soft px-3 py-2 text-sm text-warn">
+			Wrong alphabet / keyboard layout — switch to {scriptMismatch.wanted === 'cyrillic' ? 'Cyrillic (RU)' : 'Latin'} and try again. Not counted.
+			<span class="font-mono">{scriptMismatch.chars.join(' ')}</span>
+		</p>
 	{/if}
 
 	{#if checkError}
