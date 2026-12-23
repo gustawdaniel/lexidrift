@@ -14,7 +14,7 @@
 	onMount(() => {
 		learn.start();
 		const onReturn = () => {
-			if (document.visibilityState !== 'hidden') learn.rolloverIfNeeded();
+			if (document.visibilityState !== 'hidden' && !learn.rolloverIfNeeded()) void learn.syncQueue();
 		};
 		document.addEventListener('visibilitychange', onReturn);
 		window.addEventListener('focus', onReturn);

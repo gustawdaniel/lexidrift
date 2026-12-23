@@ -160,6 +160,30 @@ describe('session queue', () => {
         expect(words).toEqual(['casa']);
         expect(res.json().stats.dueTotal).toBe(1);
     });
+
+    it('reports queued cards already finished on another device as stale (session and sync)', async () => {
+        const app = await testApp();
+        const {auth} = await seedUser(db, {newPerDay: 0});
+        const headers = {...auth, 'x-tz-offset': String(noonOffset())};
+        const id = (word: string) => defs.get(word)!.toHexString();
+        const ids = [id('casa'), id('perro')];
+        const sync = async (payload: object) => app.inject({method: 'POST', url: '/v2/session/sync', headers, payload});
+
+        // nic jeszcze nie zrobione: nowe słowa w kolejce nie są przeterminowane
+        expect((await sync({ids})).json()).toMatchObject({staleIds: [], stats: {dueTotal: 0}, today: {finished: 0}});
+
+        // "telefon" kończy casa (Easy → termin za kilka dni)
+        await app.inject({method: 'POST', url: '/v2/review', headers, payload: {definitionId: id('casa'), mode: 'recognize', correct: true, rating: 4, timeTakenMs: 2000}});
+        expect((await sync({ids})).json()).toMatchObject({staleIds: [id('casa')], today: {finished: 1}});
+        const session = await app.inject({method: 'GET', url: `/v2/session?limit=20&exclude=${ids.join(',')}`, headers});
+        expect(session.json().staleIds).toEqual([id('casa')]);
+
+        // cudza kolejka i śmieci w ids nie szkodzą
+        expect((await sync({ids: ['not-an-id']})).json().staleIds).toEqual([]);
+        const other = await db.collection('users').insertOne({email: 'other@example.com', learningLanguages: [LANG], createdAt: new Date()});
+        await db.collection('srs_cards').updateMany({}, {$set: {userId: other.insertedId}});
+        expect((await sync({ids})).json().staleIds).toEqual([]);
+    });
 });
 
 describe('review → FSRS', () => {

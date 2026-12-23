@@ -16,7 +16,28 @@ env:
   DIR: app.lexidrift.com
 
 jobs:
+  # typecheck i testy — bez nich nie wdrażamy
+  test:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '26.15.1'
+      - name: Install
+        working-directory: ./app
+        run: |
+          npm install -g pnpm@11.13.0
+          pnpm install --frozen-lockfile
+      - name: Typecheck
+        working-directory: ./app
+        run: pnpm run check
+      - name: Test
+        working-directory: ./app
+        run: pnpm test
+
   build-and-deploy:
+    needs: test
     runs-on: ubuntu-latest
 
     steps:

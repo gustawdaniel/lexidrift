@@ -451,6 +451,35 @@ function parsePending(text: string): Record<string, number> {
     return out;
 }
 
+// Karty z lokalnej kolejki klienta, które są już zrobione na dziś (np. na telefonie): mają kartę FSRS z terminem po dzisiejszym dniu.
+async function staleCardIds(database: Db, uid: ObjectId, ids: string[], dueBy: Date): Promise<string[]> {
+    const oids = ids.filter((id) => ObjectId.isValid(id)).map((id) => new ObjectId(id));
+    if (!oids.length) return [];
+    const rows = await database.collection<CardDoc>('srs_cards')
+        .find({userId: uid, definitionId: {$in: oids}, due: {$gte: dueBy}}, {projection: {definitionId: 1}}).toArray();
+    return rows.map((r) => r.definitionId.toHexString());
+}
+
+const sessionSyncBody = z.object({ids: z.array(z.string().max(64)).max(500), lang: langSchema.optional()});
+
+// Lekkie uzgodnienie kolejki po powrocie do aplikacji: bez dobierania nowych kart i bez wywołań AI/lexify
+async function postSessionSync(req: FastifyRequest) {
+    const {ids, lang: focusLang} = sessionSyncBody.parse(req.body);
+    const database = await db();
+    const uid = userId(req);
+    const {learningLanguages} = settingsOf(await loadUser(database, uid));
+    const activeLangs = focusLang && learningLanguages.includes(focusLang) ? [focusLang] : learningLanguages;
+    const now = new Date();
+    const tz = tzOf(req);
+    const dueBy = endOfDay(now, tz);
+    const [staleIds, dueTotal, today] = await Promise.all([
+        staleCardIds(database, uid, ids, dueBy),
+        database.collection<CardDoc>('srs_cards').countDocuments({userId: uid, lang: {$in: activeLangs}, due: {$lt: dueBy}}),
+        todayCounters(database, uid, startOfDay(now, tz)),
+    ]);
+    return {staleIds, stats: {dueTotal}, today};
+}
+
 async function getSession(req: FastifyRequest) {
     const {limit, exclude, pending, lang: focusLang} = sessionQuery.parse(req.query);
     const excluded = exclude.split(',').filter(Boolean);
@@ -522,6 +551,7 @@ async function getSession(req: FastifyRequest) {
         nativeLanguage, learningLanguages, explainVia,
         items: interleave<SessionItem>(reviewItems, newItems).slice(0, limit),
         stats: {dueTotal, newLeft},
+        staleIds: await staleCardIds(database, uid, excluded, dueBy),
         today: await todayCounters(database, uid, today),
         latency: await medianLatencies(database, uid),
     };
@@ -1869,6 +1899,7 @@ export function registerV2(server: FastifyInstance) {
     server.post('/v2/tokens', PROTECTED, wrap(postApiToken));
     server.delete('/v2/tokens/:id', PROTECTED, wrap(deleteApiToken));
     server.get('/v2/session', PROTECTED, wrap(getSession));
+    server.post('/v2/session/sync', PROTECTED, wrap(postSessionSync));
     server.get('/v2/practice', PROTECTED, wrap(getPractice));
     server.post('/v2/review', PROTECTED, wrap(postReview));
     server.post('/v2/exercise/cloze', PROTECTED, wrap(postCloze));

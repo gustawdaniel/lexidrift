@@ -262,6 +262,14 @@ export interface SessionResponse {
 	stats: { dueTotal: number; newLeft: Record<string, number> };
 	today: { answers: number; correct: number; newWords: number; finished: number; minutes: number };
 	latency: Record<string, number>;
+	// karty z naszej kolejki zrobione już na innym urządzeniu (starsze API ich nie zwraca)
+	staleIds?: string[];
+}
+
+export interface SessionSync {
+	staleIds: string[];
+	stats: { dueTotal: number };
+	today: SessionResponse['today'];
 }
 
 export interface Me {

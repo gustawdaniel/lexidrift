@@ -1,0 +1,218 @@
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import type { AnswerPayload, SessionItem } from './api';
+
+const api = vi.hoisted(() => vi.fn());
+vi.mock('./api', async (original) => ({ ...(await original<typeof import('./api')>()), api }));
+
+// localStorage w pamięci (testy działają w Node); token = JWT z polem sub, bo kolejka jest zapisywana per konto
+const store = new Map<string, string>();
+vi.stubGlobal('localStorage', {
+	getItem: (k: string) => store.get(k) ?? null,
+	setItem: (k: string, v: string) => void store.set(k, v),
+	removeItem: (k: string) => void store.delete(k)
+});
+const token = (sub: string) => `h.${btoa(JSON.stringify({ sub }))}.s`;
+
+type Learn = (typeof import('./learn.svelte'))['learn'];
+type Server = { items: SessionItem[]; practice: SessionItem[]; staleIds: string[]; dueTotal: number; newLeft: number; finished: number };
+let server: Server;
+
+function item(word: string, kind: SessionItem['kind'] = 'review'): SessionItem {
+	const text = { en: word, de: word, es: word, pl: word, ru: word };
+	return {
+		kind, lang: 'es', mode: kind === 'new' ? 'learn' : 'produce',
+		definition: { id: `id-${word}`, word, lang: 'es', rank: 1, translation: text, definition: text, examples: [], functionWord: false }
+	};
+}
+
+const today = () => ({ answers: 0, correct: 0, newWords: 0, finished: server.finished, minutes: 0 });
+const words = (l: Learn) => l.queue.map((e) => e.item.definition.word);
+const calls = (path: string) => api.mock.calls.filter(([p]) => String(p).startsWith(path));
+const saved = () => JSON.parse(store.get('ld.deck') ?? 'null');
+const reply = (correct: boolean): AnswerPayload => ({ correct, hintLevel: 0, answer: 'x', expected: 'x', timeTakenMs: 1000 });
+
+// świeży moduł = nowe uruchomienie aplikacji (localStorage zostaje)
+async function openApp(sub = 'me'): Promise<Learn> {
+	vi.resetModules();
+	const { session } = await import('./session.svelte');
+	session.login(token(sub));
+	return (await import('./learn.svelte')).learn;
+}
+
+async function started(sub?: string): Promise<Learn> {
+	const l = await openApp(sub);
+	l.start();
+	await vi.waitFor(() => expect(l.loading).toBe(false));
+	return l;
+}
+
+beforeEach(() => {
+	store.clear();
+	vi.useFakeTimers({ toFake: ['Date'], now: new Date(2026, 11, 23, 20, 0) });
+	server = { items: [], practice: [], staleIds: [], dueTotal: 0, newLeft: 0, finished: 0 };
+	api.mockReset();
+	api.mockImplementation(async (path: string, init?: { body?: { correct?: boolean; commit?: boolean } }) => {
+		if (path === '/v2/session/sync') return { staleIds: server.staleIds, stats: { dueTotal: server.dueTotal }, today: today() };
+		if (path.startsWith('/v2/session')) {
+			const items = server.items;
+			server.items = [];
+			return { items, staleIds: server.staleIds, stats: { dueTotal: server.dueTotal, newLeft: { es: server.newLeft } }, today: today(), latency: {} };
+		}
+		if (path.startsWith('/v2/practice')) return { items: server.practice };
+		if (path === '/v2/review' && init?.body?.commit) {
+			server.finished++;
+			server.dueTotal = Math.max(0, server.dueTotal - 1);
+		}
+		if (path === '/v2/review') return { score: init?.body?.correct ? 0.8 : 0, rating: 3, committed: true, card: null };
+		throw new Error(`unexpected call ${path}`);
+	});
+});
+afterEach(() => vi.useRealTimers());
+
+describe('progress', () => {
+	it('counts due, new-in-queue and finished words once', async () => {
+		server = { ...server, items: [item('casa'), item('perro'), item('nuevo', 'new')], dueTotal: 2, newLeft: 4, finished: 3 };
+		const l = await started();
+		// 3 zrobione + 2 zaległe + 4 nowe do wzięcia + 1 nowe w kolejce
+		expect(l.progress).toMatchObject({ done: 3, total: 10 });
+	});
+
+	it('does not double-count a committed card that is still in the queue (15/66 regression)', async () => {
+		server = { ...server, items: [item('casa'), item('perro')], dueTotal: 2 };
+		const l = await started();
+		const before = l.progress.total;
+		await l.answer(l.queue[0], reply(false)); // zapisana do FSRS, ale wraca w tej sesji
+		expect(l.queue.find((e) => e.item.definition.word === 'casa')).toMatchObject({ committed: true, errors: 1 });
+		expect(l.progress).toMatchObject({ done: 0, total: before });
+	});
+
+	it('moves forward when a review is answered correctly', async () => {
+		server = { ...server, items: [item('casa'), item('perro')], dueTotal: 2 };
+		const l = await started();
+		await l.answer(l.queue[0], reply(true));
+		expect(words(l)).toEqual(['perro']);
+		expect(l.progress).toMatchObject({ done: 1, total: 2 });
+	});
+});
+
+describe('re-queue after a mistake', () => {
+	it('puts the card back two cards later and asks an easier question', async () => {
+		server = { ...server, items: ['uno', 'casa', 'perro', 'libro'].map((w) => item(w)), dueTotal: 4 };
+		const l = await started();
+		await l.answer(l.queue[0], reply(false));
+		expect(words(l)).toEqual(['casa', 'perro', 'uno', 'libro']);
+		expect(l.queue[2].mode).toBe('recognize');
+	});
+
+	it('does not show an easily confused word right after the previous one', async () => {
+		server = { ...server, items: ['pero', 'perro', 'libro'].map((w) => item(w)), dueTotal: 3 };
+		const l = await started();
+		await l.answer(l.queue[0], reply(true));
+		expect(words(l)[0]).toBe('perro');
+		expect(l.current?.item.definition.word).toBe('libro');
+	});
+});
+
+describe('persistence and day change', () => {
+	it('restores the queue after a reload on the same day, only for the same account', async () => {
+		server.items = [item('casa'), item('perro')];
+		await started();
+		expect(words(await started())).toEqual(['casa', 'perro']);
+		expect(words(await started('someone-else'))).toEqual([]);
+	});
+
+	it('drops yesterday\'s saved queue on start', async () => {
+		server.items = [item('casa')];
+		await started();
+		vi.setSystemTime(new Date(2026, 11, 24, 8, 0));
+		server.items = [item('libro')];
+		const l = await started();
+		expect(words(l)).toEqual(['libro']);
+		expect(saved().day).toBe('2026-12-24');
+	});
+
+	it('rolls over a tab left open past midnight: new session, no gap carried over', async () => {
+		server.items = [item('casa'), item('perro')];
+		const l = await started();
+		await l.answer(l.queue[0], reply(false));
+		const oldSession = saved().sessionId;
+		expect(l.rolloverIfNeeded()).toBe(false);
+
+		vi.setSystemTime(new Date(2026, 11, 24, 8, 0));
+		server.items = [item('casa')];
+		expect(l.rolloverIfNeeded()).toBe(true);
+		await vi.waitFor(() => expect(l.loading).toBe(false));
+		expect(words(l)).toEqual(['casa']);
+		expect(saved().sessionId).not.toBe(oldSession);
+		await l.answer(l.queue[0], reply(true));
+		expect(calls('/v2/review').at(-1)![1].body.gapMs).toBeUndefined();
+	});
+});
+
+describe('drill', () => {
+	it('goes first, does not touch FSRS or the day counter, and returns to the normal queue', async () => {
+		server = { ...server, items: [item('casa')], practice: [item('lo', 'practice'), item('que', 'practice')], dueTotal: 1 };
+		const l = await started();
+		const day = l.progress;
+		await l.practice('leeches');
+		expect(words(l)).toEqual(['lo', 'que', 'casa']);
+		expect(l.progress).toEqual(day);
+
+		// 2 dobre odpowiedzi z rzędu kończą kartę dogrywki
+		const lo = () => l.queue.find((e) => e.item.definition.word === 'lo')!;
+		await l.answer(lo(), reply(true));
+		await l.answer(lo(), reply(true));
+		expect(calls('/v2/review').every(([, init]) => init.body.commit === false && init.body.practice === true)).toBe(true);
+		expect(l.practiceProgress).toMatchObject({ done: 1, total: 2, left: 1 });
+		expect(l.progress).toEqual(day);
+
+		// stan dogrywki przeżywa odświeżenie strony
+		const again = await started();
+		expect(again.practiceMode).toBe(true);
+		expect(again.practiceProgress).toMatchObject({ done: 1, total: 2 });
+
+		again.exitPractice();
+		expect(again.practiceMode).toBe(false);
+		expect(words(again)).toEqual(['casa']);
+	});
+});
+
+describe('queue sync between devices', () => {
+	it('removes a card finished elsewhere and saves the shorter queue', async () => {
+		server = { ...server, items: ['a1', 'casa', 'perro'].map((w) => item(w)), dueTotal: 3 };
+		const l = await started();
+		server = { ...server, staleIds: ['id-casa'], dueTotal: 2, finished: 1 };
+		await l.syncQueue();
+		expect(words(l)).toEqual(['a1', 'perro']);
+		expect(saved().queue).toHaveLength(2);
+		expect(l.progress).toMatchObject({ done: 1, total: 3 });
+	});
+
+	it('also cleans a restored queue when the app is opened', async () => {
+		server.items = [item('casa'), item('perro')];
+		await started();
+		server.staleIds = ['id-casa'];
+		expect(words(await started())).toEqual(['perro']);
+	});
+
+	it('keeps drill cards and cards already saved here but still being repeated', async () => {
+		server = { ...server, items: [item('casa'), item('perro')], practice: [item('lo', 'practice')], dueTotal: 2 };
+		const l = await started();
+		await l.answer(l.queue[0], reply(false)); // casa: zapisana tutaj, wraca w tej sesji
+		await l.practice('today');
+		server.staleIds = ['id-casa', 'id-lo'];
+		await l.syncQueue();
+		expect(words(l).sort()).toEqual(['casa', 'lo', 'perro']);
+	});
+
+	it('a network error leaves the queue alone and shows no error', async () => {
+		server.items = [item('casa')];
+		const l = await started();
+		const warn = vi.spyOn(console, 'warn').mockImplementation(() => undefined);
+		api.mockRejectedValueOnce(new Error('offline'));
+		await l.syncQueue();
+		expect(words(l)).toEqual(['casa']);
+		expect(l.error).toBeNull();
+		expect(warn).toHaveBeenCalledOnce();
+	});
+});

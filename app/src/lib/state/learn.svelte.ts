@@ -1,7 +1,7 @@
 import { load, save } from './storage';
 import { session } from './session.svelte';
 import type { Lang } from '../langs';
-import { api, ApiError, type AnswerMode, type AnswerPayload, type Mode, type ReviewResult, type SessionItem, type SessionResponse, type Stats } from './api';
+import { api, ApiError, type AnswerMode, type AnswerPayload, type Mode, type ReviewResult, type SessionItem, type SessionResponse, type SessionSync, type Stats } from './api';
 
 // ---------------------------------------------------------------------------
 // Sesja nauki: dwa poziomy planowania.
@@ -316,6 +316,7 @@ class LearnState {
 			this.dueTotal = res.stats.dueTotal;
 			this.today = res.today;
 			this.newLeft = Object.values(res.stats.newLeft).reduce((x, y) => x + y, 0);
+			this.dropStale(res.staleIds ?? []);
 			const have = new Set(this.queue.map((e) => e.item.definition.id));
 			const fresh = res.items.filter((i) => !have.has(i.definition.id)).map((i) => this.wrap(i));
 			this.queue = [...this.queue, ...fresh];
@@ -326,6 +327,36 @@ class LearnState {
 			this.error = e instanceof Error ? e.message : String(e);
 		} finally {
 			this.loading = false;
+		}
+	}
+
+	// Usuwa karty zrobione na innym urządzeniu. Zostają: dogrywka (nie zależy od terminu) i karty zapisane
+	// już tutaj (committed) — one mają termin w przyszłości, ale w tej sesji wciąż je utrwalamy.
+	private dropStale(ids: string[]): boolean {
+		const stale = new Set(ids);
+		const left = this.queue.filter((e) => e.isPractice || e.committed || !stale.has(e.item.definition.id));
+		if (left.length === this.queue.length) return false;
+		this.queue = left;
+		return true;
+	}
+
+	private syncing = false;
+
+	// Powrót do aplikacji (telefon ↔ komputer): uzgodnij kolejkę z tym, co zrobiono gdzie indziej.
+	// Błąd sieci nie przeszkadza w nauce — kolejka uzgodni się przy następnym powrocie albo pobraniu kart.
+	async syncQueue(): Promise<void> {
+		if (this.syncing || this.loading || !this.queue.length) return;
+		this.syncing = true;
+		try {
+			const ids = [...new Set(this.queue.filter((e) => !e.isPractice && !e.committed).map((e) => e.item.definition.id))];
+			const res = await api<SessionSync>('/v2/session/sync', { method: 'POST', body: { ids, lang: this.focusLang ?? undefined } });
+			this.dueTotal = res.stats.dueTotal;
+			this.today = res.today;
+			if (this.dropStale(res.staleIds)) this.afterChange();
+		} catch (e) {
+			console.warn('queue sync failed', e);
+		} finally {
+			this.syncing = false;
 		}
 	}
 
