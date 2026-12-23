@@ -11,6 +11,7 @@
 	import RussianKeyboard from './RussianKeyboard.svelte';
 	import ReportDialog, { type ReportAction } from './ReportDialog.svelte';
 	import { applyInsertedText, convertAsciiBeforeCursor, deleteBeforeCursor, insertAtCursor } from '../russianKeyboard';
+	import { maskWord } from '../mask';
 	import { detectScriptMismatch } from '../script';
 	import { ActiveTimer, type TimingSnapshot } from '../timer';
 	import { autoSpeak, stopSpeaking } from '../media';
@@ -132,6 +133,8 @@
 	const bridge = $derived(via !== definition.lang); // czy jest tłumaczenie na inny język
 	const native = $derived(via);
 	const target = $derived(definition.definition[definition.lang] ?? '');
+	// przywołanie: definicja jest pytaniem, więc bez samego słowa w treści (po odpowiedzi pokazujemy pełną)
+	const question = $derived(maskWord(definition.definition[mono ? definition.lang : native] ?? '', definition.word, mono ? definition.lang : native, definition.lang));
 	const answerLang = $derived<Lang>(mode === 'recognize' && !mono ? via : definition.lang);
 	// tłumaczenie widać od razu w trybie dwujęzycznym, w jednojęzycznym dopiero po 2. podpowiedzi
 	const showTranslation = $derived(!mono || !bridge || hints >= 2);
@@ -164,8 +167,8 @@
 				: mode === 'chunk'
 					? (chunk?.gapped ?? '')
 					: mono
-						? target
-						: `${definition.translation[native]} — ${definition.definition[native]}`
+						? question
+						: `${definition.translation[native]} — ${question}`
 	);
 	const hintLevel = $derived(Math.min(1, hints * 0.35));
 	// podpowiedź: najpierw obraz i kontekst, potem coraz więcej liter
@@ -485,11 +488,11 @@
 		{#if hints >= 1 && example}<p class="text-muted">{example[definition.lang]}</p>{/if}
 	{:else if mode === 'produce'}
 		{#if mono}
-			<p class="text-lg text-accent-ink sm:text-xl">{target}</p>
+			<p class="text-lg text-accent-ink sm:text-xl">{question}</p>
 			{#if bridge && hints >= 2}<p class="text-muted">≈ {definition.translation[native]}</p>{/if}
 		{:else}
 			<p class="text-xl text-accent-ink sm:text-2xl">{definition.translation[native]}</p>
-			<p class="text-muted">{definition.definition[native]}</p>
+			<p class="text-muted">{question}</p>
 		{/if}
 	{:else if mode === 'cloze' && cloze}
 		<p class="text-xl leading-snug sm:text-2xl">{cloze.sentence}</p>
