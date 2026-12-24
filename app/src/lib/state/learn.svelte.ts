@@ -508,6 +508,8 @@ class LearnState {
 				hintLevel: p.hintLevel,
 				answer: p.answer,
 				expected: p.expected,
+				prompt: p.prompt,
+				shownTranslation: p.shownTranslation,
 				timeTakenMs: Math.min(Math.max(0, p.timeTakenMs), 3_600_000),
 				shownAt: p.shownAt,
 				answeredAt: p.answeredAt,

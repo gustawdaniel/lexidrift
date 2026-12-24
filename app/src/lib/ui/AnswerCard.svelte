@@ -255,15 +255,35 @@
 		checkError = null;
 		timing ??= timer.freeze();
 		try {
-			verdict = await api<Verdict>('/v2/check', {
+			const result = await api<Verdict>('/v2/check', {
 				method: 'POST',
-				body: { definitionId: definition.id, answer, expected, prompt: promptText, direction: mode === 'recognize' ? 'meaning' : 'form', answerLang, exercise: shownExercise() }
+				body: { definitionId: definition.id, answer, expected, prompt: promptText, translation: shownTranslation(), direction: mode === 'recognize' ? 'meaning' : 'form', answerLang, exercise: shownExercise() }
 			});
+			if (result.alternative) tryAnother(result);
+			else verdict = result;
 		} catch (e) {
 			checkError = errorMessage(e);
 		} finally {
 			checking = false;
 		}
+	}
+
+	// Odpowiedź też tu pasuje, ale ćwiczymy inne słowo: nic nie zapisujemy, uczeń próbuje dalej z czasem od nowa
+	let alternative = $state<{ answer: string; feedback: string } | null>(null);
+	function tryAnother(result: Verdict) {
+		alternative = { answer, feedback: result.feedback };
+		answer = '';
+		timing = null;
+		timer.reset(initialPause());
+	}
+	$effect(() => {
+		if (alternative && !checking && !useTouchRuKeyboard) input?.focus();
+	});
+
+	// tłumaczenie zdania, które uczeń ma teraz na ekranie — sędzia ocenia odpowiedź względem niego
+	function shownTranslation(): string | undefined {
+		if (!showTranslation) return undefined;
+		return (mode === 'chunk' ? chunk?.translation : mode === 'cloze' ? cloze?.translation : undefined) || undefined;
 	}
 
 	// dlaczego ćwiczenie jest z przykładu słownikowego zamiast od AI
@@ -327,6 +347,8 @@
 				hintLevel,
 				answer,
 				expected,
+				prompt: promptText.slice(0, 500),
+				shownTranslation: shownTranslation()?.slice(0, 500),
 				timeTakenMs: snap.timeTakenMs,
 				shownAt: snap.shownAt,
 				answeredAt: snap.answeredAt,
@@ -573,6 +595,13 @@
 		<p role="alert" class="rounded-md border border-warn/40 bg-warn-soft px-3 py-2 text-sm text-warn">
 			Wrong alphabet / keyboard layout — switch to {scriptMismatch.wanted === 'cyrillic' ? 'Cyrillic (RU)' : 'Latin'} and try again. Not counted.
 			<span class="font-mono">{scriptMismatch.chars.join(' ')}</span>
+		</p>
+	{/if}
+
+	{#if alternative && !verdict}
+		<p role="status" class="rounded-md border border-accent/40 bg-accent-soft px-3 py-2 text-sm">
+			<span class="font-semibold text-accent-ink">“{alternative.answer}” fits too</span> — but we are practising another word. Try again, not counted.
+			{#if alternative.feedback}<span class="mt-1 block text-muted">{alternative.feedback}</span>{/if}
 		</p>
 	{/if}
 

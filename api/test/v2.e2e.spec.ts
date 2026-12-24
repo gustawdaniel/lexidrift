@@ -3,6 +3,7 @@ import jwt from 'jsonwebtoken';
 import {ObjectId, type Db} from 'mongodb';
 import {config} from '../src/config';
 import {closeDb} from '../src/db';
+import {lexifyDefine, resetDefineForTests} from '../src/v2/define';
 import {LANG, WORDS, noonOffset, resetDb, seedUser, seedWordsAndDefinitions, testApp} from './helpers';
 
 // Weryfikacja tokenu Google bez sieci: "good:<email>" = poprawny token tego użytkownika
@@ -202,6 +203,69 @@ describe('session queue', () => {
     });
 });
 
+describe('definitions generated on demand (lexify mocked)', () => {
+    let asked: string[];
+    let answer: (word: string) => Promise<Response>;
+    beforeEach(() => {
+        resetDefineForTests();
+        asked = [];
+        vi.stubGlobal('fetch', (_url: string, init: {body: string}) => {
+            const {word} = JSON.parse(init.body);
+            asked.push(word);
+            return answer(word);
+        });
+    });
+    afterEach(() => vi.unstubAllGlobals());
+
+    const session = async (auth: object) => (await (await testApp()).inject({method: 'GET', url: '/v2/session?limit=20', headers: auth as Record<string, string>}))
+        .json().items.map((i: {definition: {word: string}}) => i.definition.word).sort();
+
+    it('serves ready words at once and prepares missing ones in the background (reported by logs: 14 s session start)', async () => {
+        const {auth} = await seedUser(db, {newPerDay: 3});
+        await db.collection('definitions').deleteMany({word: {$nin: ['agua', 'libro']}});
+        answer = () => new Promise(() => {}); // lexify nigdy nie odpowiada
+        expect(await session(auth)).toEqual(['agua', 'libro']);
+        expect(asked.length).toBeGreaterThan(0);
+        expect(asked).not.toContain('agua');
+    });
+
+    it('waits for one definition when a language has none ready', async () => {
+        const {auth} = await seedUser(db, {newPerDay: 3});
+        const all = await db.collection('definitions').find().toArray();
+        await db.collection('definitions').deleteMany({});
+        answer = async (word) => {
+            await db.collection('definitions').insertOne(all.find((d) => d.word === word)!);
+            return new Response('{}');
+        };
+        expect((await session(auth)).length).toBe(1);
+    });
+
+    it('a word lexify rejects is not asked about again (reported by logs: "it is" 1253 times); a failure is', async () => {
+        answer = async () => new Response('{"success":false,"error":"Word it is is incorrect in en."}', {status: 400});
+        expect(await lexifyDefine('it is', 'en')).toBe(false);
+        vi.useFakeTimers({toFake: ['Date'], now: Date.now() + 3_600_000});
+        try {
+            await lexifyDefine('it is', 'en');
+            expect(asked).toEqual(['it is']);
+            answer = async () => new Response('AI down', {status: 500});
+            await lexifyDefine('casa', 'es');
+            await lexifyDefine('casa', 'es');
+            expect(asked).toEqual(['it is', 'casa']);
+            vi.setSystemTime(Date.now() + 11 * 60_000);
+            answer = async () => new Response('{}');
+            expect(await lexifyDefine('casa', 'es')).toBe(true);
+        } finally {
+            vi.useRealTimers();
+        }
+    });
+
+    it('parallel requests for one word share a single call', async () => {
+        answer = async () => new Response('{}');
+        expect(await Promise.all([lexifyDefine('sol', 'es'), lexifyDefine('sol', 'es')])).toEqual([true, true]);
+        expect(asked).toEqual(['sol']);
+    });
+});
+
 describe('review → FSRS', () => {
     it('a committed correct answer creates a card scheduled for a later day and logs the attempt', async () => {
         const app = await testApp();
@@ -305,6 +369,7 @@ describe('answer check (AI answers mocked)', () => {
     const sentence = {text: 'Espero que me entiendas.', gapped: 'Espero ___ me entiendas.', answer: 'que', translation: 'I hope you understand me.'};
     let replies: {judge: object; verifierOk: boolean};
     let asked: {judge: number; verifier: number};
+    let lastPrompt = '';
 
     beforeEach(() => {
         asked = {judge: 0, verifier: 0};
@@ -312,6 +377,7 @@ describe('answer check (AI answers mocked)', () => {
         vi.stubGlobal('fetch', async (_url: string, init: {body: string}) => {
             const verifier = JSON.parse(init.body).messages[0].content.includes('proofreader');
             asked[verifier ? 'verifier' : 'judge']++;
+            lastPrompt = JSON.parse(init.body).messages[1].content;
             const content = JSON.stringify(verifier ? {results: [{i: 0, ok: replies.verifierOk}]} : replies.judge);
             return new Response(JSON.stringify({choices: [{message: {content}}]}));
         });
@@ -325,8 +391,8 @@ describe('answer check (AI answers mocked)', () => {
         const app = await testApp();
         const {auth} = await seedUser(db);
         await db.collection('ai_exercises').insertOne({definitionId: defs.get('que')!, nativeLang: 'en', kind: 'chunks', verified: true, exercise: {chunks: [sentence, {...sentence, text: 'Creo que sí.', gapped: 'Creo ___ sí.'}, {...sentence, text: 'Dice que no.', gapped: 'Dice ___ no.'}]}});
-        const check = async (answer: string, s = sentence) => (await app.inject({method: 'POST', url: '/v2/check', headers: auth,
-            payload: {definitionId: defs.get('que')!.toHexString(), answer, expected: 'que', prompt: s.gapped, direction: 'form', exercise: {kind: 'chunk', text: s.text}}})).json();
+        const check = async (answer: string, s = sentence, translation?: string) => (await app.inject({method: 'POST', url: '/v2/check', headers: auth,
+            payload: {definitionId: defs.get('que')!.toHexString(), answer, expected: 'que', prompt: s.gapped, translation, direction: 'form', exercise: {kind: 'chunk', text: s.text}}})).json();
         const chunks = async () => (await db.collection('ai_exercises').findOne({kind: 'chunks'}))!.exercise.chunks.length;
         return {check, chunks};
     }
@@ -345,6 +411,24 @@ describe('answer check (AI answers mocked)', () => {
         expect(await check('como')).toMatchObject({exerciseBroken: true});
         expect(await chunks()).toBe(2);
         expect(await db.collection('exercise_reports').countDocuments({by: 'ai'})).toBe(1);
+    });
+
+    it('another word that also fits is neither right nor wrong, and depends on the translation shown (reported: den/einen)', async () => {
+        const {check} = await setup();
+        replies = {judge: {result: 'alternative', feedback: 'both fit', correctForm: 'como'}, verifierOk: true};
+        expect(await check('como')).toMatchObject({alternative: true, correct: false, correctForm: 'que', feedback: 'both fit'});
+        replies.judge = {result: 'wrong', feedback: 'means "how"', correctForm: 'que'};
+        expect(await check('como', sentence, 'I hope you understand me.')).toMatchObject({alternative: false, correct: false, feedback: 'means "how"'});
+        expect((await check('como')).alternative).toBe(true); // bez tłumaczenia: osobna zapamiętana ocena
+    });
+
+    it('the judge is told what the learner saw', async () => {
+        const {check} = await setup();
+        replies = {judge: {result: 'wrong', feedback: '', correctForm: 'que'}, verifierOk: true};
+        await check('como');
+        expect(lastPrompt).toContain('saw NO translation');
+        await check('como', sentence, 'I hope you understand me.');
+        expect(lastPrompt).toContain('"I hope you understand me."');
     });
 
     it('a verdict is reused for the same sentence only (reported: explanation of "mit" shown for "zu")', async () => {

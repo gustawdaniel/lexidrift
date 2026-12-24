@@ -314,6 +314,8 @@ export interface AnswerPayload {
 	answer: string;
 	expected: string;
 	timeTakenMs: number;
+	prompt?: string; // zdanie lub pytanie, które uczeń widział
+	shownTranslation?: string;
 	shownAt?: string;
 	answeredAt?: string;
 	wallTimeMs?: number;
@@ -332,6 +334,7 @@ export interface Cloze {
 
 export interface Verdict {
 	exerciseBroken?: boolean;
+	alternative?: boolean; // też pasuje, ale ćwiczymy inne słowo — nie liczymy, uczeń próbuje dalej
 	correct: boolean;
 	feedback: string;
 	correctForm: string;

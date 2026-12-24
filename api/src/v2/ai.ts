@@ -76,6 +76,7 @@ Use simple vocabulary around the target word.`,
 
 export interface AnswerVerdict {
     exerciseBroken?: boolean; // AI uznało, że samo zadanie jest błędne (oczekiwana odpowiedź nie pasuje)
+    alternative?: boolean; // odpowiedź też tu pasuje (den/einen, вас/тебя), ale ćwiczymy inne słowo: nie liczymy, uczeń próbuje dalej
     correct: boolean;     // poprawne (dopuszczalne literówki w akcentach, synonimy pasujące do znaczenia)
     feedback: string;     // jedno-dwa zdania w języku ojczystym: co było nie tak / dlaczego
     correctForm: string;  // poprawna odpowiedź
@@ -83,14 +84,24 @@ export interface AnswerVerdict {
     model?: string;       // który model wydał ostateczną ocenę
 }
 
+type RawVerdict = AnswerVerdict & {result?: 'correct' | 'alternative' | 'wrong'; learnerSentence?: string; learnerMeaning?: string};
+
+// Ocena luki ma trzy wyniki ("result"), ocena znaczenia tylko "correct" — dalej używamy jednego kształtu
+function readVerdict({result, learnerSentence: _s, learnerMeaning: _m, ...raw}: RawVerdict): AnswerVerdict {
+    return result ? {...raw, correct: result === 'correct', alternative: result === 'alternative'} : raw;
+}
+
 // Najpierw tani model (temp 0). Mocniejszy tylko gdy tani odrzuca odpowiedź, uznaje zadanie za błędne
 // albo nie jest pewny — wtedy pomyłka kosztuje ucznia najwięcej (zła ocena / skasowane zadanie).
 async function judgeEscalating(system: string, user: string): Promise<AnswerVerdict> {
-    const cheap = await chatJson<AnswerVerdict>(system, user, {model: config.AI_MODEL, temperature: 0});
+    const cheap = readVerdict(await chatJson<RawVerdict>(system, user, {model: config.AI_MODEL, temperature: 0}));
     if (cheap.correct && !cheap.exerciseBroken && cheap.confident !== false) return {...cheap, model: config.AI_MODEL};
     if (config.CHECK_MODEL === config.AI_MODEL) return {...cheap, model: config.AI_MODEL};
-    const strong = await chatJson<AnswerVerdict>(system, user, {model: config.CHECK_MODEL, temperature: 0});
-    return {...strong, model: config.CHECK_MODEL};
+    return judgeStrong(system, user);
+}
+
+async function judgeStrong(system: string, user: string): Promise<AnswerVerdict> {
+    return {...readVerdict(await chatJson<RawVerdict>(system, user, {model: config.CHECK_MODEL, temperature: 0})), model: config.CHECK_MODEL};
 }
 
 // Sędzia bywa sprzeczny: "zadanie zepsute", a jako poprawną formę podaje właśnie oczekiwaną odpowiedź
@@ -101,20 +112,39 @@ export function resolveContradiction(verdict: AnswerVerdict, expected: string, a
     return {...verdict, exerciseBroken: false, correct: quickMatch(answer, expected) || verdict.correct, correctForm: expected};
 }
 
+// Sprzeczne pola z modelu: "też pasuje" wyklucza ocenę dobrą i zepsute zadanie, a sama oczekiwana odpowiedź nie jest "inna"
+export function settleAlternative(verdict: AnswerVerdict, expected: string, answer: string): AnswerVerdict {
+    const alternative = verdict.alternative === true && !verdict.exerciseBroken && !quickMatch(answer, expected);
+    return alternative ? {...verdict, alternative, correct: false, correctForm: expected} : {...verdict, alternative: false};
+}
+
 export async function judgeAnswer(params: {
     lang: string; nativeLang: string; expected: string; answer: string; prompt: string;
+    translation?: string; // tłumaczenie widoczne na ekranie; brak = uczeń go nie widział
 }): Promise<AnswerVerdict> {
-    const verdict = await judgeEscalating(
+    const lang = langName(params.lang);
+    const shown = params.prompt.includes('___')
+        ? params.translation
+            ? `The learner also saw this meaning of the sentence: "${params.translation}".`
+            : 'The learner saw NO translation, only the sentence.'
+        : '';
+    // Tu trafia tylko odpowiedź inna niż oczekiwana, a przy takich tani model i tak zawsze pytał mocniejszy
+    // (test 2026-12-24: 50 na 50) — pytamy go od razu, uczeń czeka o połowę krócej.
+    const verdict = await judgeStrong(
         'You are a precise but kind language tutor. Reply with JSON only.',
-        `The learner studies ${langName(params.lang)}. Task shown to them: "${params.prompt}".
+        `The learner studies ${lang}. Task shown to them: "${params.prompt}". ${shown}
 Expected answer: "${params.expected}". Learner answered: "${params.answer}".
-First check the exercise itself, independently — do NOT assume the expected answer is right: put it into the gap and ask whether a native speaker would say that sentence (grammar, case, gender, agreement) with the shown meaning. If not (e.g. German "Wo ist den Hund?" — "sein" takes the nominative, so it must be "der"), or the expected answer is only part of another word, set "exerciseBroken": true and give the truly correct form in "correctForm". Never invent grammar rules to justify the expected answer. When "exerciseBroken" is true, the feedback must explain why "correctForm" is right — never present the expected answer as correct.
-The learner may answer by voice (speech-to-text): if the answer repeats the whole sentence or part of it with the correct word in the gap, it is correct — ignore punctuation, case, and spacing/spelling variants produced by dictation (e.g. "не важно" vs "неважно").
-Accept the answer if it is a correct ${langName(params.lang)} word or form with the same meaning in this context (ignore case and minor accent mistakes). Reject other words, wrong forms that change meaning, or different languages.
-Return JSON: {"exerciseBroken": true|false, "correct": true|false, "confident": true|false, "feedback": "<max 2 short sentences in ${langName(params.nativeLang)}; if wrong explain the difference or give a memory hook>", "correctForm": "<best correct answer>"}.
+Step 1 — the exercise itself. Do NOT assume the expected answer is right: put it into the gap and ask whether a native speaker would say that sentence (grammar, case, gender, agreement) with the shown meaning. If not (e.g. German "Wo ist den Hund?" — "sein" takes the nominative, so it must be "der"), or the expected answer is only part of another word, set "exerciseBroken": true and give the truly correct form in "correctForm". Never invent grammar rules to justify the expected answer. When "exerciseBroken" is true, the feedback must explain why "correctForm" is right — never present the expected answer as correct. An exercise is not broken just because other words fit too, or because a phrase is short.
+Step 2 — the learner's answer. In "learnerSentence" write the whole sentence with the learner's word in the gap, in "learnerMeaning" what that sentence means in English, then choose "result":
+- "correct": it is the expected word itself (ignore case, punctuation, minor accent mistakes and spacing variants produced by dictation, e.g. "не важно" vs "неважно"), or it repeats the sentence or part of it with the expected word in the gap.
+- "alternative": a DIFFERENT ${lang} word (or another article, pronoun, register) that a native speaker could put into this very gap with no grammar mistake, and the sentence still says what the learner was shown. If no translation was shown, any natural, grammatical sentence counts. Examples: "Ich sehe einen Film" for "den" when no translation was shown; Russian "тебя" for "вас" when English shows only "you"; a true synonym.
+- "wrong": anything else — ungrammatical in this gap (wrong case, gender, person, verb form), a different meaning than the shown one ("I see the movie" is not "einen Film"), a misspelled or nonexistent word, or another language.
+Be strict: check the case, gender and verb agreement of the learner's word before you choose "alternative".
+"feedback": max 2 short sentences in ${langName(params.nativeLang)}. For "wrong": say what the learner's word would mean or which rule it breaks in THIS sentence, name only words that are really in this sentence, then why the expected word fits. For "alternative": the difference between the two words. For "correct": empty.
+Return JSON: {"exerciseBroken": true|false, "learnerSentence": "...", "learnerMeaning": "...", "result": "correct"|"alternative"|"wrong", "confident": true|false, "feedback": "...", "correctForm": "<best correct answer>"}.
 Set "confident": false if you are not sure about the grammar or the verdict.`,
     );
-    return resolveContradiction(verdict, params.expected, params.answer);
+    return settleAlternative(resolveContradiction(verdict, params.expected, params.answer), params.expected, params.answer);
 }
 
 // ---- walidacja ćwiczeń od AI (bez AI): luka musi być w miejscu osobnego słowa ----

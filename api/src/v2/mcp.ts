@@ -12,7 +12,7 @@ import {QUEUE_LANGS} from './readest';
 import type {CardDoc} from './srs';
 import type {SongDoc, UserSongDoc} from './songs';
 import {buildLearningDiagnostic, renderTutorPrompt, type TutorFocus} from './tutor';
-import {lexifyDefine} from './routes';
+import {lexifyDefine} from './define';
 
 export interface ApiTokenDoc {
     _id?: ObjectId;

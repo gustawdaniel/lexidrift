@@ -25,6 +25,7 @@ import {
 import {buildLearningDiagnostic, renderTutorPrompt} from './tutor';
 import {type ApiTokenDoc, createApiToken, ensureApiTokenIndexes} from './mcp';
 import {S3Adapter} from '../helpers/storage/s3';
+import {lexifyDefine} from './define';
 import {isProperName} from './names';
 import {chooseWords, FIRST_REVIEW, PROBE, pKnow, posterior, summarize, type Evidence, type Posterior} from './vocab';
 import {type Chunk, cutGap, validGap, generateChunks, generateCloze, judgeAnswer, verifyGapped, judgeMeaning, normalize, quickMatch, transcribe} from './ai';
@@ -158,20 +159,6 @@ function endOfDay(now: Date, tz = 0): Date {
     return new Date(startOfDay(now, tz).getTime() + DAY_MS);
 }
 
-export async function lexifyDefine(word: string, lang: Lang): Promise<boolean> {
-    try {
-        const res = await fetch(`${config.LEXIFY_URL}/define`, {
-            method: 'POST',
-            headers: {'Content-Type': 'application/json', 'X-Service-Token': config.SERVICE_TOKEN},
-            body: JSON.stringify({word, lang, style: 'wordup'}),
-            signal: AbortSignal.timeout(40_000),
-        });
-        return res.ok;
-    } catch {
-        return false;
-    }
-}
-
 // Lista frekwencyjna języka w pamięci (50k słów) — odświeżana co 10 minut
 const wordListCache = new Map<string, {at: number; words: {word: string; rank: number}[]}>();
 export async function wordList(database: Db, lang: string) {
@@ -242,7 +229,8 @@ async function properNames(database: Db, lang: string): Promise<Set<string>> {
 }
 
 // Następne nowe słowa: najpierw kolejka użytkownika (np. z Readest — bez quick-checka),
-// potem model znajomości słownictwa (vocab.ts). Brakujące definicje dorabia lexify.
+// potem model znajomości słownictwa (vocab.ts). Uczeń nie czeka na AI: bierzemy słowa z gotową definicją, a brakujące
+// powstają w tle na następne pobranie (do 2026-12-24 sesja czekała na nie do 14 s). Czekamy tylko, gdy nie ma żadnego gotowego.
 async function nextNewDefinitions(database: Db, uid: ObjectId, lang: Lang, count: number, budget: { lexifyCalls: number }, excludedIds: string[] = []): Promise<{def: DefinitionDoc; probe: boolean; queued?: QueuedMeta}[]> {
     if (count <= 0) return [];
     const list = await wordList(database, lang);
@@ -258,6 +246,12 @@ async function nextNewDefinitions(database: Db, uid: ObjectId, lang: Lang, count
     }
 
     const result: {def: DefinitionDoc; probe: boolean; queued?: QueuedMeta}[] = [];
+    const findDefinition = (word: string) => database.collection<DefinitionDoc>('definitions').findOne({lang, style: 'wordup', word});
+    const prepare = (word: string) => {
+        if (budget.lexifyCalls <= 0) return;
+        budget.lexifyCalls--;
+        void lexifyDefine(word, lang); // błędy zgłasza define.ts
+    };
 
     // 1. Słowa z kolejki czytania / dodane ręcznie (FIFO) — wchodzą przed doborem z modelu, bez quick-checka
     const queuedRows = await database.collection<QueueDoc>('user_queue')
@@ -268,13 +262,10 @@ async function nextNewDefinitions(database: Db, uid: ObjectId, lang: Lang, count
     for (const q of queuedRows) {
         if (result.length >= count) break;
         if (started.has(q.word) || startedLower.has(q.word.toLowerCase())) continue;
-        let def = await database.collection<DefinitionDoc>('definitions').findOne({lang, style: 'wordup', word: q.word});
+        const def = await findDefinition(q.word);
         if (!def) {
-            if (budget.lexifyCalls <= 0) continue;
-            budget.lexifyCalls--;
-            if (!(await lexifyDefine(q.word, lang))) continue;
-            def = await database.collection<DefinitionDoc>('definitions').findOne({lang, style: 'wordup', word: q.word});
-            if (!def) continue;
+            prepare(q.word);
+            continue;
         }
         started.add(def.word);
         startedLower.add(def.word.toLowerCase());
@@ -304,24 +295,29 @@ async function nextNewDefinitions(database: Db, uid: ObjectId, lang: Lang, count
     const noProbe = new Set(probes.map((e) => rankOfWord.get(e.word) ?? e.rank));
     const learnCost = await learnCostFor(database, uid, lang);
     const remaining = count - result.length;
-    // z zapasem: część słów może nie mieć definicji (lexify odrzuci słowo albo skończy się budżet)
+    // z zapasem: część słów może nie mieć jeszcze definicji
+    const missing: {word: string; probe: boolean}[] = [];
     for (const pick of chooseWords(post, candidates, remaining * 2, {learnCost, observed, noProbe})) {
-        if (result.length >= count) break;
+        // mamy komplet: idziemy dalej tylko po to, żeby przygotować definicje na następny raz
         const word = wordAt.get(pick.rank)!;
-        let def = await database.collection<DefinitionDoc>('definitions').findOne({lang, style: 'wordup', word});
+        const def = await findDefinition(word);
         if (!def) {
-            if (budget.lexifyCalls <= 0) continue;
-            budget.lexifyCalls--;
-            if (!(await lexifyDefine(word, lang))) continue;
-            def = await database.collection<DefinitionDoc>('definitions').findOne({lang, style: 'wordup', word});
-            if (!def) continue;
-            if (isProperName(def)) { // świeża definicja: okazało się, że to nazwa własna
-                names.add(def.word);
-                continue;
-            }
+            missing.push({word, probe: pick.probe});
+        } else if (isProperName(def)) { // definicja świeższa niż lista nazw
+            names.add(def.word);
+        } else if (result.length < count) {
+            result.push({def, probe: pick.probe});
         }
-        result.push({def, probe: pick.probe});
     }
+    // pierwszy raz w tym języku: nie ma nic gotowego, więc czekamy na jedno słowo
+    while (!result.length && missing.length && budget.lexifyCalls > 0) {
+        const {word, probe} = missing.shift()!;
+        budget.lexifyCalls--;
+        const def = (await lexifyDefine(word, lang)) ? await findDefinition(word) : null;
+        if (def && isProperName(def)) names.add(def.word);
+        else if (def) result.push({def, probe});
+    }
+    for (const {word} of missing) prepare(word);
     return result;
 }
 
@@ -509,7 +505,9 @@ async function getSession(req: FastifyRequest) {
     const user = await loadUser(database, uid);
     // cicha synchronizacja z Readest (max raz na 60 s, nie blokuje sesji w razie błędu)
     if (readestConfigured()) {
-        await syncReadestForUser(database, uid, user.email).catch((e) => req.log.warn({err: e}, 'readest sync failed'));
+        // wolny Readest nie wstrzymuje nauki: po sekundzie idziemy dalej, słowa dojdą przy następnym pobraniu
+        const sync = syncReadestForUser(database, uid, user.email).catch((e) => req.log.warn({err: e}, 'readest sync failed'));
+        await Promise.race([sync, new Promise((resolve) => setTimeout(resolve, 1000))]);
     }
     const {learningLanguages, nativeLanguage, newPerDay, newPerDayByLang, explainVia} = settingsOf(user);
     const activeLangs = focusLang && learningLanguages.includes(focusLang) ? [focusLang] : learningLanguages;
@@ -750,6 +748,9 @@ const reviewBody = z.object({
     // po >24 h to już nie jest odstęp w ramach jednej sesji — zapisujemy null zamiast 400
     gapMs: z.number().min(0).optional().transform((v) => (v === undefined || v > 86_400_000 ? null : v)),
     variant: z.string().max(32).optional(),
+    // co dokładnie było na ekranie: bez tego nie da się później sprawdzić, czy "błąd" był błędem
+    prompt: z.string().max(500).optional(),
+    shownTranslation: z.string().max(500).optional(),
     // pierwsze zetknięcie z nowym słowem jako pytanie (bez nauki) — dowód dla modelu znajomości słownictwa
     probe: z.boolean().optional(),
     // identyfikator odpowiedzi nadany przez aplikację: ponowienie z tym samym id zwraca zapisany wynik
@@ -849,7 +850,7 @@ async function saveReview(uid: ObjectId, body: z.infer<typeof reviewBody>) {
         score, rating: body.event === 'answer' ? rating : null, committed: body.commit && body.event === 'answer',
         practice: body.practice ?? false, medianLatency,
         sessionId: body.sessionId ?? null, attempt: body.attempt ?? null, gapCards: body.gapCards ?? null,
-        gapMs: body.gapMs ?? null, variant: body.variant ?? null, probe: body.probe ?? false,
+        gapMs: body.gapMs ?? null, variant: body.variant ?? null, prompt: body.prompt ?? null, shownTranslation: body.shownTranslation ?? null, probe: body.probe ?? false,
         stateBefore: existing?.state ?? State.New, stateAfter: card?.state ?? State.New,
         // przewidywana przez FSRS szansa przypomnienia w chwili pytania (do wykresu kalibracji)
         retrievabilityBefore: existing && existing.state !== State.New ? retrievability(existing, now) : null,
@@ -990,6 +991,8 @@ const checkBody = z.object({
     answer: z.string().max(300),
     expected: z.string().max(300),
     prompt: z.string().max(500),
+    // tłumaczenie zdania widoczne w chwili odpowiedzi (jednojęzycznie zwykle go nie ma) — od niego zależy, które słowa też pasują
+    translation: z.string().max(500).optional(),
     // form = odpowiedź w języku nauki (produce/cloze/chunk); meaning = znaczenie w języku ojczystym (recognize)
     direction: z.enum(['form', 'meaning']).default('form'),
     // w jakim języku uczeń podał znaczenie (jednojęzycznie = język nauki)
@@ -1013,7 +1016,8 @@ function answeredInContext(answer: string, expected: string, gapped: string): bo
 
 // v2: najpierw tani model z eskalacją, inne znaczenia słowa liczą się w rozpoznawaniu (can = be able to)
 // v3: ocena zapamiętana osobno dla każdego zdania (wcześniej wyjaśnienie z "mit ___" trafiało do "zu ___ Park")
-const JUDGE_VERSION = 3;
+// v4: trzecia ocena "też pasuje, ale ćwiczymy inne słowo" (den/einen, вас/тебя); sędzia widzi to samo tłumaczenie co uczeń
+const JUDGE_VERSION = 4;
 
 // Sędzia uznał zadanie za zepsute — sprawdzamy to osobną kontrolą gramatyki, zanim cokolwiek usuniemy.
 // Do 2026-12-23 sędzia usunął tak 9 zadań i wszystkie wyglądały na poprawne ("by the time", "Письмо для вас").
@@ -1053,6 +1057,7 @@ async function postCheck(req: FastifyRequest) {
         judge: JUDGE_VERSION,
         // to samo słowo i odpowiedź w innym zdaniu to inne pytanie
         prompt: body.prompt.replace(/\s+/g, ' ').trim(),
+        ...(body.direction === 'form' ? {translation: body.translation ?? null} : {}),
     };
     const cached = await cache.findOne(cacheKey);
     if (cached) return {...cached.exercise, by: 'ai', cached: true};
@@ -1062,7 +1067,7 @@ async function postCheck(req: FastifyRequest) {
                 lang: definition.lang, nativeLang: nativeLanguage, word: definition.word, expected: body.expected,
                 definition: definition.definition[nativeLanguage] ?? '', answer: body.answer,
             })
-            : await judgeAnswer({lang: definition.lang, nativeLang: nativeLanguage, expected: body.expected, answer: body.answer, prompt: body.prompt});
+            : await judgeAnswer({lang: definition.lang, nativeLang: nativeLanguage, expected: body.expected, answer: body.answer, prompt: body.prompt, translation: body.translation});
         if (verdict.exerciseBroken && body.exercise && !(await confirmBroken(database, definition, body.exercise))) {
             // zadanie jest dobre: zwykła ocena, bez wyjaśnienia sędziego (dotyczyło rzekomego błędu)
             verdict = {...verdict, exerciseBroken: false, correctForm: body.expected, feedback: ''};
