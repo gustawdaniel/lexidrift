@@ -20,11 +20,12 @@ import { api, ApiError, type AnswerMode, type AnswerPayload, type Mode, type Rev
 
 const NEW_WORD_STREAK = 3;
 const RELEARN_STREAK = 2;
+const UNDERSTAND_STREAK = 2; // słowo tylko do rozumienia: dwa razy podane znaczenie wystarczy
 
 // Ile dobrych odpowiedzi z rzędu, zanim słowo zejdzie z sesji. Im więcej błędów, tym więcej trzeba.
-function neededFor(isNew: boolean, isPractice: boolean, errors: number): number {
+function neededFor(isNew: boolean, isPractice: boolean, errors: number, understandOnly = false): number {
 	if (isPractice) return Math.max(RELEARN_STREAK, Math.min(4, errors + 1));
-	if (isNew) return Math.max(NEW_WORD_STREAK, Math.min(4, errors + 1));
+	if (isNew) return Math.max(understandOnly ? UNDERSTAND_STREAK : NEW_WORD_STREAK, Math.min(4, errors + 1));
 	if (errors === 0) return 1;
 	return errors === 1 ? RELEARN_STREAK : 3;
 }
@@ -84,9 +85,12 @@ export function confusable(a: string, b: string): boolean {
 	return levenshtein(x, y) <= (Math.max(x.length, y.length) >= 6 ? 2 : 1);
 }
 
-// Kolejność trybów dla nowego słowa: rozpoznanie → przywołanie → zdanie z luką
+const understandOnly = (e: Entry) => e.item.goal === 'understand' && !e.item.definition.functionWord;
+
+// Kolejność trybów dla nowego słowa: rozpoznanie → przywołanie → zdanie z luką; rzadkie słowo tylko rozpoznajemy
 function newWordMode(entry: Entry): AnswerMode {
 	if (entry.item.definition.functionWord) return 'chunk';
+	if (understandOnly(entry)) return 'recognize';
 	return (['recognize', 'produce', 'cloze'] as const)[Math.min(entry.streak, 2)];
 }
 
@@ -315,7 +319,7 @@ class LearnState {
 	}
 
 	needed(entry: Entry): number {
-		return neededFor(entry.isNew, entry.isPractice, entry.errors);
+		return neededFor(entry.isNew, entry.isPractice, entry.errors, understandOnly(entry));
 	}
 
 	// Dogrywka: dzisiejsze słabe słowa ('today') albo aktywne pijawki ('leeches'); FSRS bez zmian
@@ -616,7 +620,7 @@ class LearnState {
 		const attempts = entry.attempts + 1;
 		const streak = p.correct ? entry.streak + 1 : 0;
 		const errors = entry.errors + (p.correct ? 0 : 1);
-		const graduates = p.correct && streak >= neededFor(entry.isNew, entry.isPractice, errors);
+		const graduates = p.correct && streak >= neededFor(entry.isNew, entry.isPractice, errors, understandOnly(entry));
 
 		// do FSRS: powtórka → pierwsza próba dnia; nowe słowo → przy zakończeniu, z oceną za całą sesję
 		let commit = false;

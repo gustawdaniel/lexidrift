@@ -11,7 +11,7 @@
 	import ErrorAnatomy from '#lib/ui/stats/sections/ErrorAnatomy.svelte';
 	import Fatigue from '#lib/ui/stats/sections/Fatigue.svelte';
 
-	const NAME: Record<string, string> = { chunk: 'Phrase', cloze: 'Sentence', produce: 'Translate', recognize: 'Meaning', learn: 'New word' };
+	const NAME: Record<string, string> = { chunk: 'Phrase', cloze: 'Sentence', produce: 'Translate', recognize: 'Meaning', write: 'Own text', learn: 'New word' };
 	const answers = $derived(stats.answers);
 	let sort = $state<Sort>({ k: 'n', asc: false });
 	const modes = $derived(sortRows(byMode(answers), (r) => r[sort.k as keyof typeof r] as string | number | null, sort.asc));

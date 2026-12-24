@@ -377,6 +377,23 @@ describe('mixed-up pairs', () => {
 		expect(api).toHaveBeenCalledWith('/v2/exercise/contrast/done', { method: 'POST', body: { lang: 'es', words: ['para', 'por'], correct: 3, total: 4 } });
 	});
 
+	it('a rare word is only recognised, twice; a frequent one goes on to be produced', async () => {
+		const run = async (goal: 'use' | 'understand') => {
+			server = { ...server, items: [{ ...item('nuevo', 'new'), goal }], dueTotal: 0 };
+			const l = await started();
+			await l.learned(l.queue[0], false);
+			const modes: string[] = [];
+			while (l.queue.length && modes.length < 5) {
+				modes.push(l.queue[0].mode);
+				await l.answer(l.queue[0], reply(true));
+				server.items = [];
+			}
+			return modes;
+		};
+		expect(await run('understand')).toEqual(['recognize', 'recognize']);
+		expect(await run('use')).toEqual(['recognize', 'produce', 'cloze']);
+	});
+
 	const plan = (words: [string, string], status = 'due') => ({ lang: 'es', words, mistakes: 3, status });
 	async function withPlans(plans: object[], autoLeft = 3) {
 		server.items = Array.from({ length: 20 }, (_, i) => item(`w${i}`));

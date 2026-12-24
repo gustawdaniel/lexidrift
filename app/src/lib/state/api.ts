@@ -246,6 +246,7 @@ export interface SessionItem {
 	kind: 'new' | 'review' | 'practice';
 	lang: Lang;
 	mode: Mode;
+	goal?: 'use' | 'understand'; // rzadkie słowo wystarczy rozumieć
 	dueAt?: string;
 	card?: { state: number; stability: number; reps: number; lapses: number; retrievability: number };
 	explain?: { via: Lang; mono: boolean };
@@ -284,6 +285,7 @@ export interface Me {
 	explainVia: Partial<Record<Lang, Lang>>;
 	newPerDay: number;
 	newPerDayByLang?: Partial<Record<Lang, number>>;
+	activeGoalByLang?: Partial<Record<Lang, number>>; // tyle najczęstszych słów chcę sam używać
 	maxReviewsPerDay?: number; // wszystkie języki razem
 	// wieczorne przypomnienie (Web Push); available = serwer ma klucze VAPID
 	reminder?: { enabled: boolean; time: string; available: boolean };
@@ -318,6 +320,34 @@ export interface ContrastLesson {
 	step: number;
 	rule: string;
 	items: { gapped: string; answer: string; translation: string }[];
+}
+
+// ---- własne teksty ----
+export interface WritingTask {
+	lang: Lang;
+	topic: string;
+	targets: { definitionId: string; word: string; meaning: string }[];
+}
+export interface WritingError {
+	quote: string;
+	fix: string;
+	kind: 'word' | 'form' | 'order' | 'missing' | 'spelling';
+	why: string;
+}
+export interface Writing {
+	id: string;
+	lang: Lang;
+	topic: string;
+	text: string;
+	createdAt: string;
+	activeMs: number;
+	words: number;
+	assessment: {
+		corrected: string;
+		errors: WritingError[];
+		targets: { word: string; used: string | null; problem: 'form' | 'meaning' | null }[];
+		missing: { said: string; word: string }[];
+	};
 }
 
 export interface ReviewResult {

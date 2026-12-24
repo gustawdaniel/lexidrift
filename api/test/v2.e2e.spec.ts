@@ -382,6 +382,104 @@ describe('mixed-up pairs', () => {
     });
 });
 
+describe('own texts', () => {
+    const DAY = 86_400_000;
+    const topic = 'What did you do yesterday, from morning to evening?';
+    afterEach(() => {
+        config.OPENAI_API_KEY = '';
+        vi.unstubAllGlobals();
+    });
+
+    async function setup(reply: object | (() => Response)) {
+        const app = await testApp();
+        const user = await seedUser(db);
+        const at = new Date(Date.now() - 2 * DAY);
+        for (const [word, due] of [['casa', -1], ['perro', 5], ['agua', -1]] as const) {
+            const definitionId = defs.get(word)!;
+            await db.collection('srs_cards').insertOne({userId: user.id, definitionId, lang: LANG, word, rank: WORDS.find((w) => w.word === word)!.rank, state: 2, stability: 3, difficulty: 5, scheduled_days: 2, learning_steps: 0, reps: 2, lapses: 0, last_review: at, due: new Date(Date.now() + due * DAY), createdAt: at});
+            await db.collection('srs_reviews').insertOne({userId: user.id, definitionId, lang: LANG, word, mode: 'recognize', event: 'answer', correct: true, hintLevel: 0, committed: true, stateBefore: 0, reviewedAt: at});
+        }
+        let calls = 0;
+        config.OPENAI_API_KEY = 'test';
+        vi.stubGlobal('fetch', async () => {
+            calls++;
+            return typeof reply === 'function' ? reply() : new Response(JSON.stringify({choices: [{message: {content: JSON.stringify(reply)}}]}));
+        });
+        const get = async (path: string) => (await app.inject({method: 'GET', url: path, headers: user.auth})).json();
+        const send = (payload: object = {}) => app.inject({method: 'POST', url: '/v2/writing', headers: user.auth, payload: {
+            lang: LANG, topic, text: 'Mi casa es bonito. El perro bebe agua.', activeMs: 60_000, clientId: 'text-0001',
+            targets: ['casa', 'perro', 'agua'].map((w) => ({definitionId: defs.get(w)!.toHexString(), revealed: w === 'agua'})), ...payload,
+        }});
+        return {...user, get, send, calls: () => calls};
+    }
+    const good = {
+        language: true, corrected: 'Mi casa es bonita. El perro bebe agua.', errors: [{quote: 'bonito', fix: 'bonita', kind: 'form', why: 'casa is feminine'}],
+        targets: ['casa', 'perro', 'agua'].map((word) => ({word, used: word, problem: null})), missing: [],
+    };
+
+    it('the task asks, by meaning, for words that were only recognised so far', async () => {
+        const {get} = await setup(good);
+        const task = await get(`/v2/writing/task?lang=${LANG}&count=5`);
+        expect(task.targets.map((t: {word: string}) => t.word).sort()).toEqual(['agua', 'casa', 'perro']);
+        expect(task.targets.find((t: {word: string}) => t.word === 'casa').meaning).toBe('house');
+        expect(task.topic.length).toBeGreaterThan(10);
+    });
+
+    it('using a word closes its review only when it was due and not revealed; a retry changes nothing', async () => {
+        const {id, get, send, calls} = await setup(good);
+        const before = (await get('/v2/vocabulary')).words;
+        expect(before.every((w: {active: number | null; passive: number}) => w.active === null && w.passive > 0.5)).toBe(true);
+        const first = await send();
+        expect(first.statusCode).toBe(200);
+        expect((await send()).json()).toEqual(first.json());
+        expect(calls()).toBe(1);
+        const reviews = await db.collection('srs_reviews').find({userId: id, mode: 'write'}).sort({_id: 1}).toArray();
+        expect(reviews.map((r) => [r.word, r.correct, r.committed, r.hintLevel])).toEqual([['casa', true, true, 0], ['perro', true, false, 0], ['agua', true, false, 1]]);
+        const after = await get('/v2/vocabulary');
+        expect(after.words.every((w: {active: number | null}) => w.active! > 0.9)).toBe(true);
+        expect(after.goals).toEqual({es: 2000});
+        expect(after.texts).toMatchObject([{lang: LANG, words: 8, errors: 1, used: [['casa', 2], ['perro', 3], ['agua', 4]]}]);
+        expect((await get('/v2/session?limit=20')).today.minutes).toBe(1);
+        expect((await get('/v2/writing')).items).toHaveLength(1);
+    });
+
+    it('a word used with the wrong meaning is recorded but does not shorten its interval', async () => {
+        const {id, send} = await setup({...good, targets: [{word: 'casa', used: 'casa', problem: 'meaning'}]});
+        const card = () => db.collection('srs_cards').findOne({userId: id, word: 'casa'});
+        const before = await card();
+        await send();
+        expect(await card()).toEqual(before);
+        expect(await db.collection('srs_reviews').countDocuments({userId: id, mode: 'write', correct: false})).toBe(1);
+    });
+
+    it('saves nothing when the text is in another language or the model fails', async () => {
+        const {id, send} = await setup({language: false});
+        expect((await send()).statusCode).toBe(422);
+        vi.stubGlobal('fetch', async () => new Response('down', {status: 503}));
+        expect((await send()).statusCode).toBe(500);
+        expect(await db.collection('writings').countDocuments({userId: id})).toBe(0);
+        expect(await db.collection('srs_reviews').countDocuments({userId: id, mode: 'write'})).toBe(0);
+    });
+
+    it('stops after the daily number of paid assessments', async () => {
+        const {id, send, calls} = await setup(good);
+        await db.collection('writings').insertMany(Array.from({length: 30}, (_, i) => ({userId: id, clientId: `old-${i}`, createdAt: new Date(), activeMs: 0})));
+        expect((await send()).statusCode).toBe(429);
+        expect(calls()).toBe(0);
+    });
+
+    it('words outside the goal are asked for their meaning', async () => {
+        const {id, auth, get} = await setup(good);
+        await db.collection('srs_cards').updateMany({userId: id}, {$set: {stability: 30}});
+        const app = await testApp();
+        const modes = async () => Object.fromEntries((await get('/v2/session?limit=20')).items.filter((i: {kind: string}) => i.kind === 'review').map((i: {definition: {word: string}; mode: string}) => [i.definition.word, i.mode]));
+        expect(await modes()).toEqual({casa: 'cloze', agua: 'cloze'});
+        const saved = await app.inject({method: 'PUT', url: '/v2/settings', headers: auth, payload: {activeGoalByLang: {es: 3}}});
+        expect(saved.json().activeGoalByLang).toEqual({es: 3});
+        expect(await modes()).toEqual({casa: 'cloze', agua: 'recognize'});
+    });
+});
+
 describe('definitions generated on demand (lexify mocked)', () => {
     let asked: string[];
     let answer: (word: string) => Promise<Response>;

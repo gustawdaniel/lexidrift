@@ -4,6 +4,8 @@
 	import { arrowOf, toggleSort, type Sort } from '#lib/stats/sort.js';
 	import { stats } from '#lib/stats/state.svelte.js';
 	import { daily, forecast, overview, perLanguage, rate, streakOf } from '#lib/stats/summary.js';
+	import { split } from '#lib/stats/vocabulary.js';
+	import { vocabulary } from '#lib/stats/vocabulary.svelte.js';
 	import { session } from '#lib/state/session.svelte.js';
 	import LangBadge from '#lib/ui/LangBadge.svelte';
 	import Segmented from '#lib/ui/Segmented.svelte';
@@ -17,6 +19,9 @@
 	const answers = $derived(stats.answers);
 	const cards = $derived(stats.cards);
 	const o = $derived(overview(answers, cards));
+	$effect(() => void vocabulary.load());
+	const known = $derived(vocabulary.data ? split(vocabulary.data.words.filter((w) => stats.activeLangs.includes(w.lang))) : null);
+	const count = (x: number | undefined) => (x === undefined ? (vocabulary.error ? '—' : '…') : String(Math.round(x)));
 	const streak = $derived(streakOf(stats.log?.answers ?? []));
 	const firstTry = $derived(rate(o.first));
 	const firstCi = $derived(wilson(o.first.ok, o.first.n));
@@ -51,11 +56,12 @@
 
 <WithLog>
 	<div class="space-y-4">
+		{#if vocabulary.error}<p class="notice-bad">Could not measure your active vocabulary: {vocabulary.error}</p>{/if}
 		<div class="metrics">
-			<Metric label="Remembered now" value={String(Math.round(o.recalled))} sub="of {o.cards} words started" help="Sum of predicted recall over all words (ΣR)" href="/stats/memory" />
+			<Metric label="You understand" value={count(known?.understand)} sub="of {o.cards} words started" help="Sum of the chances that you know the meaning now" href="/stats/active" />
+			<Metric label="You can use" value={count(known?.use)} sub={known ? `${Math.round(known.untested)} not tested in use` : undefined} help="Sum of the chances that you can produce the word from memory now" href="/stats/active" />
 			<Metric label="First try correct" value={pc(firstTry)} sub={firstCi ? `95% CI ${pc(firstCi[0])}–${pc(firstCi[1])}` : undefined} help="Scheduled answers only: the first attempt of the day" href="/stats/mistakes" />
-			<Metric label="Study time" value={duration(o.minutes)} sub="{o.activeDays ? Math.round(o.minutes / o.activeDays) : 0} min per active day" help="Active answering time, at most 2 minutes per answer" href="/stats/time" />
-			<Metric label="Streak" value="{streak} {streak === 1 ? 'day' : 'days'}" sub="{o.activeDays} active days in this period" />
+			<Metric label="Study time" value={duration(o.minutes)} sub="{o.activeDays ? Math.round(o.minutes / o.activeDays) : 0} min per active day, {streak} {streak === 1 ? 'day' : 'days'} in a row" help="Active answering time, at most 2 minutes per answer" href="/stats/time" />
 		</div>
 
 		<Panel

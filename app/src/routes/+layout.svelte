@@ -15,6 +15,7 @@
 
 	const nav = [
 		{ href: '/', label: 'Learn', key: 'l' },
+		{ href: '/write', label: 'Write', key: 'e' },
 		{ href: '/words', label: 'Words', key: 'w' },
 		{ href: '/listen', label: 'Listen', key: 't' },
 		{ href: '/stats', label: 'Progress', key: 's' },
@@ -59,16 +60,16 @@
 	<div class="min-h-dvh pb-[env(safe-area-inset-bottom,0px)]">
 		<header class="sticky top-0 z-30 border-b border-line bg-panel pt-[env(safe-area-inset-top,0px)]">
 			<div class="mx-auto flex h-13 max-w-5xl items-center gap-2 px-3 sm:gap-6 sm:px-4">
-				<a href="/" class="shrink-0 text-[17px] font-semibold tracking-tight" aria-label="lexidrift">
-					<span class="sm:hidden">l<span class="text-accent">d</span></span><span class="hidden sm:inline">lexi<span class="text-accent">drift</span></span>
+				<a href="/" class="hidden shrink-0 text-[17px] font-semibold tracking-tight sm:block" aria-label="lexidrift">
+					lexi<span class="text-accent">drift</span>
 				</a>
-				<nav aria-label="Primary" class="flex min-w-0 items-center gap-0.5 sm:gap-1">
+				<nav aria-label="Primary" class="no-scrollbar flex min-w-0 flex-1 items-center justify-between overflow-x-auto sm:flex-none sm:justify-start sm:gap-1">
 					{#each nav as item (item.href)}
 						{@const active = item.href === '/' ? page.url.pathname === '/' : page.url.pathname.startsWith(item.href)}
 						<a
 							href={item.href}
 							aria-current={active ? 'page' : undefined}
-							class="inline-flex h-9 items-center rounded-lg px-2 text-[13px] transition-colors sm:px-3 sm:text-sm {active
+							class="inline-flex h-9 items-center shrink-0 rounded-lg px-1.5 text-[13px] transition-colors sm:px-3 sm:text-sm {active
 								? 'bg-sunken font-medium text-ink'
 								: 'text-muted hover:text-ink'}"
 							title="Shortcut: g, then {item.key}"

@@ -8,7 +8,7 @@ import {config} from '../config';
 import type {Grade} from 'ts-fsrs';
 import {
     type CardDoc, DEFAULT_MEDIAN_LATENCY, isFunctionWord, modeFor, normalizedLatency, Rating, ratingFromScore,
-    retrievability, review, scoreAnswer, State,
+    DEFAULT_ACTIVE_GOAL, type Goal, goalOf, RETENTION, retrievability, review, scoreAnswer, State,
 } from './srs';
 import {detailedStats, statsLog} from './stats';
 import {type PushSubscriptionDoc, type Reminder, parseTime, pushConfigured, sendToUser} from './reminders';
@@ -30,8 +30,10 @@ import {lexifyDefine} from './define';
 import {DEFAULT_MAX_REVIEWS, reviewLoad} from './load';
 import {isProperName} from './names';
 import {chooseWords, FIRST_REVIEW, PROBE, pKnow, posterior, summarize, type Evidence, type Posterior} from './vocab';
-import {type Chunk, type ContrastLesson, cutGap, generateContrast, validGap, generateChunks, generateCloze, judgeAnswer, verifyGapped, judgeMeaning, normalize, quickMatch, transcribe} from './ai';
+import {type Chunk, type ContrastLesson, cutGap, generateContrast, validGap, generateChunks, generateCloze, assessWriting, judgeAnswer, verifyGapped, judgeMeaning, normalize, quickMatch, transcribe} from './ai';
 import {reportApiError} from '../sentry';
+import {vocabularyReport} from './skills';
+import {TOPICS, tokens, usedCorrectly, type WritingDoc, WRITINGS_PER_DAY, writingTask} from './writing';
 
 const PROTECTED: RouteShorthandOptions = {config: {isProtected: true}};
 const LANGS = ['en', 'de', 'es', 'pl', 'ru'] as const;
@@ -52,6 +54,7 @@ interface UserDoc {
     newPerDay?: number;
     newPerDayByLang?: Partial<Record<Lang, number>>;
     maxReviewsPerDay?: number;
+    activeGoalByLang?: Partial<Record<Lang, number>>; // tyle najczęstszych słów chcę sam używać
     reminder?: Reminder;
 }
 
@@ -79,6 +82,8 @@ async function db(): Promise<Db> {
         await database.collection('ai_exercises').createIndex({definitionId: 1, nativeLang: 1, kind: 1});
         await database.collection('ai_exercises').createIndex({definitionId: 1, kind: 1, answer: 1});
         await database.collection('contrast_lessons').createIndex({userId: 1, at: -1});
+        await database.collection('writings').createIndex({userId: 1, createdAt: -1});
+        await database.collection('writings').createIndex({userId: 1, clientId: 1}, {unique: true});
         await ensureQueueIndexes(database);
         await ensureSongIndexes(database);
         await ensureListenIndexes(database);
@@ -114,6 +119,7 @@ function settingsOf(user: UserDoc) {
         explainVia: Object.fromEntries(learning.map((l) => [l, user.explainVia?.[l] ?? user.language ?? 'en'])) as Record<Lang, Lang>,
         newPerDay: fallbackNew,
         maxReviewsPerDay: user.maxReviewsPerDay ?? DEFAULT_MAX_REVIEWS,
+        activeGoalByLang: Object.fromEntries(learning.map((l) => [l, user.activeGoalByLang?.[l] ?? DEFAULT_ACTIVE_GOAL])) as Record<Lang, number>,
         newPerDayByLang: Object.fromEntries(learning.map((l) => [l, user.newPerDayByLang?.[l] ?? fallbackNew])) as Record<Lang, number>,
     };
 }
@@ -426,6 +432,7 @@ const settingsBody = z.object({
     newPerDay: z.number().int().min(0).max(100).optional(),
     newPerDayByLang: z.partialRecord(langSchema, z.number().int().min(0).max(100)).optional(),
     maxReviewsPerDay: z.number().int().min(10).max(1000).optional(),
+    activeGoalByLang: z.partialRecord(langSchema, z.number().int().min(0).max(20_000)).optional(),
 });
 
 async function putSettings(req: FastifyRequest) {
@@ -441,6 +448,7 @@ async function putSettings(req: FastifyRequest) {
     if (body.newPerDay !== undefined) set.newPerDay = body.newPerDay;
     if (body.newPerDayByLang) set.newPerDayByLang = body.newPerDayByLang;
     if (body.maxReviewsPerDay !== undefined) set.maxReviewsPerDay = body.maxReviewsPerDay;
+    if (body.activeGoalByLang) set.activeGoalByLang = body.activeGoalByLang;
     if (body.explainVia) set.explainVia = body.explainVia;
     await database.collection('users').updateOne({_id: uid}, {$set: set});
     return getMe(req);
@@ -459,7 +467,7 @@ const sessionQuery = z.object({
 });
 
 type SessionItem = {
-    kind: 'review' | 'new' | 'practice'; lang: string; mode: string; dueAt?: string;
+    kind: 'review' | 'new' | 'practice'; lang: string; mode: string; goal: Goal; dueAt?: string;
     card?: { state: number; stability: number; reps: number; lapses: number; retrievability: number };
     explain: { via: Lang; mono: boolean };
     definition: ReturnType<typeof publicDefinition>;
@@ -518,7 +526,8 @@ async function getSession(req: FastifyRequest) {
         const sync = syncReadestForUser(database, uid, user.email).catch((e) => req.log.warn({err: e}, 'readest sync failed'));
         await Promise.race([sync, new Promise((resolve) => setTimeout(resolve, 1000))]);
     }
-    const {learningLanguages, nativeLanguage, newPerDay, newPerDayByLang, explainVia, maxReviewsPerDay} = settingsOf(user);
+    const {learningLanguages, nativeLanguage, newPerDay, newPerDayByLang, explainVia, maxReviewsPerDay, activeGoalByLang} = settingsOf(user);
+    const goal = (c: {lang: string; rank: number}) => goalOf(c.rank, activeGoalByLang[c.lang as Lang] ?? DEFAULT_ACTIVE_GOAL);
     const activeLangs = focusLang && learningLanguages.includes(focusLang) ? [focusLang] : learningLanguages;
     const mature = await maturePerLang(database, uid);
     const now = new Date();
@@ -536,7 +545,8 @@ async function getSession(req: FastifyRequest) {
     const reviewSlots = Math.max(0, load.left - (allDue.length - dueCandidates.length));
     const dueCards = dueCandidates
         .map((c) => ({c, r: retrievability(c, now)}))
-        .sort((a, b) => a.r - b.r)
+        // względem celu: rzadkie słowo z 80% jest dopiero na czas, częste z 80% już spóźnione
+        .sort((a, b) => a.r / RETENTION[goal(a.c)] - b.r / RETENTION[goal(b.c)])
         .slice(0, Math.min(limit, reviewSlots));
 
     // nowych mniej, gdy zaległości rosną (liczą się wszystkie, także odłożone przez limit)
@@ -564,14 +574,14 @@ async function getSession(req: FastifyRequest) {
         const def = dueDefs.get(c.definitionId.toHexString());
         if (!def) return [];
         return [{
-            kind: 'review' as const, lang: c.lang, mode: modeFor(c, isFunctionWord(def.examples)), dueAt: c.due.toISOString(),
+            kind: 'review' as const, lang: c.lang, mode: modeFor(c, isFunctionWord(def.examples), goal(c)), goal: goal(c), dueAt: c.due.toISOString(),
             card: {state: c.state, stability: c.stability, reps: c.reps, lapses: c.lapses, retrievability: r},
             explain: explainFor(c.lang as Lang, explainVia[c.lang as Lang], c, mature[c.lang] ?? 0),
             definition: publicDefinition(def),
         }];
     });
     const newItems = freshDefs.map(({def: d, probe, queued}) => ({
-        kind: 'new' as const, lang: d.lang, mode: 'learn' as const, probe,
+        kind: 'new' as const, lang: d.lang, mode: 'learn' as const, goal: goal(d), probe,
         ...(queued ? {queued} : {}),
         explain: explainFor(d.lang, explainVia[d.lang], null, mature[d.lang] ?? 0),
         definition: publicDefinition(d),
@@ -606,7 +616,7 @@ async function getPractice(req: FastifyRequest) {
     const database = await db();
     const uid = userId(req);
     const user = await loadUser(database, uid);
-    const {learningLanguages, nativeLanguage, explainVia} = settingsOf(user);
+    const {learningLanguages, nativeLanguage, explainVia, activeGoalByLang} = settingsOf(user);
     const activeLangs = focusLang && learningLanguages.includes(focusLang) ? [focusLang] : learningLanguages;
     const mature = await maturePerLang(database, uid);
     const allCards = await database.collection<CardDoc>('srs_cards').find({userId: uid, lang: {$in: activeLangs}}).toArray();
@@ -674,8 +684,10 @@ async function getPractice(req: FastifyRequest) {
         const def = defs.get(id.toHexString());
         if (!def) return [];
         const card = cardsById.get(id.toHexString()) ?? null;
+        const goal = goalOf(def.rank, activeGoalByLang[def.lang] ?? DEFAULT_ACTIVE_GOAL);
+        const functionWord = isFunctionWord(def.examples);
         return [{
-            kind: 'practice' as const, lang: def.lang, mode: isFunctionWord(def.examples) ? 'chunk' : 'recognize',
+            kind: 'practice' as const, lang: def.lang, goal, mode: card ? modeFor(card, functionWord, goal) : functionWord ? 'chunk' : 'recognize',
             card: card ? {state: card.state, stability: card.stability, reps: card.reps, lapses: card.lapses, retrievability: retrievability(card, new Date())} : undefined,
             explain: explainFor(def.lang, explainVia[def.lang], card, mature[def.lang] ?? 0),
             definition: publicDefinition(def),
@@ -687,17 +699,19 @@ async function getPractice(req: FastifyRequest) {
 // Liczniki dnia z bazy (przetrwają odświeżenie i zmianę urządzenia)
 async function todayCounters(database: Db, uid: ObjectId, today: Date) {
     const reviews = database.collection('srs_reviews');
-    const [answers, correct, newWords, finished, minutes] = await Promise.all([
+    const [answers, correct, newWords, finished, minutes, writing] = await Promise.all([
         reviews.countDocuments({userId: uid, reviewedAt: {$gte: today}, correct: {$in: [true, false]}}),
         reviews.countDocuments({userId: uid, reviewedAt: {$gte: today}, correct: true}),
         database.collection('srs_cards').countDocuments({userId: uid, createdAt: {$gte: today}}),
         reviews.distinct('definitionId', {userId: uid, reviewedAt: {$gte: today}, committed: true}).then((ids) => ids.length),
         reviews.aggregate<{ ms: number }>([
-            {$match: {userId: uid, reviewedAt: {$gte: today}, correct: {$in: [true, false]}}},
+            {$match: {userId: uid, reviewedAt: {$gte: today}, correct: {$in: [true, false]}, mode: {$ne: 'write'}}},
             {$group: {_id: null, ms: {$sum: {$min: ['$timeTakenMs', 120_000]}}}},
-        ]).toArray().then((r) => Math.round((r[0]?.ms ?? 0) / 6000) / 10),
+        ]).toArray().then((r) => (r[0]?.ms ?? 0) / 60_000),
+        database.collection<WritingDoc>('writings').find({userId: uid, createdAt: {$gte: today}}, {projection: {activeMs: 1}}).toArray()
+            .then((r) => r.reduce((s, w) => s + w.activeMs, 0) / 60_000),
     ]);
-    return {answers, correct, newWords, finished, minutes};
+    return {answers, correct, newWords, finished, minutes: Math.round((minutes + writing) * 10) / 10};
 }
 
 // Mediana Twojego czasu odpowiedzi (na znak) per język+tryb (np. ru:chunk) z fallbackiem na sam tryb.
@@ -729,7 +743,7 @@ const isoDate = z.string().refine((s) => !Number.isNaN(Date.parse(s)), 'Invalid 
 
 const reviewBody = z.object({
     definitionId: z.string(),
-    mode: z.enum(['learn', 'recognize', 'produce', 'cloze', 'chunk']),
+    mode: z.enum(['learn', 'recognize', 'produce', 'cloze', 'chunk', 'write']),
     // event: zwykła odpowiedź albo zdarzenie bez oceny (obejrzenie nowego słowa, pominięcie karty)
     event: z.enum(['answer', 'seen', 'skip', 'invalid']).default('answer'),
     correct: z.boolean().optional(),
@@ -829,7 +843,8 @@ async function saveReview(uid: ObjectId, body: z.infer<typeof reviewBody>) {
     const now = reviewTime(body, existing?.last_review);
     let card: CardDoc | null = existing;
     if (body.commit && body.event === 'answer') {
-        const next = review(existing, rating, now);
+        const {activeGoalByLang} = settingsOf(await loadUser(database, uid));
+        const next = review(existing, rating, now, goalOf(definition.rank, activeGoalByLang[definition.lang] ?? DEFAULT_ACTIVE_GOAL));
         const doc: Omit<CardDoc, 'createdAt'> = {
             userId: uid, definitionId: definitionOid, lang: definition.lang, word: definition.word, rank: definition.rank,
             due: next.due, stability: next.stability, difficulty: next.difficulty, scheduled_days: next.scheduled_days,
@@ -1147,6 +1162,100 @@ async function postContrastDone(req: FastifyRequest) {
     const {lang, words, correct, total} = contrastDoneBody.parse(req.body);
     await (await db()).collection('contrast_lessons').insertOne({userId: userId(req), lang, pair: pairKey(...words), correct, total, at: new Date()});
     return {ok: true};
+}
+
+// ---- własne teksty ----
+const writingQuery = z.object({lang: langSchema, count: z.coerce.number().int().min(1).max(5).default(3)});
+
+async function getWritingTask(req: FastifyRequest) {
+    const {lang, count} = writingQuery.parse(req.query);
+    const database = await db();
+    const uid = userId(req);
+    const {explainVia, nativeLanguage, activeGoalByLang} = settingsOf(await loadUser(database, uid));
+    return writingTask(database, uid, {lang, count, tz: tzOf(req), via: explainVia[lang] ?? nativeLanguage, goal: activeGoalByLang[lang] ?? DEFAULT_ACTIVE_GOAL});
+}
+
+const writingBody = z.object({
+    lang: langSchema,
+    topic: z.enum(TOPICS),
+    text: z.string().trim().min(5).max(3000),
+    targets: z.array(z.object({definitionId: z.string().regex(/^[0-9a-f]{24}$/), revealed: z.boolean()})).max(5),
+    activeMs: z.number().min(0).max(7_200_000),
+    clientId: z.string().min(8).max(50), // ponowienie po zerwanej sieci zwraca gotową ocenę
+});
+
+const publicWriting = (w: WritingDoc) => ({
+    id: w._id.toHexString(), lang: w.lang, topic: w.topic, text: w.text, createdAt: w.createdAt.toISOString(), activeMs: w.activeMs, words: w.words, assessment: w.assessment,
+});
+
+async function postWriting(req: FastifyRequest) {
+    const body = writingBody.parse(req.body);
+    const database = await db();
+    const uid = userId(req);
+    const col = database.collection<WritingDoc>('writings');
+    const done = await col.findOne({userId: uid, clientId: body.clientId});
+    if (done) return publicWriting(done);
+    const today = startOfDay(new Date(), tzOf(req));
+    if ((await col.countDocuments({userId: uid, createdAt: {$gte: today}})) >= WRITINGS_PER_DAY) {
+        throw Object.assign(new Error(`That was ${WRITINGS_PER_DAY} texts today. Come back tomorrow.`), {statusCode: 429});
+    }
+    const {explainVia, nativeLanguage} = settingsOf(await loadUser(database, uid));
+    const ids = body.targets.map((t) => new ObjectId(t.definitionId));
+    const defs = new Map((await database.collection<DefinitionDoc>('definitions').find({_id: {$in: ids}, lang: body.lang}).toArray()).map((d) => [d._id.toHexString(), d]));
+    const targets = body.targets.flatMap((t) => (defs.has(t.definitionId) ? [{...t, word: defs.get(t.definitionId)!.word}] : []));
+    const assessment = await assessWriting({text: body.text, lang: body.lang, nativeLang: explainVia[body.lang] ?? nativeLanguage, targets: targets.map((t) => t.word)});
+    if (!assessment) throw Object.assign(new Error('This text does not look like the language you chose. Nothing was saved.'), {statusCode: 422});
+
+    const listed = new Set((await wordList(database, body.lang)).map((w) => w.word.toLowerCase()));
+    const words = tokens(body.text).length;
+    const doc: Omit<WritingDoc, '_id'> = {
+        userId: uid, clientId: body.clientId, lang: body.lang, topic: body.topic, text: body.text, createdAt: new Date(), activeMs: body.activeMs,
+        targets, assessment, words, used: usedCorrectly(body.text, assessment.corrected, (w) => listed.has(w)),
+    };
+    // słowo użyte we własnym zdaniu to najmocniejszy dowód czynnej znajomości; jeśli czekało na powtórkę, jest zrobione.
+    // Pominięcie słowa nic nie znaczy, a błąd nie skraca odstępu (ocenia model, więc nie karzemy na jego słowo).
+    const dueBy = endOfDay(new Date(), tzOf(req));
+    const due = new Set((await database.collection<CardDoc>('srs_cards').find({userId: uid, definitionId: {$in: ids}, due: {$lt: dueBy}}).toArray()).map((c) => c.definitionId.toHexString()));
+    for (const [i, t] of targets.entries()) {
+        const found = assessment.targets.find((a) => a.word === t.word);
+        if (!found?.used) continue;
+        const correct = found.problem !== 'meaning';
+        const commit = correct && !t.revealed && due.has(t.definitionId);
+        await saveReview(uid, reviewBody.parse({
+            definitionId: t.definitionId, mode: 'write', correct, hintLevel: t.revealed ? 1 : found.problem === 'form' ? 0.5 : 0,
+            answer: found.used.slice(0, 300), expected: t.word, prompt: body.topic, timeTakenMs: Math.round(body.activeMs / Math.max(1, words)),
+            commit, practice: !commit, rating: !correct ? Rating.Again : found.problem === 'form' ? Rating.Hard : Rating.Good, clientEventId: `${body.clientId}:${i}`,
+        }));
+    }
+    // tekst zapisujemy na końcu: gdyby coś padło wcześniej, ponowienie dokończy (odpowiedzi mają własne identyfikatory)
+    await col.updateOne({userId: uid, clientId: body.clientId}, {$setOnInsert: doc}, {upsert: true});
+    return publicWriting((await col.findOne({userId: uid, clientId: body.clientId}))!);
+}
+
+async function getWritings(req: FastifyRequest) {
+    const database = await db();
+    const docs = await database.collection<WritingDoc>('writings').find({userId: userId(req)}).sort({createdAt: -1}).limit(50).toArray();
+    return {items: docs.map(publicWriting)};
+}
+
+// Ile słów rozumiesz, a ilu umiesz użyć: karty z dwiema odtworzonymi pamięciami + słowa z własnych tekstów
+async function getVocabulary(req: FastifyRequest) {
+    const database = await db();
+    const uid = userId(req);
+    const [report, user, docs] = await Promise.all([
+        vocabularyReport(database, uid, tzOf(req)),
+        loadUser(database, uid),
+        database.collection<WritingDoc>('writings').find({userId: uid}, {projection: {lang: 1, createdAt: 1, words: 1, activeMs: 1, used: 1, 'assessment.errors': 1}}).sort({createdAt: 1}).toArray(),
+    ]);
+    const ranks = new Map<string, Map<string, number>>();
+    for (const lang of new Set(docs.map((d) => d.lang))) ranks.set(lang, new Map((await wordList(database, lang)).map((w) => [w.word.toLowerCase(), w.rank])));
+    return {
+        ...report, goals: settingsOf(user).activeGoalByLang,
+        texts: docs.map((d) => ({
+            t: d.createdAt.getTime(), lang: d.lang, words: d.words, ms: d.activeMs, errors: d.assessment.errors.length,
+            used: d.used.flatMap((w): [string, number][] => { const rank = ranks.get(d.lang)?.get(w); return rank ? [[w, rank]] : []; }),
+        })),
+    };
 }
 
 // Usuwa jedno zepsute ćwiczenie z cache (zwrot z zestawu albo wariant zdania z luką)
@@ -2046,6 +2155,10 @@ export function registerV2(server: FastifyInstance) {
     server.post('/v2/review', PROTECTED, wrap(postReview));
     server.post('/v2/exercise/cloze', PROTECTED, wrap(postCloze));
     server.post('/v2/exercise/chunks', PROTECTED, wrap(postChunks));
+    server.get('/v2/writing/task', PROTECTED, wrap(getWritingTask));
+    server.get('/v2/writing', PROTECTED, wrap(getWritings));
+    server.post('/v2/writing', PROTECTED, wrap(postWriting));
+    server.get('/v2/vocabulary', PROTECTED, wrap(getVocabulary));
     server.get('/v2/contrasts', PROTECTED, wrap(getContrasts));
     server.post('/v2/exercise/contrast', PROTECTED, wrap(postContrast));
     server.post('/v2/exercise/contrast/done', PROTECTED, wrap(postContrastDone));

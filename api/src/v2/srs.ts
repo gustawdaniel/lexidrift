@@ -5,13 +5,22 @@ import {createEmptyCard, fsrs, generatorParameters, Rating, State, type Card, ty
 
 export {Rating, State};
 
-// 90% szans na przypomnienie w dniu powtórki. Bez kroków krótkoterminowych: sesja ma własną kolejkę.
-export const scheduler = fsrs(generatorParameters({
-    request_retention: 0.9,
+// Bez kroków krótkoterminowych: sesja ma własną kolejkę.
+const schedulerFor = (retention: number) => fsrs(generatorParameters({
+    request_retention: retention,
     maximum_interval: 365 * 3,
     enable_fuzz: true,
     enable_short_term: false,
 }));
+
+// Dwa cele. Częste słowa mam umieć użyć: pytamy o samo słowo i pilnujemy 90% szans przypomnienia.
+// Rzadsze wystarczy rozumieć: pytamy o znaczenie przy 80%, więc wracają rzadziej i zostaje czas na więcej słów.
+export type Goal = 'use' | 'understand';
+export const RETENTION: Record<Goal, number> = {use: 0.9, understand: 0.8};
+const schedulers = {use: schedulerFor(RETENTION.use), understand: schedulerFor(RETENTION.understand)};
+export const scheduler = schedulers.use;
+export const DEFAULT_ACTIVE_GOAL = 2000; // tyle najczęstszych słów chcę sam używać
+export const goalOf = (rank: number, activeGoal: number): Goal => (rank <= activeGoal ? 'use' : 'understand');
 
 export interface CardDoc {
     userId: ObjectId;
@@ -47,8 +56,8 @@ export function toFsrsCard(doc: CardDoc | null, now: Date): Card {
     };
 }
 
-export function review(doc: CardDoc | null, rating: Grade, now: Date): Card {
-    return scheduler.next(toFsrsCard(doc, now), now, rating).card;
+export function review(doc: CardDoc | null, rating: Grade, now: Date, goal: Goal = 'use'): Card {
+    return schedulers[goal].next(toFsrsCard(doc, now), now, rating).card;
 }
 
 // Szansa przypomnienia teraz. Uwaga: scheduler.retrievability() z ts-fsrs zaokrągla czas w dół do pełnych dób,
@@ -56,7 +65,11 @@ export function review(doc: CardDoc | null, rating: Grade, now: Date): Card {
 export function retrievability(doc: CardDoc, now: Date): number {
     if (doc.state === State.New || !doc.last_review) return 0;
     const elapsedDays = Math.max(0, (now.getTime() - doc.last_review.getTime()) / 86_400_000);
-    return scheduler.model.forgettingCurve({stability: doc.stability, difficulty: doc.difficulty}, elapsedDays);
+    return recallAfter(doc.stability, elapsedDays);
+}
+
+export function recallAfter(stability: number, days: number): number {
+    return scheduler.model.forgettingCurve({stability, difficulty: 5}, Math.max(0, days)); // krzywa nie zależy od trudności
 }
 
 // Słowa funkcyjne (que, de, a, the, в…) nie mają jednego tłumaczenia — ćwiczymy je w zwrotach, nie jako fiszki.
@@ -71,9 +84,9 @@ export function isFunctionWord(examples: { part_of_speech?: string }[]): boolean
 // recognize = widzisz słowo i podajesz znaczenie; produce = z tłumaczenia podajesz słowo; cloze = luka w zdaniu.
 export type ReviewMode = 'recognize' | 'produce' | 'cloze' | 'chunk';
 
-export function modeFor(doc: Pick<CardDoc, 'stability' | 'state'>, functionWord: boolean): ReviewMode {
+export function modeFor(doc: Pick<CardDoc, 'stability' | 'state'>, functionWord: boolean, goal: Goal = 'use'): ReviewMode {
     if (functionWord) return 'chunk';
-    if (doc.state !== State.Review || doc.stability < 3) return 'recognize';
+    if (goal === 'understand' || doc.state !== State.Review || doc.stability < 2) return 'recognize';
     if (doc.stability < 10) return 'produce';
     return 'cloze';
 }

@@ -11,6 +11,7 @@ vi.mock('#lib/ui/stats/More.svelte', async () => await import('#lib/ui/stats/Ope
 vi.stubGlobal('localStorage', { getItem: () => null, setItem: () => undefined, removeItem: () => undefined });
 
 const { stats } = await import('#lib/stats/state.svelte.js');
+const { vocabulary } = await import('#lib/stats/vocabulary.svelte.js');
 const { learn } = await import('#lib/state/learn.svelte.js');
 const pages = import.meta.glob<{ default: Component }>('./**/+page.svelte', { eager: true });
 const more = import.meta.glob<{ default: Component }>('../lib/ui/stats/sections/*.svelte', { eager: true });
@@ -27,6 +28,12 @@ describe.each([
 	beforeEach(() => {
 		stats.log = fakeLog(n);
 		stats.hidden = [...hidden];
+		vocabulary.data = {
+			goals: { es: 1000 },
+			words: stats.log.cards.map((c, i) => ({ id: String(i), word: c.word, lang: c.lang, rank: i * 90 + 1, passive: i % 7 ? 0.8 : null, active: i % 3 ? null : 0.4 })),
+			history: n ? Array.from({ length: 42 }, (_, i) => ({ t: Date.now() - (41 - i) * 86_400_000, lang: 'es' as const, passive: i, active: i / 2 })) : [],
+			texts: Array.from({ length: n > 100 ? 4 : 0 }, (_, i) => ({ t: Date.now() - i * 1000, lang: 'es' as const, words: i * 20, ms: i * 60_000, errors: i, used: [['casa', 400] as [string, number]] }))
+		};
 	});
 
 	it.each(Object.entries({ ...pages, ...more }))('%s', (path, module) => {
@@ -58,4 +65,27 @@ it('mix-ups: the plan, the trend and an open lesson', () => {
 	expect(test).toContain('Test 2 of 4');
 	expect(test).not.toContain('por = because of'); // drugi test: najpierw przypomnij sobie sam
 	learn.lesson = null;
+});
+
+it('active words: every state of loading says what is going on', () => {
+	const page = pages['./stats/active/+page.svelte'].default;
+	stats.hidden = [];
+	stats.log = fakeLog(50);
+	vocabulary.data = null;
+	expect(render(page).body).toContain('Measuring your vocabulary');
+	vocabulary.error = '500: down';
+	expect(text(render(page).body)).toContain('Could not measure your vocabulary: 500: down');
+	vocabulary.error = null;
+});
+
+it('a checked text shows the mistake, the correction, and the words to learn', async () => {
+	const { default: Result } = await import('#lib/write/WritingResult.svelte');
+	const writing = {
+		id: '1', lang: 'es' as const, topic: 'T', text: 'Yo fue al [most].', createdAt: '', activeMs: 1, words: 4,
+		assessment: { corrected: 'Yo fui al puente.', errors: [{ quote: 'fue', fix: 'fui', kind: 'form' as const, why: 'yo → fui' }], targets: [{ word: 'ir', used: 'fue', problem: 'form' as const }, { word: 'casa', used: null, problem: null }], missing: [{ said: 'most', word: 'puente' }] }
+	};
+	const body = render(Result, { props: { writing } }).body;
+	expect(body).toMatch(/<mark[^>]*>fue<\/mark>/);
+	for (const part of ['Yo fui al puente.', 'Wrong form', 'Not used:', 'casa', 'Learn this word']) expect(text(body)).toContain(part);
+	expect(problems(body)).toEqual([]);
 });

@@ -2,7 +2,9 @@
 	import { goto } from '$app/navigation';
 	import { api, errorMessage, type Me } from '#lib/state/api.js';
 	import { session } from '#lib/state/session.svelte.js';
+	import { vocabulary } from '#lib/stats/vocabulary.svelte.js';
 	import { learn } from '#lib/state/learn.svelte.js';
+	import { DEFAULT_GOAL } from '#lib/stats/vocabulary.js';
 	import { LANG_FLAG, LANG_NAME, LANGS, type Lang } from '#lib/langs.js';
 
 	let native = $state<Lang>('pl');
@@ -10,6 +12,7 @@
 	let newPerDay = $state(10);
 	let newPerDayByLang = $state<Partial<Record<Lang, number>>>({});
 	let maxReviews = $state(60);
+	let activeGoal = $state<Partial<Record<Lang, number>>>({});
 	let explainVia = $state<Partial<Record<Lang, Lang>>>({});
 	let saving = $state(false);
 	let message = $state<{ ok: boolean; text: string } | null>(null);
@@ -22,6 +25,7 @@
 		newPerDay = me.newPerDay;
 		newPerDayByLang = { ...me.newPerDayByLang };
 		maxReviews = me.maxReviewsPerDay ?? 60;
+		activeGoal = { ...me.activeGoalByLang };
 		explainVia = { ...me.explainVia };
 	});
 
@@ -47,10 +51,12 @@
 					newPerDay,
 					newPerDayByLang: perLang,
 					maxReviewsPerDay: Math.max(10, Math.min(1000, Math.round(maxReviews) || 60)),
+					activeGoalByLang: Object.fromEntries(learning.map((l) => [l, Math.max(0, Math.min(20_000, Math.round(activeGoal[l] ?? DEFAULT_GOAL)))])),
 					explainVia: Object.fromEntries(learning.map((l) => [l, explainVia[l] ?? native]))
 				}
 			});
 			learn.reset();
+			vocabulary.data = null; // cele się zmieniły
 			message = { ok: true, text: 'Saved.' };
 		} catch (e) {
 			message = { ok: false, text: errorMessage(e) };
@@ -79,7 +85,7 @@
 			<h2 class="label-caps mb-2">For each language</h2>
 			<table class="w-full text-sm">
 				<thead class="text-left text-[13px] text-muted">
-					<tr><th class="pb-2 font-normal">Language</th><th class="pb-2 font-normal">Explained in</th><th class="w-24 pb-2 font-normal">New a day</th></tr>
+					<tr><th class="pb-2 font-normal">Language</th><th class="pb-2 font-normal">Explained in</th><th class="w-20 pb-2 font-normal sm:w-24">New a day</th><th class="w-24 pb-2 pl-3 font-normal sm:w-36">Use the first</th></tr>
 				</thead>
 				<tbody>
 					{#each learning as l (l)}
@@ -101,10 +107,25 @@
 									onchange={(e) => (newPerDayByLang = { ...newPerDayByLang, [l]: Math.max(0, Math.min(100, Number(e.currentTarget.value) || 0)) })}
 								/>
 							</td>
+							<td class="py-1 pl-3">
+								<input
+									type="number"
+									min="0"
+									max="20000"
+									step="500"
+									class="field"
+									aria-label="How many of the most frequent {LANG_NAME[l]} words you want to use yourself"
+									value={activeGoal[l] ?? DEFAULT_GOAL}
+									onchange={(e) => (activeGoal = { ...activeGoal, [l]: Math.max(0, Math.min(20_000, Number(e.currentTarget.value) || 0)) })}
+								/>
+							</td>
 						</tr>
 					{/each}
 				</tbody>
 			</table>
+			<p class="mt-2 text-[13px] text-muted">
+				“Use the first” is how many of the most frequent words you want to say and write yourself. You are asked to produce those and they come back at a 90% chance of recall. Rarer words are asked only for their meaning, at 80%, so they return less often.
+			</p>
 			<p class="mt-2 text-[13px] text-muted">
 				New words slow down when more than 50 reviews wait and stop above 100. Words you know for three weeks are asked in the language itself, with the translation as a hint.
 			</p>

@@ -1,6 +1,6 @@
 # LexiDrift — Przewodnik po statystykach i metrykach
 
-Aplikacja ma pięć działów: **Learn**, **Words**, **Listen**, **Progress**, **Settings**. Statystyki są w `Progress`, a wszystko o pojedynczych słowach w `Words`. Tytuł każdego wykresu jest pytaniem; pod nim bywa wniosek z danych, a instrukcja czytania i metoda są przy wykresie. Rzadziej potrzebne wykresy są pod przyciskiem na dole strony.
+Aplikacja ma sześć działów: **Learn**, **Write**, **Words**, **Listen**, **Progress**, **Settings**. Statystyki są w `Progress`, a wszystko o pojedynczych słowach w `Words`. Tytuł każdego wykresu jest pytaniem; pod nim bywa wniosek z danych, a instrukcja czytania i metoda są przy wykresie. Rzadziej potrzebne wykresy są pod przyciskiem na dole strony.
 
 ---
 
@@ -23,6 +23,7 @@ Wykresy rozdzielają kolory tak, aby mózg nigdy nie mylił języka ze stanem pa
 | Ekran | Pytanie, na które odpowiada |
 |---|---|
 | **Progress › Overview** (`/stats`) | Jak idzie i co czeka: główne liczby, aktywność, prognoza z dziennym limitem, porównanie języków. |
+| **Progress › Active words** (`/stats/active`) | Które słowa umiesz sam użyć, a które tylko rozumiesz; jak zmienia się luka i jak piszesz. |
 | **Progress › Memory** (`/stats/memory`) | Ile słów pamiętasz i jak długo. |
 | **Progress › Mistakes** (`/stats/mistakes`) | Skąd biorą się błędy: rodzaje, wpływ poszczególnych czynników, ćwiczenia, zmęczenie, pora dnia. |
 | **Progress › Time** (`/stats/time`) | Na co idzie czas i czy odpowiadasz szybciej. |
@@ -32,6 +33,13 @@ Wykresy rozdzielają kolory tak, aby mózg nigdy nie mylił języka ze stanem pa
 | **Words › Frequency map** (`/words/map`) | Ile najczęstszych słów języka już znasz. |
 
 Filtry języka i okresu działają na wszystkie liczby w `Progress`, bo wszystkie są liczone z tego samego logu (`/v2/stats/log`). Stare adresy przekierowuje `app/src/lib/redirects.ts`.
+
+### Słownictwo czynne i bierne
+
+* **Dwa cele.** Najczęstsze słowa (domyślnie pierwsze 2000, ustawiane osobno dla języka) mają być gotowe do użycia: pytania o samo słowo, powrót przy 90% szans przypomnienia. Rzadsze wystarczy rozumieć: pytanie o znaczenie, powrót przy 80%. Kolejność powtórek zależy od szansy względem celu słowa. Słowa funkcyjne zawsze ćwiczą zwroty. Kod: `api/src/v2/srs.ts` (`goalOf`, `RETENTION`, `modeFor`).
+* **Dwie pamięci.** Harmonogram ma jedną kartę na słowo, a pomiar odtwarza z odpowiedzi dwie osobne pamięci (`api/src/v2/skills.ts`). Podanie znaczenia liczy się do rozumienia; podanie słowa do obu; nieudane podanie słowa obniża tylko użycie. Liczy się pierwsza odpowiedź dnia. Słowo jest „sprawdzone w użyciu” dopiero po podaniu go w innym dniu niż pierwsze spotkanie.
+* **Liczby** to sumy szans przypomnienia, więc: użyję + tylko rozumiem + niesprawdzone w użyciu = rozumiem. Obejmują tylko słowa ćwiczone w aplikacji.
+* **Własne teksty** (`/write`): zadanie podaje znaczenia częstych słów z największą luką. Użycie słowa bez podglądania zamyka jego powtórkę, jeśli czekała na dziś; pominięcie nic nie zmienia, a błąd jest zapisany, ale nie skraca odstępu, bo ocenia go model. Słowa w nawiasach `[ ]` to słowa, których brakowało: można je dodać do kolejki. Limit: 30 ocen dziennie. Kod: `api/src/v2/writing.ts`, `assessWriting` w `ai.ts`.
 
 ### Trening mylonych par
 

@@ -1,0 +1,98 @@
+// Własne teksty: zadanie ze słowami, które rozumiesz, ale których jeszcze nie używasz, i pomiar tego, co naprawdę napisałeś.
+import type {Db, ObjectId} from 'mongodb';
+import type {WritingAssessment} from './ai';
+import {isFunctionWord, type CardDoc} from './srs';
+import {recallAt, skillsOf, useAt} from './skills';
+
+export const WRITINGS_PER_DAY = 30; // każda ocena to płatne wywołanie modelu
+
+export const TOPICS = [
+    'What did you do yesterday, from morning to evening?',
+    'Describe the room you are in to someone who cannot see it.',
+    'What do you want to change in your life next year?',
+    'Tell a friend why they should or should not visit your city.',
+    'Describe a person who is important to you.',
+    'What was the best decision you made recently, and why?',
+    'Explain your work or studies to a child.',
+    'You are late for an important meeting. Write a message and explain.',
+    'What do you usually eat, and what would you like to eat more often?',
+    'Tell the story of a trip that did not go as planned.',
+    'Is it better to live alone or with other people?',
+    'What would you do with a completely free week?',
+    'Describe a problem at home and how you solved it.',
+    'What do you think about working from home?',
+    'Write about something you were afraid of as a child.',
+    'A friend wants to learn a language. What do you advise?',
+    'What happened today that you did not expect?',
+    'Describe your favourite place and what you do there.',
+    'What is easier now than ten years ago, and what is harder?',
+    'You want to return something to a shop. Explain what is wrong.',
+    'Tell what a book, film or song you like is about.',
+    'What do you do when you cannot sleep?',
+    'Describe the weather today and how it affects your plans.',
+    'Which habit helps you the most?',
+] as const;
+
+export interface WritingDoc {
+    _id: ObjectId; userId: ObjectId; clientId: string; lang: string; topic: string; text: string; createdAt: Date; activeMs: number;
+    targets: {definitionId: string; word: string; revealed: boolean}[];
+    assessment: WritingAssessment;
+    words: number;   // wszystkie słowa w tekście
+    used: string[];  // różne słowa z listy frekwencyjnej, które przetrwały poprawki
+}
+
+export const tokens = (text: string): string[] => text.normalize('NFC').toLowerCase().match(/\p{L}[\p{L}\p{M}'’-]*/gu) ?? [];
+
+// Słowa użyte poprawnie = są w Twoim tekście i zostały w poprawionym. Wstawione w nawiasach [ ] to słowa, których brakowało.
+export function usedCorrectly(text: string, corrected: string, isWord: (w: string) => boolean): string[] {
+    const kept = new Set(tokens(corrected));
+    return [...new Set(tokens(text.replace(/\[[^\]]*\]/g, ' ')))].filter((w) => kept.has(w) && isWord(w));
+}
+
+export interface Candidate {definitionId: string; word: string; rank: number; passive: number | null; active: number | null}
+
+// Najpierw częste słowa z największą luką: rozumiem na pewno, użyć nie umiem albo nikt nie sprawdził.
+export function pickTargets(candidates: Candidate[], goal: number, count: number, random = Math.random): Candidate[] {
+    const pool = candidates
+        .filter((c) => c.rank <= goal && (c.passive ?? 0) >= 0.6 && (c.active ?? 0) < 0.85)
+        .map((c) => ({c, value: (c.passive! - (c.active ?? 0)) / Math.log2(c.rank + 8)}))
+        .sort((a, b) => b.value - a.value)
+        .slice(0, count * 4);
+    const out: Candidate[] = [];
+    while (out.length < count && pool.length) {
+        let left = random() * pool.reduce((s, p) => s + p.value, 0);
+        let i = pool.findIndex((p) => (left -= p.value) <= 0);
+        if (i < 0) i = pool.length - 1;
+        out.push(pool.splice(i, 1)[0].c);
+    }
+    return out;
+}
+
+type Def = {_id: ObjectId; word: string; translation: Record<string, string>; definition: Record<string, string>; examples: {part_of_speech?: string}[]};
+
+export async function writingTask(database: Db, uid: ObjectId, p: {lang: string; via: string; goal: number; count: number; tz: number}) {
+    const [{cards, skills}, recent] = await Promise.all([
+        skillsOf(database, uid, p.tz),
+        database.collection<WritingDoc>('writings').find({userId: uid}, {projection: {topic: 1, targets: 1, createdAt: 1}}).sort({createdAt: -1}).limit(TOPICS.length - 4).toArray(),
+    ]);
+    const now = Date.now();
+    const justUsed = new Set(recent.filter((w) => now - w.createdAt.getTime() < 3 * 86_400_000).flatMap((w) => w.targets.map((t) => t.definitionId)));
+    const own = cards.filter((c: CardDoc) => c.lang === p.lang && c.rank <= p.goal && !justUsed.has(c.definitionId.toHexString()));
+    const defs = new Map((await database.collection<Def>('definitions').find({_id: {$in: own.map((c) => c.definitionId)}}).toArray()).map((d) => [d._id.toHexString(), d]));
+    const meaning = (d: Def) => (p.via === p.lang ? d.definition?.[p.lang] : d.translation?.[p.via]);
+    const candidates = own.flatMap((c): Candidate[] => {
+        const id = c.definitionId.toHexString();
+        const def = defs.get(id);
+        // słów funkcyjnych (que, der) nie da się wywołać samym znaczeniem, a i tak są w każdym tekście
+        if (!def || isFunctionWord(def.examples) || !meaning(def)) return [];
+        const s = skills.get(id);
+        return [{definitionId: id, word: c.word, rank: c.rank, passive: s ? recallAt(s.passive, now) : null, active: s ? useAt(s, now) : null}];
+    });
+    const seen = new Set(recent.map((w) => w.topic));
+    const topics = TOPICS.filter((t) => !seen.has(t));
+    return {
+        lang: p.lang,
+        topic: topics[Math.floor(Math.random() * topics.length)],
+        targets: pickTargets(candidates, p.goal, p.count).map((c) => ({definitionId: c.definitionId, word: c.word, meaning: meaning(defs.get(c.definitionId)!)})),
+    };
+}

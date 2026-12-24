@@ -154,6 +154,13 @@
 				<button class="btn h-11 px-5" onclick={() => learn.setFocusLang(null)}>Show all languages</button>
 			{/if}
 		</div>
+		<div class="flex flex-wrap items-center justify-between gap-3 border-t border-line pt-6">
+			<div>
+				<h2 class="font-semibold">Now use them</h2>
+				<p class="mt-1 text-muted">Write one sentence with words you understand but do not use yet.</p>
+			</div>
+			<a href="/write" class="btn-primary h-11 px-5">Write a sentence</a>
+		</div>
 		{#if learn.lessonError}<p class="notice-bad">{learn.lessonError}</p>{/if}
 		{#if learn.duePairs.length}
 			{@const run = learn.duePairs.slice(0, 5)}
@@ -163,7 +170,7 @@
 					<p class="mt-1 text-muted">{run.map((p) => p.words.join(' / ')).join(', ')}</p>
 				</div>
 				<div class="flex flex-wrap gap-2">
-					<button class="btn-primary h-11 px-5" onclick={() => learn.runLessons(run)} disabled={learn.lessonLoading !== null}>{learn.lessonLoading ? 'Preparing…' : `Practise ${run.length === 1 ? 'this pair' : `these ${run.length}`}`}</button>
+					<button class="btn h-11 px-5" onclick={() => learn.runLessons(run)} disabled={learn.lessonLoading !== null}>{learn.lessonLoading ? 'Preparing…' : `Practise ${run.length === 1 ? 'this pair' : `these ${run.length}`}`}</button>
 					<a href="/words/mix-ups" class="btn h-11 px-5">See all mix-ups</a>
 				</div>
 			</div>
