@@ -32,8 +32,9 @@ import {isProperName} from './names';
 import {chooseWords, FIRST_REVIEW, PROBE, pKnow, posterior, summarize, type Evidence, type Posterior} from './vocab';
 import {type Chunk, type ContrastLesson, cutGap, generateContrast, validGap, generateChunks, generateCloze, assessWriting, judgeAnswer, verifyGapped, judgeMeaning, normalize, quickMatch, transcribe} from './ai';
 import {reportApiError} from '../sentry';
-import {vocabularyReport} from './skills';
-import {TOPICS, tokens, usedCorrectly, type WritingDoc, WRITINGS_PER_DAY, writingTask} from './writing';
+import {skillsOf, vocabularyReport} from './skills';
+import {tokens, usedCorrectly, type WritingDoc, WRITINGS_PER_DAY, writingTask} from './writing';
+import {growSentences, type Kind, lastSeen, MAX_INTERESTS, orderSentences, saveOwnSentences, type Sentence, sentencePool, visibleTo} from './sentences';
 
 const PROTECTED: RouteShorthandOptions = {config: {isProtected: true}};
 const LANGS = ['en', 'de', 'es', 'pl', 'ru'] as const;
@@ -55,6 +56,7 @@ interface UserDoc {
     newPerDayByLang?: Partial<Record<Lang, number>>;
     maxReviewsPerDay?: number;
     activeGoalByLang?: Partial<Record<Lang, number>>; // tyle najczęstszych słów chcę sam używać
+    interests?: string[]; // tematy, o których mogą być zdania
     reminder?: Reminder;
 }
 
@@ -77,6 +79,7 @@ async function db(): Promise<Db> {
         await database.collection('srs_cards').createIndex({userId: 1, definitionId: 1}, {unique: true});
         await database.collection('srs_cards').createIndex({userId: 1, lang: 1, due: 1});
         await database.collection('srs_reviews').createIndex({userId: 1, reviewedAt: -1});
+        await database.collection('srs_reviews').createIndex({userId: 1, definitionId: 1});
         // ta sama odpowiedź ponowiona po zaniku sieci nie może zapisać się drugi raz
         await database.collection('srs_reviews').createIndex({userId: 1, clientEventId: 1}, {unique: true, partialFilterExpression: {clientEventId: {$type: 'string'}}});
         await database.collection('ai_exercises').createIndex({definitionId: 1, nativeLang: 1, kind: 1});
@@ -120,6 +123,7 @@ function settingsOf(user: UserDoc) {
         newPerDay: fallbackNew,
         maxReviewsPerDay: user.maxReviewsPerDay ?? DEFAULT_MAX_REVIEWS,
         activeGoalByLang: Object.fromEntries(learning.map((l) => [l, user.activeGoalByLang?.[l] ?? DEFAULT_ACTIVE_GOAL])) as Record<Lang, number>,
+        interests: user.interests ?? [],
         newPerDayByLang: Object.fromEntries(learning.map((l) => [l, user.newPerDayByLang?.[l] ?? fallbackNew])) as Record<Lang, number>,
     };
 }
@@ -433,6 +437,7 @@ const settingsBody = z.object({
     newPerDayByLang: z.partialRecord(langSchema, z.number().int().min(0).max(100)).optional(),
     maxReviewsPerDay: z.number().int().min(10).max(1000).optional(),
     activeGoalByLang: z.partialRecord(langSchema, z.number().int().min(0).max(20_000)).optional(),
+    interests: z.array(z.string().trim().min(2).max(40)).max(MAX_INTERESTS).optional(),
 });
 
 async function putSettings(req: FastifyRequest) {
@@ -450,6 +455,7 @@ async function putSettings(req: FastifyRequest) {
     if (body.maxReviewsPerDay !== undefined) set.maxReviewsPerDay = body.maxReviewsPerDay;
     if (body.activeGoalByLang) set.activeGoalByLang = body.activeGoalByLang;
     if (body.explainVia) set.explainVia = body.explainVia;
+    if (body.interests) set.interests = body.interests.filter((t, i, all) => all.findIndex((x) => normalize(x) === normalize(t)) === i);
     await database.collection('users').updateOne({_id: uid}, {$set: set});
     return getMe(req);
 }
@@ -777,6 +783,8 @@ const reviewBody = z.object({
     // co dokładnie było na ekranie: bez tego nie da się później sprawdzić, czy "błąd" był błędem
     prompt: z.string().max(500).optional(),
     shownTranslation: z.string().max(500).optional(),
+    // skąd było zdanie: potrzebne do porównania, które lepiej uczą
+    sentenceSource: z.enum(['everyday', 'interest', 'own', 'examples']).optional(),
     // pierwsze zetknięcie z nowym słowem jako pytanie (bez nauki) — dowód dla modelu znajomości słownictwa
     probe: z.boolean().optional(),
     // identyfikator odpowiedzi nadany przez aplikację: ponowienie z tym samym id zwraca zapisany wynik
@@ -877,7 +885,7 @@ async function saveReview(uid: ObjectId, body: z.infer<typeof reviewBody>) {
         score, rating: body.event === 'answer' ? rating : null, committed: body.commit && body.event === 'answer',
         practice: body.practice ?? false, medianLatency,
         sessionId: body.sessionId ?? null, attempt: body.attempt ?? null, gapCards: body.gapCards ?? null,
-        gapMs: body.gapMs ?? null, variant: body.variant ?? null, prompt: body.prompt ?? null, shownTranslation: body.shownTranslation ?? null, probe: body.probe ?? false,
+        gapMs: body.gapMs ?? null, variant: body.variant ?? null, prompt: body.prompt ?? null, shownTranslation: body.shownTranslation ?? null, sentenceSource: body.sentenceSource ?? null, probe: body.probe ?? false,
         stateBefore: existing?.state ?? State.New, stateAfter: card?.state ?? State.New,
         // przewidywana przez FSRS szansa przypomnienia w chwili pytania (do wykresu kalibracji)
         retrievabilityBefore: existing && existing.state !== State.New ? retrievability(existing, now) : null,
@@ -931,6 +939,41 @@ async function verifyCached(lang: string, items: {gapped: string; answer: string
 
 const clozeBody = z.object({definitionId: z.string()});
 
+// Następne zdanie dla ucznia: niewidziane albo najdawniej widziane; stare wpisy (sprzed kontroli gramatyki) sprawdzamy przy pierwszym użyciu.
+// Gdy kończą się nowe, kolejne powstaje w tle na następny raz — uczeń nie czeka.
+async function nextSentences(req: FastifyRequest, definition: DefinitionDoc, kind: Kind, user: UserDoc): Promise<Sentence[]> {
+    const database = await db();
+    const settings = settingsOf(user);
+    const nativeLang = settings.explainVia[definition.lang] ?? settings.nativeLanguage;
+    const where = {definitionId: definition._id, nativeLang, kind, uid: user._id};
+    const cache = database.collection('ai_exercises');
+    const [pool, seen] = await Promise.all([sentencePool(database, where), lastSeen(database, user._id, definition._id)]);
+    // po usunięciu tematu z ustawień jego zdania przestają się pokazywać
+    let ordered = orderSentences(pool.filter((s) => s.source !== 'interest' || settings.interests.includes(s.topic ?? '')), seen);
+    while (ordered.length && !ordered[0].verified) {
+        const {docId} = ordered[0];
+        const group = ordered.filter((s) => s.docId.equals(docId));
+        const flags = await verifyGapped(definition.lang, group.map((s) => ({gapped: s.prompt, answer: s.answer, translation: s.translation}))).catch((err) => {
+            req.log.warn({err, word: definition.word}, 'sentence verification failed');
+            return null;
+        });
+        if (!flags) break; // AI niedostępne: zostawiamy jak jest
+        const good = group.filter((_, i) => flags[i]).map((s) => ({...s, verified: true}));
+        if (good.length < group.length) await cache.deleteMany({definitionId: definition._id, kind: 'verdict'});
+        if (!good.length) await cache.deleteOne({_id: docId});
+        else await cache.updateOne({_id: docId}, {$set: {verified: true, ...(kind === 'chunks' ? {'exercise.chunks': good.map((s) => ({text: s.text, gapped: s.prompt, answer: s.answer, translation: s.translation}))} : {})}});
+        ordered = ordered.flatMap((s) => (s.docId.equals(docId) ? good.filter((g) => g.prompt === s.prompt) : [s]));
+    }
+    if (ordered.length && ordered.filter((s) => !seen.has(s.prompt)).length <= 1) {
+        const words = await wordList(database, definition.lang);
+        void growSentences(database, {
+            ...where, word: definition.word, lang: definition.lang, meaning: definition.translation[nativeLang] ?? definition.definition.en,
+            interests: settings.interests, known: knownWord(database), words, log: req.log,
+        }).catch((err) => reportApiError(req, err));
+    }
+    return ordered;
+}
+
 async function postCloze(req: FastifyRequest) {
     const {definitionId} = clozeBody.parse(req.body);
     const database = await db();
@@ -938,41 +981,24 @@ async function postCloze(req: FastifyRequest) {
     const definition = await database.collection<DefinitionDoc>('definitions').findOne({_id: new ObjectId(definitionId)});
     if (!definition) throw Object.assign(new Error('Definition not found'), {statusCode: 404});
     const nativeLanguage = settingsOf(user).explainVia[definition.lang] ?? settingsOf(user).nativeLanguage;
-
-    const cache = database.collection('ai_exercises');
-    const cached = await cache.find({definitionId: definition._id, nativeLang: nativeLanguage, kind: 'cloze'}).toArray();
-    // do 3 wariantów na słowo, potem losujemy z cache
-    if (cached.length >= 3) {
-        const pick = cached[Math.floor(Math.random() * cached.length)];
-        // stare wpisy (sprzed kontroli gramatyki) sprawdzamy przy pierwszym użyciu; błędny usuwamy i generujemy nowy
-        const ex = pick.exercise as {sentence: string; answer: string; translation: string};
-        const verdict = pick.verified ? true : await verifyCached(definition.lang, [{gapped: ex.sentence, answer: ex.answer, translation: ex.translation}]);
-        if (verdict === true || verdict === null) {
-            if (verdict === true && !pick.verified) await cache.updateOne({_id: pick._id}, {$set: {verified: true}});
-            return pick.exercise;
-        }
-        await cache.deleteOne({_id: pick._id});
-        await cache.deleteMany({definitionId: definition._id, kind: 'verdict'});
-        cached.splice(cached.indexOf(pick), 1);
-    }
-    let exercise;
+    const [next] = await nextSentences(req, definition, 'cloze', user);
+    if (next) return {sentence: next.prompt, answer: next.answer, translation: next.translation, hint: next.hint, source: next.source, topic: next.topic};
     try {
-        exercise = await generateCloze(definition.word, definition.lang, nativeLanguage, definition.translation[nativeLanguage] ?? definition.definition.en, knownWord(database));
+        const exercise = await generateCloze(definition.word, definition.lang, nativeLanguage, definition.translation[nativeLanguage] ?? definition.definition.en, knownWord(database));
+        await database.collection('ai_exercises').insertOne({definitionId: definition._id, nativeLang: nativeLanguage, kind: 'cloze', exercise, source: 'everyday', verified: true, model: config.AI_MODEL, createdAt: new Date()});
+        return {...exercise, source: 'everyday', topic: null};
     } catch (error) {
         // AI niedostępne: zdanie z przykładów definicji, z luką w miejscu słowa
         req.log.warn({err: error, word: definition.word, lang: definition.lang}, 'cloze generation failed, trying fallback');
         const fallback = clozeFromExamples(definition, nativeLanguage);
-        if (cached.length) return cached[Math.floor(Math.random() * cached.length)].exercise;
         if (fallback) return {...fallback, source: 'examples', aiError: (error as Error).message};
         throw Object.assign(error instanceof Error ? error : new Error(String(error)), {extras: {word: definition.word, lang: definition.lang}});
     }
-    await cache.insertOne({definitionId: definition._id, nativeLang: nativeLanguage, kind: 'cloze', exercise, verified: true, model: config.AI_MODEL, createdAt: new Date()});
-    return exercise;
 }
 
 const chunksBody = z.object({definitionId: z.string()});
 
-// Słowo funkcyjne: zestaw typowych zwrotów (cache w ai_exercises), z przykładów gdy AI niedostępne.
+// Słowo funkcyjne: typowe zwroty (cache w ai_exercises), z przykładów gdy AI niedostępne. Pierwszy na liście jest do pokazania teraz.
 async function postChunks(req: FastifyRequest) {
     const {definitionId} = chunksBody.parse(req.body);
     const database = await db();
@@ -980,32 +1006,13 @@ async function postChunks(req: FastifyRequest) {
     const definition = await database.collection<DefinitionDoc>('definitions').findOne({_id: new ObjectId(definitionId)});
     if (!definition) throw Object.assign(new Error('Definition not found'), {statusCode: 404});
     const nativeLanguage = settingsOf(user).explainVia[definition.lang] ?? settingsOf(user).nativeLanguage;
-
-    const cache = database.collection('ai_exercises');
-    const cached = await cache.findOne({definitionId: definition._id, nativeLang: nativeLanguage, kind: 'chunks'});
-    if (cached) {
-        let ok = (cached.exercise.chunks as Chunk[]).filter((c) => validGap(c.text, c.gapped, c.answer, c.answer));
-        // stare zestawy (sprzed kontroli gramatyki) sprawdzamy raz; przy niedostępnym AI zostawiamy jak są
-        if (!cached.verified && ok.length) {
-            const flags = await verifyGapped(definition.lang, ok).catch((error) => {
-                req.log.warn({err: error, word: definition.word}, 'chunk verification failed');
-                return null;
-            });
-            if (flags) {
-                const kept = ok.filter((_, i) => flags[i]);
-                if (kept.length < ok.length) await cache.deleteMany({definitionId: definition._id, kind: 'verdict'});
-                ok = kept;
-                if (ok.length) await cache.updateOne({_id: cached._id}, {$set: {'exercise.chunks': ok, verified: true}});
-            }
-        }
-        if (ok.length >= 1) return {chunks: ok, source: 'ai'};
-        await cache.deleteOne({_id: cached._id});
-    }
+    const ready = await nextSentences(req, definition, 'chunks', user);
+    if (ready.length) return {chunks: ready.map((s) => ({text: s.text, gapped: s.prompt, answer: s.answer, translation: s.translation, source: s.source, topic: s.topic})), source: 'ai', ordered: true};
     try {
         const chunks = await generateChunks(definition.word, definition.lang, nativeLanguage, knownWord(database));
         if (!chunks.length) throw new Error(`AI returned no usable chunks for "${definition.word}" (${definition.lang})`);
-        await cache.insertOne({definitionId: definition._id, nativeLang: nativeLanguage, kind: 'chunks', exercise: {chunks}, verified: true, model: config.AI_MODEL, createdAt: new Date()});
-        return {chunks, source: 'ai'};
+        await database.collection('ai_exercises').insertOne({definitionId: definition._id, nativeLang: nativeLanguage, kind: 'chunks', exercise: {chunks}, source: 'everyday', verified: true, model: config.AI_MODEL, createdAt: new Date()});
+        return {chunks: chunks.map((c) => ({...c, source: 'everyday', topic: null})), source: 'ai', ordered: true};
     } catch (error) {
         req.log.warn({err: error, word: definition.word, lang: definition.lang}, 'chunks generation failed, trying fallback');
         const chunks = definition.examples.flatMap((example) => {
@@ -1054,8 +1061,8 @@ const JUDGE_VERSION = 4;
 
 // Sędzia uznał zadanie za zepsute — sprawdzamy to osobną kontrolą gramatyki, zanim cokolwiek usuniemy.
 // Do 2026-12-23 sędzia usunął tak 9 zadań i wszystkie wyglądały na poprawne ("by the time", "Письмо для вас").
-async function confirmBroken(database: Db, definition: DefinitionDoc, exercise: {kind: 'chunk' | 'cloze'; text: string}): Promise<boolean> {
-    const docs = await database.collection('ai_exercises').find({definitionId: definition._id, kind: exercise.kind === 'chunk' ? 'chunks' : 'cloze'}).toArray();
+async function confirmBroken(database: Db, uid: ObjectId, definition: DefinitionDoc, exercise: {kind: 'chunk' | 'cloze'; text: string}): Promise<boolean> {
+    const docs = await database.collection('ai_exercises').find({definitionId: definition._id, kind: exercise.kind === 'chunk' ? 'chunks' : 'cloze', ...visibleTo(uid)}).toArray();
     const found = docs.flatMap((d): {gapped: string; answer: string; translation: string}[] => (exercise.kind === 'chunk'
         ? (d.exercise.chunks as Chunk[]).filter((c) => c.text === exercise.text)
         : d.exercise.sentence === exercise.text ? [{gapped: d.exercise.sentence, answer: d.exercise.answer, translation: d.exercise.translation}] : []))[0];
@@ -1101,13 +1108,13 @@ async function postCheck(req: FastifyRequest) {
                 definition: definition.definition[nativeLanguage] ?? '', answer: body.answer,
             })
             : await judgeAnswer({lang: definition.lang, nativeLang: nativeLanguage, expected: body.expected, answer: body.answer, prompt: body.prompt, translation: body.translation});
-        if (verdict.exerciseBroken && body.exercise && !(await confirmBroken(database, definition, body.exercise))) {
+        if (verdict.exerciseBroken && body.exercise && !(await confirmBroken(database, user._id, definition, body.exercise))) {
             // zadanie jest dobre: zwykła ocena, bez wyjaśnienia sędziego (dotyczyło rzekomego błędu)
             verdict = {...verdict, exerciseBroken: false, correctForm: body.expected, feedback: ''};
         }
         if (verdict.exerciseBroken && body.exercise) {
             // zepsute zadanie: nie liczymy, usuwamy z cache, zapisujemy do przeglądu
-            await removeExercise(database, definition._id, body.exercise.kind, body.exercise.text);
+            await removeExercise(database, user._id, definition._id, body.exercise.kind, body.exercise.text);
             await database.collection('exercise_reports').insertOne({
                 definitionId: definition._id, word: definition.word, lang: definition.lang, kind: body.exercise.kind,
                 text: body.exercise.text, expected: body.expected, answer: body.answer, by: 'ai', createdAt: new Date(),
@@ -1171,13 +1178,13 @@ async function getWritingTask(req: FastifyRequest) {
     const {lang, count} = writingQuery.parse(req.query);
     const database = await db();
     const uid = userId(req);
-    const {explainVia, nativeLanguage, activeGoalByLang} = settingsOf(await loadUser(database, uid));
-    return writingTask(database, uid, {lang, count, tz: tzOf(req), via: explainVia[lang] ?? nativeLanguage, goal: activeGoalByLang[lang] ?? DEFAULT_ACTIVE_GOAL});
+    const {explainVia, nativeLanguage, activeGoalByLang, interests} = settingsOf(await loadUser(database, uid));
+    return writingTask(database, uid, {lang, count, interests, tz: tzOf(req), via: explainVia[lang] ?? nativeLanguage, goal: activeGoalByLang[lang] ?? DEFAULT_ACTIVE_GOAL});
 }
 
 const writingBody = z.object({
     lang: langSchema,
-    topic: z.enum(TOPICS),
+    topic: z.string().trim().min(3).max(200),
     text: z.string().trim().min(5).max(3000),
     targets: z.array(z.object({definitionId: z.string().regex(/^[0-9a-f]{24}$/), revealed: z.boolean()})).max(5),
     activeMs: z.number().min(0).max(7_200_000),
@@ -1228,7 +1235,17 @@ async function postWriting(req: FastifyRequest) {
         }));
     }
     // tekst zapisujemy na końcu: gdyby coś padło wcześniej, ponowienie dokończy (odpowiedzi mają własne identyfikatory)
-    await col.updateOne({userId: uid, clientId: body.clientId}, {$setOnInsert: doc}, {upsert: true});
+    const saved = await col.updateOne({userId: uid, clientId: body.clientId}, {$setOnInsert: doc}, {upsert: true});
+    if (saved.upsertedCount) {
+        const words = targets.flatMap((t) => {
+            const a = assessment.targets.find((x) => x.word === t.word);
+            if (!a?.used || a.problem === 'meaning' || isFunctionWord(defs.get(t.definitionId)!.examples)) return [];
+            // w poprawionym tekście stoi już dobra forma
+            return [{definitionId: new ObjectId(t.definitionId), word: t.word, form: assessment.errors.find((e) => e.quote === a.used)?.fix || a.used}];
+        });
+        void saveOwnSentences(database, {uid, lang: body.lang, nativeLang: explainVia[body.lang] ?? nativeLanguage, corrected: assessment.corrected, words})
+            .catch((err) => req.log.warn({err}, 'own sentences were not added to practice'));
+    }
     return publicWriting((await col.findOne({userId: uid, clientId: body.clientId}))!);
 }
 
@@ -1242,13 +1259,18 @@ async function getWritings(req: FastifyRequest) {
 async function getVocabulary(req: FastifyRequest) {
     const database = await db();
     const uid = userId(req);
-    const [report, user, docs] = await Promise.all([
-        vocabularyReport(database, uid, tzOf(req)),
+    const [known, user, docs] = await Promise.all([
+        skillsOf(database, uid, tzOf(req)),
         loadUser(database, uid),
-        database.collection<WritingDoc>('writings').find({userId: uid}, {projection: {lang: 1, createdAt: 1, words: 1, activeMs: 1, used: 1, 'assessment.errors': 1}}).sort({createdAt: 1}).toArray(),
+        database.collection<WritingDoc>('writings').find({userId: uid}, {projection: {lang: 1, createdAt: 1, words: 1, activeMs: 1, used: 1, targets: 1, 'assessment.errors': 1}}).sort({createdAt: 1}).toArray(),
     ]);
     const ranks = new Map<string, Map<string, number>>();
     for (const lang of new Set(docs.map((d) => d.lang))) ranks.set(lang, new Map((await wordList(database, lang)).map((w) => [w.word.toLowerCase(), w.rank])));
+    const usedInTexts = new Set(docs.flatMap((d) => {
+        const peeked = new Set((d.targets ?? []).filter((t) => t.revealed).map((t) => t.word.toLowerCase()));
+        return d.used.filter((w) => !peeked.has(w)).map((w) => `${d.lang}:${w}`);
+    }));
+    const report = await vocabularyReport(database, uid, tzOf(req), known, (c) => usedInTexts.has(`${c.lang}:${c.word.toLowerCase()}`));
     return {
         ...report, goals: settingsOf(user).activeGoalByLang,
         texts: docs.map((d) => ({
@@ -1258,17 +1280,20 @@ async function getVocabulary(req: FastifyRequest) {
     };
 }
 
-// Usuwa jedno zepsute ćwiczenie z cache (zwrot z zestawu albo wariant zdania z luką)
-async function removeExercise(database: Db, definitionId: ObjectId, kind: 'chunk' | 'cloze', text: string) {
+// Usuwa jedno zepsute ćwiczenie z cache (zwrot z zestawu albo wariant zdania z luką); cudzych prywatnych nie rusza
+async function removeExercise(database: Db, uid: ObjectId, definitionId: ObjectId, kind: 'chunk' | 'cloze', text: string) {
     const cache = database.collection('ai_exercises');
     if (kind === 'chunk') {
-        const doc = await cache.findOne({definitionId, kind: 'chunks'});
-        const chunks = (doc?.exercise?.chunks ?? []) as { text: string; gapped: string }[];
-        const left = chunks.filter((c) => c.text !== text && c.gapped !== text);
-        if (doc && left.length < 2) await cache.deleteOne({_id: doc._id}); // za mało — przy następnym razie wygenerujemy nowe
-        else if (doc) await cache.updateOne({_id: doc._id}, {$set: {'exercise.chunks': left}});
+        const docs = await cache.find({definitionId, kind: 'chunks', ...visibleTo(uid)}).toArray();
+        for (const doc of docs) {
+            const chunks = doc.exercise.chunks as {text: string; gapped: string}[];
+            const left = chunks.filter((c) => c.text !== text && c.gapped !== text);
+            if (left.length === chunks.length) continue;
+            if (!left.length || (docs.length === 1 && left.length < 2)) await cache.deleteOne({_id: doc._id}); // za mało — przy następnym razie wygenerujemy nowe
+            else await cache.updateOne({_id: doc._id}, {$set: {'exercise.chunks': left}});
+        }
     } else {
-        await cache.deleteMany({definitionId, kind: 'cloze', $or: [{'exercise.sentence': text}]});
+        await cache.deleteMany({definitionId, kind: 'cloze', 'exercise.sentence': text, ...visibleTo(uid)});
     }
     // oceny odpowiedzi do tego zadania też są niewiarygodne
     await cache.deleteMany({definitionId, kind: 'verdict'});
@@ -1300,7 +1325,7 @@ async function postReport(req: FastifyRequest) {
     const uid = userId(req);
     const definition = await database.collection<DefinitionDoc>('definitions').findOne({_id: new ObjectId(body.definitionId)});
     if (!definition) throw Object.assign(new Error('Definition not found'), {statusCode: 404});
-    if (action === 'remove') await removeExercise(database, definition._id, exercise!.kind, exercise!.text);
+    if (action === 'remove') await removeExercise(database, uid, definition._id, exercise!.kind, exercise!.text);
     await database.collection('exercise_reports').insertOne({
         definitionId: definition._id, word: definition.word, lang: definition.lang,
         mode: body.mode ?? exercise?.kind ?? null, kind: exercise?.kind ?? null, text: exercise?.text ?? null,

@@ -382,6 +382,111 @@ describe('mixed-up pairs', () => {
     });
 });
 
+const aiReply = (content: object) => new Response(JSON.stringify({choices: [{message: {content: JSON.stringify(content)}}]}));
+
+describe('sentences', () => {
+    afterEach(() => {
+        config.OPENAI_API_KEY = '';
+        vi.unstubAllGlobals();
+    });
+    type Ex = {sentence: string; answer: string; translation: string; source: string; topic: string | null};
+    const cached = (sentence: string, extra: object = {}) => ({definitionId: defs.get('casa')!, nativeLang: 'en', kind: 'cloze', verified: true, exercise: {sentence, answer: 'casa', translation: 'x', hint: ''}, createdAt: new Date(), ...extra});
+
+    // model: zdanie zależy od tego, czy w poleceniu jest temat
+    function model(onTopic: object, everyday: object) {
+        const prompts: string[] = [];
+        config.OPENAI_API_KEY = 'test';
+        vi.stubGlobal('fetch', async (_url: string, init: {body: string}) => {
+            const {messages} = JSON.parse(init.body);
+            if (messages[0].content.includes('proofreader')) return aiReply({results: [{i: 0, ok: true}]});
+            prompts.push(messages[1].content);
+            return aiReply(messages[1].content.includes('interested in this topic') ? onTopic : everyday);
+        });
+        return prompts;
+    }
+    async function learner(interests: string[] = []) {
+        const app = await testApp();
+        const user = await seedUser(db, {interests});
+        const next = async () => (await app.inject({method: 'POST', url: '/v2/exercise/cloze', headers: user.auth, payload: {definitionId: defs.get('casa')!.toHexString()}})).json() as Ex;
+        const answer = (e: Ex) => app.inject({method: 'POST', url: '/v2/review', headers: user.auth, payload: {definitionId: defs.get('casa')!.toHexString(), mode: 'cloze', correct: true, commit: false, answer: 'casa', expected: 'casa', prompt: e.sentence, sentenceSource: e.source}});
+        return {...user, app, next, answer};
+    }
+    const stored = (source: string) => db.collection('ai_exercises').findOne({kind: 'cloze', source});
+
+    it('a word comes back in a sentence not seen yet, then in the one seen longest ago', async () => {
+        await db.collection('ai_exercises').insertMany(['Mi ___ es grande.', 'Tu ___ es nueva.', 'Su ___ es vieja.'].map((s) => cached(s)));
+        const {next, answer} = await learner();
+        const shown: string[] = [];
+        for (let i = 0; i < 6; i++) {
+            const e = await next();
+            shown.push(e.sentence);
+            expect((await answer(e)).statusCode).toBe(200);
+            await new Promise((r) => setTimeout(r, 3));
+        }
+        expect(new Set(shown.slice(0, 3)).size).toBe(3);
+        expect(shown.slice(3)).toEqual(shown.slice(0, 3));
+        expect((await db.collection('srs_reviews').findOne({mode: 'cloze'}))!.sentenceSource).toBe('everyday');
+    });
+
+    it('when new sentences run out, one about the learner\'s topic is made in the background, for that learner only', async () => {
+        vi.spyOn(Math, 'random').mockReturnValue(0.1);
+        await db.collection('ai_exercises').insertOne(cached('Mi ___ es grande.'));
+        const prompts = model({sentence: 'El perro juega en casa.', answer: 'casa', translation: 'The dog plays at home.', hint: 'h', lemma: 'casa'}, {});
+        const a = await learner(['ajedrez']);
+        await a.answer(await a.next());
+        await vi.waitFor(async () => expect(await stored('interest')).toBeTruthy());
+        vi.spyOn(Math, 'random').mockRestore();
+        expect(prompts[0]).toContain('"ajedrez"');
+        expect(prompts[0]).toContain('Mi casa es grande.'); // znane zdania, żeby nie powstało podobne
+        expect(await a.next()).toMatchObject({sentence: 'El perro juega en ___.', source: 'interest', topic: 'ajedrez'});
+
+        config.OPENAI_API_KEY = '';
+        await a.app.inject({method: 'PUT', url: '/v2/settings', headers: a.auth, payload: {interests: ['cocina']}});
+        expect((await a.next()).sentence).toBe('Mi ___ es grande.'); // temat usunięty, więc jego zdania znikają
+        const b = await learner();
+        for (let i = 0; i < 4; i++) {
+            const e = await b.next();
+            expect(e.sentence).toBe('Mi ___ es grande.');
+            await b.answer(e);
+        }
+        // obcy nie usunie prywatnego zdania
+        await b.app.inject({method: 'POST', url: '/v2/exercise/report', headers: b.auth, payload: {definitionId: defs.get('casa')!.toHexString(), action: 'remove', exercise: {kind: 'cloze', text: 'El perro juega en ___.'}}});
+        expect(await stored('interest')).toBeTruthy();
+    });
+
+    it('a topic that does not fit the word gives an everyday sentence instead', async () => {
+        vi.spyOn(Math, 'random').mockReturnValue(0.1);
+        await db.collection('ai_exercises').insertOne(cached('Mi ___ es grande.'));
+        model({fits: false}, {sentence: 'El perro duerme en casa.', answer: 'casa', translation: 'The dog sleeps at home.', hint: 'h', lemma: 'casa'});
+        const a = await learner(['ajedrez']);
+        await a.next();
+        await vi.waitFor(async () => expect(await db.collection('ai_exercises').countDocuments({kind: 'cloze'})).toBe(2));
+        vi.spyOn(Math, 'random').mockRestore();
+        const made = await db.collection('ai_exercises').findOne({'exercise.sentence': 'El perro duerme en ___.'});
+        expect(made).toMatchObject({source: 'everyday'});
+        expect(made).not.toHaveProperty('userId');
+    });
+
+    it('keeps serving known sentences when the model is down', async () => {
+        await db.collection('ai_exercises').insertOne(cached('Mi ___ es grande.'));
+        config.OPENAI_API_KEY = 'test';
+        vi.stubGlobal('fetch', async () => new Response('down', {status: 503}));
+        const a = await learner(['ajedrez']);
+        await a.answer(await a.next());
+        expect((await a.next()).sentence).toBe('Mi ___ es grande.');
+        expect(await db.collection('ai_exercises').countDocuments({kind: 'cloze'})).toBe(1);
+    });
+
+    it('topics are saved without repeats; too many or too long are refused', async () => {
+        const {app, auth} = await learner();
+        const put = (interests: string[]) => app.inject({method: 'PUT', url: '/v2/settings', headers: auth, payload: {interests}});
+        expect((await put([' chess ', 'Chess', 'running'])).json().interests).toEqual(['chess', 'running']);
+        expect((await put(Array.from({length: 9}, (_, i) => `topic ${i}`))).statusCode).toBe(400);
+        expect((await put(['x'.repeat(41)])).statusCode).toBe(400);
+        expect((await put([])).json().interests).toEqual([]);
+    });
+});
+
 describe('own texts', () => {
     const DAY = 86_400_000;
     const topic = 'What did you do yesterday, from morning to evening?';
@@ -401,7 +506,10 @@ describe('own texts', () => {
         }
         let calls = 0;
         config.OPENAI_API_KEY = 'test';
-        vi.stubGlobal('fetch', async () => {
+        vi.stubGlobal('fetch', async (_url: string, init: {body: string}) => {
+            // zdania z tekstu trafiają do ćwiczeń w tle, osobnymi wywołaniami
+            if (init.body.includes('You translate sentences')) return aiReply({translations: ['My house is pretty.', 'The dog drinks water.', 'The dog drinks water.']});
+            if (init.body.includes('proofreader')) return aiReply({results: [0, 1, 2].map((i) => ({i, ok: true}))});
             calls++;
             return typeof reply === 'function' ? reply() : new Response(JSON.stringify({choices: [{message: {content: JSON.stringify(reply)}}]}));
         });
@@ -441,6 +549,10 @@ describe('own texts', () => {
         expect(after.texts).toMatchObject([{lang: LANG, words: 8, errors: 1, used: [['casa', 2], ['perro', 3], ['agua', 4]]}]);
         expect((await get('/v2/session?limit=20')).today.minutes).toBe(1);
         expect((await get('/v2/writing')).items).toHaveLength(1);
+        expect(Object.fromEntries(after.words.map((w: {word: string; level: string}) => [w.word, w.level]))).toEqual({casa: 'own', perro: 'own', agua: 'understand'}); // agua podejrzana
+        // poprawione własne zdania wracają jako ćwiczenia, tylko dla autora, raz mimo ponowienia
+        await vi.waitFor(async () => expect(await db.collection('ai_exercises').countDocuments({source: 'own', userId: id})).toBe(3));
+        expect((await db.collection('ai_exercises').findOne({definitionId: defs.get('casa')!, source: 'own'}))!.exercise).toMatchObject({sentence: 'Mi ___ es bonita.', answer: 'casa', translation: 'My house is pretty.'});
     });
 
     it('a word used with the wrong meaning is recorded but does not shorten its interval', async () => {

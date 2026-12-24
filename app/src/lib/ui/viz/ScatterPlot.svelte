@@ -36,6 +36,7 @@
 		yLabel = 'difficulty D (1–10)',
 		height = 280,
 		empty = 'not enough cards yet',
+		label = 'FSRS stability vs difficulty phase space',
 		legend = 'tap or hover any word · red ring = leech (lapses ≥ 2) · dot size = reps'
 	}: {
 		points: ScatterPoint[];
@@ -53,6 +54,7 @@
 		yLabel?: string;
 		height?: number;
 		empty?: string;
+		label?: string;
 		legend?: string;
 	} = $props();
 
@@ -112,7 +114,7 @@
 			{height}
 			class="block w-full max-w-full touch-pan-y select-none"
 			role="img"
-			aria-label="FSRS stability vs difficulty phase space"
+			aria-label={label}
 			onpointerdown={ondown}
 			onpointermove={onmove}
 			onpointerleave={() => (hovered = null)}

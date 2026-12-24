@@ -40,7 +40,6 @@
 		streak,
 		needed,
 		attempt = 0,
-		chunkSeed = 0,
 		onanswer,
 		onvoid
 	}: {
@@ -51,7 +50,6 @@
 		streak: number;
 		needed: number;
 		attempt?: number;
-		chunkSeed?: number;
 		onanswer: (p: AnswerPayload) => Promise<unknown>;
 		// zadanie okazało się błędne: nie liczymy odpowiedzi
 		onvoid: () => void;
@@ -194,8 +192,8 @@
 			api<Chunks>('/v2/exercise/chunks', { method: 'POST', body: { definitionId: id } })
 				.then((c) => {
 					chunkSource = c;
-					// rotacja po próbach zamiast losowania — w jednej sesji pokazujemy różne zwroty bez powtórek pod rząd
-					chunk = c.chunks.length ? c.chunks[(chunkSeed + attempt) % c.chunks.length] : null;
+					// kolejność ustala serwer: najpierw zwroty, których jeszcze nie widziałeś; bez niej (zwroty ze słownika) rotacja po próbach
+					chunk = c.chunks.length ? c.chunks[c.ordered ? 0 : attempt % c.chunks.length] : null;
 					if (!chunk) loadError = 'No phrases for this word';
 					timing = null;
 					timer.reset(initialPause());
@@ -207,6 +205,11 @@
 	$effect(() => {
 		if (input && ready && !verdict) input.focus();
 	});
+
+	// skąd zdanie: zapisujemy przy odpowiedzi, a po niej mówimy, dlaczego akurat takie
+	const shown = $derived(mode === 'chunk' ? chunk : mode === 'cloze' ? cloze : null);
+	const sentenceSource = $derived(shown ? (chunkSource?.source === 'examples' ? 'examples' : shown.source) : undefined);
+	const origin = $derived(sentenceSource === 'own' ? 'From a text you wrote' : sentenceSource === 'interest' && shown?.topic ? `Your topic: ${shown.topic}` : null);
 
 	// zdanie w języku nauki z uzupełnioną luką (do przeczytania po odpowiedzi)
 	const fullSentence = $derived(
@@ -349,6 +352,7 @@
 				expected,
 				prompt: promptText.slice(0, 500),
 				shownTranslation: shownTranslation()?.slice(0, 500),
+				sentenceSource,
 				timeTakenMs: snap.timeTakenMs,
 				shownAt: snap.shownAt,
 				answeredAt: snap.answeredAt,
@@ -618,7 +622,7 @@
 		<div class="space-y-2 rounded-xl bg-warn-soft p-4 text-sm">
 			<p class="font-semibold text-warn">This exercise was broken</p>
 			<p>The expected answer “{expected}” does not really fit. It has been removed and this answer does not count.</p>
-			{#if verdict.feedback}<p class="text-faint">{verdict.feedback}</p>{/if}
+			{#if verdict.feedback}<p class="text-muted">{verdict.feedback}</p>{/if}
 		</div>
 		<button class="btn-primary h-12 w-full rounded-xl text-sm" onclick={() => { stopSpeaking(); onvoid(); }}>Next<Kbd k="⏎" /></button>
 	{:else if verdict}
@@ -666,6 +670,7 @@
 				<div class="flex items-center gap-2"><span>{example[definition.lang]}</span><Speak lang={definition.lang} text={example[definition.lang]} label="Play example" /></div>
 				{#if bridge}<p class="text-muted">{example[native]}</p>{/if}
 			{/if}
+			{#if origin}<p class="text-[13px] text-faint">{origin}</p>{/if}
 		</div>
 		{#if sendError}<p class="notice-bad">Could not save the answer: {sendError}</p>{/if}
 		<div class="flex gap-2">

@@ -5,6 +5,7 @@
 	import { vocabulary } from '#lib/stats/vocabulary.svelte.js';
 	import { learn } from '#lib/state/learn.svelte.js';
 	import { DEFAULT_GOAL } from '#lib/stats/vocabulary.js';
+	import TopicPicker from '#lib/ui/TopicPicker.svelte';
 	import { LANG_FLAG, LANG_NAME, LANGS, type Lang } from '#lib/langs.js';
 
 	let native = $state<Lang>('pl');
@@ -13,6 +14,7 @@
 	let newPerDayByLang = $state<Partial<Record<Lang, number>>>({});
 	let maxReviews = $state(60);
 	let activeGoal = $state<Partial<Record<Lang, number>>>({});
+	let interests = $state<string[]>([]);
 	let explainVia = $state<Partial<Record<Lang, Lang>>>({});
 	let saving = $state(false);
 	let message = $state<{ ok: boolean; text: string } | null>(null);
@@ -26,6 +28,7 @@
 		newPerDayByLang = { ...me.newPerDayByLang };
 		maxReviews = me.maxReviewsPerDay ?? 60;
 		activeGoal = { ...me.activeGoalByLang };
+		interests = [...(me.interests ?? [])];
 		explainVia = { ...me.explainVia };
 	});
 
@@ -52,6 +55,7 @@
 					newPerDayByLang: perLang,
 					maxReviewsPerDay: Math.max(10, Math.min(1000, Math.round(maxReviews) || 60)),
 					activeGoalByLang: Object.fromEntries(learning.map((l) => [l, Math.max(0, Math.min(20_000, Math.round(activeGoal[l] ?? DEFAULT_GOAL)))])),
+					interests: $state.snapshot(interests),
 					explainVia: Object.fromEntries(learning.map((l) => [l, explainVia[l] ?? native]))
 				}
 			});
@@ -137,6 +141,8 @@
 		<input id="max-reviews" type="number" min="10" max="1000" step="5" class="field w-24" bind:value={maxReviews} />
 		<p class="mt-2 text-[13px] text-muted">Words closest to being forgotten come first; the rest moves to the next days. You can always ask for more after a session.</p>
 	</div>
+
+	<TopicPicker bind:topics={interests} />
 
 	<div>
 		<p class="label-caps mb-2">My language</p>

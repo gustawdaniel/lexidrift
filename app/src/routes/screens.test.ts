@@ -30,9 +30,12 @@ describe.each([
 		stats.hidden = [...hidden];
 		vocabulary.data = {
 			goals: { es: 1000 },
-			words: stats.log.cards.map((c, i) => ({ id: String(i), word: c.word, lang: c.lang, rank: i * 90 + 1, passive: i % 7 ? 0.8 : null, active: i % 3 ? null : 0.4 })),
+			words: stats.log.cards.map((c, i) => ({ id: String(i), word: c.word, lang: c.lang, rank: i * 90 + 1, passive: i % 7 ? 0.8 : null, active: i % 3 ? null : 0.4, level: (['met', 'understand', 'asked', 'newSentence', 'own'] as const)[i % 5] })),
 			history: n ? Array.from({ length: 42 }, (_, i) => ({ t: Date.now() - (41 - i) * 86_400_000, lang: 'es' as const, passive: i, active: i / 2 })) : [],
-			texts: Array.from({ length: n > 100 ? 4 : 0 }, (_, i) => ({ t: Date.now() - i * 1000, lang: 'es' as const, words: i * 20, ms: i * 60_000, errors: i, used: [['casa', 400] as [string, number]] }))
+			texts: Array.from({ length: n > 100 ? 4 : 0 }, (_, i) => ({ t: Date.now() - i * 1000, lang: 'es' as const, words: i * 20, ms: i * 60_000, errors: i, used: [['casa', 400] as [string, number]] })),
+			novelty: n > 100 ? [{ lang: 'es', fresh: { n: 30, ok: 12 }, seen: { n: 40, ok: 36 } }] : [],
+			sources: n > 100 ? [{ lang: 'es', source: 'everyday', now: { n: 40, ok: 30 }, later: { n: 30, ok: 20 } }, { lang: 'es', source: 'interest', now: { n: 5, ok: 3 }, later: { n: 2, ok: 1 } }] : [],
+			toUse: Array.from({ length: n > 100 ? 12 : 0 }, (_, i) => ({ lang: 'es' as const, days: i, done: i % 2 === 0 }))
 		};
 	});
 

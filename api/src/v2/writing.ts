@@ -33,6 +33,15 @@ export const TOPICS = [
     'Which habit helps you the most?',
 ] as const;
 
+// Zadania o tym, co ucznia interesuje; temat jest jego własnym tekstem
+export const topicsAbout = (interest: string): string[] => [
+    `What do you like most about ${interest}?`,
+    `Explain ${interest} to someone who has never heard of it.`,
+    `Describe your last experience with ${interest}.`,
+    `What would you change about ${interest}, and why?`,
+    `How did ${interest} become a part of your life?`,
+];
+
 export interface WritingDoc {
     _id: ObjectId; userId: ObjectId; clientId: string; lang: string; topic: string; text: string; createdAt: Date; activeMs: number;
     targets: {definitionId: string; word: string; revealed: boolean}[];
@@ -70,17 +79,17 @@ export function pickTargets(candidates: Candidate[], goal: number, count: number
 
 type Def = {_id: ObjectId; word: string; translation: Record<string, string>; definition: Record<string, string>; examples: {part_of_speech?: string}[]};
 
-export async function writingTask(database: Db, uid: ObjectId, p: {lang: string; via: string; goal: number; count: number; tz: number}) {
+export async function writingTask(database: Db, uid: ObjectId, p: {lang: string; via: string; goal: number; count: number; tz: number; interests?: string[]}) {
     const [{cards, skills}, recent] = await Promise.all([
         skillsOf(database, uid, p.tz),
         database.collection<WritingDoc>('writings').find({userId: uid}, {projection: {topic: 1, targets: 1, createdAt: 1}}).sort({createdAt: -1}).limit(TOPICS.length - 4).toArray(),
     ]);
     const now = Date.now();
     const justUsed = new Set(recent.filter((w) => now - w.createdAt.getTime() < 3 * 86_400_000).flatMap((w) => w.targets.map((t) => t.definitionId)));
-    const own = cards.filter((c: CardDoc) => c.lang === p.lang && c.rank <= p.goal && !justUsed.has(c.definitionId.toHexString()));
-    const defs = new Map((await database.collection<Def>('definitions').find({_id: {$in: own.map((c) => c.definitionId)}}).toArray()).map((d) => [d._id.toHexString(), d]));
+    const candidatesOf = cards.filter((c: CardDoc) => c.lang === p.lang && c.rank <= p.goal && !justUsed.has(c.definitionId.toHexString()));
+    const defs = new Map((await database.collection<Def>('definitions').find({_id: {$in: candidatesOf.map((c) => c.definitionId)}}).toArray()).map((d) => [d._id.toHexString(), d]));
     const meaning = (d: Def) => (p.via === p.lang ? d.definition?.[p.lang] : d.translation?.[p.via]);
-    const candidates = own.flatMap((c): Candidate[] => {
+    const candidates = candidatesOf.flatMap((c): Candidate[] => {
         const id = c.definitionId.toHexString();
         const def = defs.get(id);
         // słów funkcyjnych (que, der) nie da się wywołać samym znaczeniem, a i tak są w każdym tekście
@@ -89,7 +98,10 @@ export async function writingTask(database: Db, uid: ObjectId, p: {lang: string;
         return [{definitionId: id, word: c.word, rank: c.rank, passive: s ? recallAt(s.passive, now) : null, active: s ? useAt(s, now) : null}];
     });
     const seen = new Set(recent.map((w) => w.topic));
-    const topics = TOPICS.filter((t) => !seen.has(t));
+    const own = (p.interests ?? []).flatMap(topicsAbout).filter((t) => !seen.has(t));
+    const general = TOPICS.filter((t) => !seen.has(t));
+    // mniej więcej co drugie zadanie o Twoich tematach
+    const topics = own.length && Math.random() < 0.5 ? own : general;
     return {
         lang: p.lang,
         topic: topics[Math.floor(Math.random() * topics.length)],

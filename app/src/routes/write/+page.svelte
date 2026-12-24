@@ -169,6 +169,8 @@
 					<button type="button" class="btn-quiet" onclick={newTask} disabled={loading}>Another topic</button>
 				</div>
 
+				{#if session.me && !session.me.interests?.length}<p class="-mt-3 text-[13px] text-muted"><a class="underline hover:text-ink" href="/settings">Add topics you like</a> to write about them more often.</p>{/if}
+
 				{#if task.targets.length}
 					<div>
 						<p class="mb-2 text-[13px] text-muted">Try to use the {LANG_NAME[task.lang]} {task.targets.length === 1 ? 'word' : 'words'} for:</p>

@@ -287,6 +287,7 @@ export interface Me {
 	newPerDayByLang?: Partial<Record<Lang, number>>;
 	activeGoalByLang?: Partial<Record<Lang, number>>; // tyle najczęstszych słów chcę sam używać
 	maxReviewsPerDay?: number; // wszystkie języki razem
+	interests?: string[]; // tematy, o których mogą być zdania
 	// wieczorne przypomnienie (Web Push); available = serwer ma klucze VAPID
 	reminder?: { enabled: boolean; time: string; available: boolean };
 }
@@ -358,16 +359,22 @@ export interface ReviewResult {
 	card: { state: number; stability: number; due: string; reps: number; lapses: number } | null;
 }
 
+// skąd jest zdanie: codzienne, z Twojego tematu, z Twojego tekstu albo ze słownika (gdy AI nie działa)
+export type SentenceSource = 'everyday' | 'interest' | 'own' | 'examples';
+
 export interface Chunk {
 	text: string;
 	gapped: string;
 	answer: string;
 	translation: string;
+	source?: SentenceSource;
+	topic?: string | null;
 }
 
 export interface Chunks {
 	chunks: Chunk[];
 	source: 'ai' | 'examples';
+	ordered?: boolean; // pierwszy zwrot jest do pokazania teraz (niewidziany albo najdawniej widziany)
 	aiError?: string;
 }
 
@@ -380,6 +387,7 @@ export interface AnswerPayload {
 	timeTakenMs: number;
 	prompt?: string; // zdanie lub pytanie, które uczeń widział
 	shownTranslation?: string;
+	sentenceSource?: SentenceSource;
 	shownAt?: string;
 	answeredAt?: string;
 	wallTimeMs?: number;
@@ -392,7 +400,8 @@ export interface Cloze {
 	answer: string;
 	translation: string;
 	hint: string;
-	source?: string;
+	source?: SentenceSource;
+	topic?: string | null;
 	aiError?: string;
 }
 

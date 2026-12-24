@@ -54,8 +54,6 @@ export interface Entry {
 	gap: number;
 	shownAtIndex: number | null; // numer karty w sesji, gdy była ostatnio pokazana
 	shownAt: number | null;
-	// losowy punkt startowy rotacji zwrotów (chunk), żeby w tej samej sesji nie powtarzać tego samego zdania pod rząd
-	chunkSeed?: number;
 }
 
 // Słowa łatwe do pomylenia nie powinny iść jedno po drugim (perro/pero, быть/бить)
@@ -538,8 +536,7 @@ class LearnState {
 			errors: 0,
 			gap: FIRST_GAP,
 			shownAtIndex: null,
-			shownAt: null,
-			chunkSeed: Math.floor(Math.random() * 12)
+			shownAt: null
 		};
 	}
 
@@ -650,6 +647,7 @@ class LearnState {
 				expected: p.expected,
 				prompt: p.prompt,
 				shownTranslation: p.shownTranslation,
+				sentenceSource: p.sentenceSource,
 				timeTakenMs: Math.min(Math.max(0, p.timeTakenMs), 3_600_000),
 				shownAt: p.shownAt,
 				answeredAt: p.answeredAt,

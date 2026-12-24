@@ -3,6 +3,7 @@
 import type {Db, ObjectId} from 'mongodb';
 import {createEmptyCard, Rating, type Card, type Grade} from 'ts-fsrs';
 import {type CardDoc, recallAfter, scheduler} from './srs';
+import {ladder, type LadderRow, PROMPTS_SINCE} from './ladder';
 
 const DAY = 86_400_000;
 const HISTORY_DAYS = 42;
@@ -67,21 +68,27 @@ export const useAt = (s: Skills, t: number) => (s.testedAt !== null && s.testedA
 
 const r3 = (v: number | null) => (v === null ? null : Math.round(v * 1000) / 1000);
 
-export async function skillsOf(database: Db, uid: ObjectId, tz = 0): Promise<{cards: CardDoc[]; skills: Map<string, Skills>}> {
+export async function skillsOf(database: Db, uid: ObjectId, tz = 0): Promise<{rows: LadderRow[]; cards: CardDoc[]; skills: Map<string, Skills>}> {
     const [rows, cards] = await Promise.all([
-        database.collection<SkillRow>('srs_reviews')
-            .find({userId: uid, event: {$in: ['answer', null]}} as object, {projection: {_id: 0, definitionId: 1, mode: 1, correct: 1, hintLevel: 1, committed: 1, reviewedAt: 1}}).toArray(),
+        database.collection<LadderRow>('srs_reviews')
+            .find({userId: uid, event: {$in: ['answer', null]}} as object, {projection: {_id: 0, definitionId: 1, mode: 1, correct: 1, hintLevel: 1, committed: 1, reviewedAt: 1, lang: 1, prompt: 1, sentenceSource: 1}}).toArray(),
         database.collection<CardDoc>('srs_cards').find({userId: uid}).toArray(),
     ]);
-    return {cards, skills: replay(rows, tz)};
+    return {rows, cards, skills: replay(rows, tz)};
 }
 
-export async function vocabularyReport(database: Db, uid: ObjectId, tz: number, now = Date.now()) {
-    const {cards, skills} = await skillsOf(database, uid, tz);
+export async function vocabularyReport(database: Db, uid: ObjectId, tz: number, known: Awaited<ReturnType<typeof skillsOf>>, inTexts: (c: CardDoc) => boolean, now = Date.now()) {
+    const {rows, cards, skills} = known;
+    const added = await database.collection('ai_exercises').find(
+        {definitionId: {$in: cards.map((c) => c.definitionId)}, kind: {$in: ['cloze', 'chunks']}, createdAt: {$gte: new Date(PROMPTS_SINCE)}, userId: {$in: [null, uid]}},
+        {projection: {definitionId: 1, 'exercise.sentence': 1, 'exercise.chunks.gapped': 1}},
+    ).toArray();
+    const later = new Set(added.flatMap((e) => [e.exercise?.sentence, ...(e.exercise?.chunks ?? []).map((c: {gapped: string}) => c.gapped)].filter(Boolean).map((p) => `${e.definitionId.toHexString()}|${p}`)));
+    const {levels, novelty, sources, toUse} = ladder(rows, later, new Set(cards.filter(inTexts).map((c) => c.definitionId.toHexString())), now, tz);
     const empty: Skills = {passive: [], active: [], testedAt: null};
     const words = cards.map((c) => {
         const s = skills.get(c.definitionId.toHexString()) ?? empty;
-        return {id: c.definitionId.toHexString(), word: c.word, lang: c.lang, rank: c.rank, passive: r3(recallAt(s.passive, now)), active: r3(useAt(s, now))};
+        return {id: c.definitionId.toHexString(), word: c.word, lang: c.lang, rank: c.rank, passive: r3(recallAt(s.passive, now)), active: r3(useAt(s, now)), level: levels.get(c.definitionId.toHexString()) ?? 'met'};
     });
     const history = Array.from({length: HISTORY_DAYS}, (_, i) => now - (HISTORY_DAYS - 1 - i) * DAY).flatMap((t) => {
         const sums = new Map<string, {passive: number; active: number}>();
@@ -95,5 +102,5 @@ export async function vocabularyReport(database: Db, uid: ObjectId, tz: number, 
         }
         return [...sums].map(([lang, s]) => ({t, lang, passive: Math.round(s.passive * 10) / 10, active: Math.round(s.active * 10) / 10}));
     });
-    return {words, history};
+    return {words, history, novelty, sources, toUse: toUse.map((x) => ({...x, days: Math.round(x.days * 10) / 10}))};
 }

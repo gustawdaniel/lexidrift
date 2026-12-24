@@ -1,7 +1,8 @@
 import { expect, it } from 'vitest';
-import { byBand, historyOf, inGoal, split, toActivate, writingSummary, type VocabWord } from './vocabulary';
+import { wilson } from './log';
+import { byBand, countLevels, difference, historyOf, inGoal, split, timeToUse, toActivate, writingSummary, type VocabWord } from './vocabulary';
 
-const w = (word: string, rank: number, passive: number | null, active: number | null, lang: VocabWord['lang'] = 'es'): VocabWord => ({ id: word, word, lang, rank, passive, active });
+const w = (word: string, rank: number, passive: number | null, active: number | null, lang: VocabWord['lang'] = 'es'): VocabWord => ({ id: word, word, lang, rank, passive, active, level: active === null ? 'understand' : 'asked' });
 const words = [w('ser', 10, 0.9, 0.8), w('casa', 400, 0.9, 0.3), w('puente', 1500, 0.8, null), w('raro', 9000, 0.9, 0.1), w('nuevo', 700, null, null), w('brücke', 1500, 0.9, null, 'de')];
 
 it('the parts add up to what you understand, in total and across bands', () => {
@@ -32,4 +33,28 @@ it('writing: rates per text length, a word counted once per language', () => {
 it('history sums only the selected languages', () => {
 	const rows = [{ t: 2, lang: 'es' as const, passive: 5, active: 2 }, { t: 1, lang: 'es' as const, passive: 4, active: 1 }, { t: 2, lang: 'de' as const, passive: 9, active: 9 }];
 	expect(historyOf(rows, ['es'])).toEqual([{ t: 1, understand: 4, use: 1 }, { t: 2, understand: 5, use: 2 }]);
+});
+
+it('every word stands on exactly one step', () => {
+	expect(countLevels(words)).toEqual({ met: 0, understand: 3, asked: 3, newSentence: 0, own: 0 });
+});
+
+it('compares two rates only with enough answers, and says when the difference may be chance', () => {
+	expect(difference({ n: 19, ok: 19 }, { n: 100, ok: 10 }, wilson)).toBeNull();
+	expect(difference({ n: 40, ok: 36 }, { n: 40, ok: 16 }, wilson)).toMatchObject({ sure: true });
+	const close = difference({ n: 30, ok: 20 }, { n: 30, ok: 18 }, wilson)!;
+	expect(close.sure).toBe(false);
+	expect(close.lo).toBeLessThan(0);
+	expect(close.hi).toBeGreaterThan(0);
+});
+
+it('time to use follows Kaplan–Meier: waiting words count until today', () => {
+	const done = (days: number) => ({ days, done: true });
+	const waiting = (days: number) => ({ days, done: false });
+	// 10 słów: 5 udanych po 2 dniach → 50%; potem z 5 pozostałych 1 po 4 dniach → 60%
+	const r = timeToUse([...Array.from({ length: 5 }, () => done(2)), done(4), waiting(4), waiting(6), waiting(6), waiting(6)]);
+	expect(r.curve.map((p) => [p.x, Math.round(p.y * 100)])).toEqual([[0, 0], [2, 50], [4, 60]]);
+	expect(r.median).toBe(2);
+	expect(timeToUse([waiting(3), waiting(5)])).toMatchObject({ median: null });
+	expect(timeToUse([]).curve).toHaveLength(1);
 });

@@ -10,6 +10,13 @@ export interface VocabWord {
 	rank: number;
 	passive: number | null;
 	active: number | null; // null = nikt jeszcze nie sprawdził, czy umiesz go użyć
+	level: Level;
+}
+// najwyższy stopień, na którym słowo się trzyma (api/src/v2/ladder.ts)
+export type Level = 'met' | 'understand' | 'asked' | 'newSentence' | 'own';
+export interface Rate {
+	n: number;
+	ok: number;
 }
 export interface TextRow {
 	t: number;
@@ -24,6 +31,9 @@ export interface Vocabulary {
 	history: { t: number; lang: Lang; passive: number; active: number }[];
 	goals: Partial<Record<Lang, number>>;
 	texts: TextRow[];
+	novelty: { lang: Lang; fresh: Rate; seen: Rate }[];
+	sources: { lang: Lang; source: 'everyday' | 'interest' | 'own'; now: Rate; later: Rate }[];
+	toUse: { lang: Lang; days: number; done: boolean }[];
 }
 
 export const DEFAULT_GOAL = 2000;
@@ -81,4 +91,48 @@ export function historyOf(rows: Vocabulary['history'], langs: Lang[]) {
 	return [...groupBy(rows.filter((r) => langs.includes(r.lang)), (r) => r.t)]
 		.map(([t, day]) => ({ t, understand: day.reduce((s, d) => s + d.passive, 0), use: day.reduce((s, d) => s + d.active, 0) }))
 		.sort((a, b) => a.t - b.t);
+}
+
+export const LEVELS: { key: Level; label: string; color: string }[] = [
+	{ key: 'own', label: 'Used in my own text', color: 'var(--stage-mature)' },
+	{ key: 'newSentence', label: 'Produced in a new sentence', color: 'var(--stage-strong)' },
+	{ key: 'asked', label: 'Produced when asked', color: 'var(--stage-growing)' },
+	{ key: 'understand', label: 'Only understood', color: 'var(--stage-young)' },
+	{ key: 'met', label: 'Not sure yet', color: 'var(--viz-axis)' }
+];
+
+export const countLevels = (words: VocabWord[]): Record<Level, number> => {
+	const n: Record<Level, number> = { met: 0, understand: 0, asked: 0, newSentence: 0, own: 0 };
+	for (const w of words) n[w.level]++;
+	return n;
+};
+
+export const sumRates = (rates: Rate[]): Rate => rates.reduce((s, r) => ({ n: s.n + r.n, ok: s.ok + r.ok }), { n: 0, ok: 0 });
+
+// Różnica dwóch odsetków z 95% przedziałem (Newcombe, z przedziałów Wilsona); null, gdy za mało danych
+export const MIN_COMPARE = 20;
+export function difference(a: Rate, b: Rate, wilson: (ok: number, n: number) => [number, number] | null) {
+	const [wa, wb] = [wilson(a.ok, a.n), wilson(b.ok, b.n)];
+	if (!wa || !wb || a.n < MIN_COMPARE || b.n < MIN_COMPARE) return null;
+	const [pa, pb] = [a.ok / a.n, b.ok / b.n];
+	const d = pa - pb;
+	const lo = d - Math.hypot(pa - wa[0], wb[1] - pb);
+	const hi = d + Math.hypot(wa[1] - pa, pb - wb[0]);
+	return { d, lo, hi, sure: lo > 0 || hi < 0 };
+}
+
+// Ile słów umiesz już sam podać po tylu dniach od zrozumienia. Kaplan–Meier: słowa, które jeszcze czekają,
+// liczą się do dnia dzisiejszego zamiast zaniżać albo zawyżać wynik.
+export function timeToUse(rows: { days: number; done: boolean }[]): { curve: { x: number; y: number; n: number }[]; median: number | null } {
+	const curve = [{ x: 0, y: 0, n: rows.length }];
+	let waiting = 1;
+	let median: number | null = null;
+	for (const x of [...new Set(rows.filter((r) => r.done).map((r) => r.days))].sort((a, b) => a - b)) {
+		const atRisk = rows.filter((r) => r.days >= x).length;
+		if (atRisk < 5) break; // koniec krzywej z kilku słów to przypadek, nie wynik
+		waiting *= 1 - rows.filter((r) => r.done && r.days === x).length / atRisk;
+		curve.push({ x, y: 1 - waiting, n: atRisk });
+		if (median === null && waiting <= 0.5) median = x;
+	}
+	return { curve, median };
 }

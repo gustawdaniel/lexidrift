@@ -1,15 +1,17 @@
 <script lang="ts">
 	import { LANG_NAME, statsWordUrl } from '#lib/langs.js';
-	import { pc } from '#lib/stats/log.js';
+	import { pc, wilson } from '#lib/stats/log.js';
 	import { stats } from '#lib/stats/state.svelte.js';
-	import { byBand, goalFor, historyOf, inGoal, split, toActivate, writingSummary } from '#lib/stats/vocabulary.js';
+	import { BANDS, byBand, countLevels, difference, goalFor, historyOf, inGoal, LEVELS, MIN_COMPARE, type Rate, split, sumRates, timeToUse, toActivate, writingSummary } from '#lib/stats/vocabulary.js';
 	import { vocabulary } from '#lib/stats/vocabulary.svelte.js';
 	import LangBadge from '#lib/ui/LangBadge.svelte';
 	import Bars from '#lib/ui/stats/Bars.svelte';
 	import Metric from '#lib/ui/stats/Metric.svelte';
 	import Panel from '#lib/ui/stats/Panel.svelte';
 	import WithLog from '#lib/ui/stats/WithLog.svelte';
+	import More from '#lib/ui/stats/More.svelte';
 	import LineChart from '#lib/ui/viz/LineChart.svelte';
+	import ScatterPlot from '#lib/ui/viz/ScatterPlot.svelte';
 	import StackedBars from '#lib/ui/viz/StackedBars.svelte';
 
 	$effect(() => void vocabulary.load());
@@ -29,6 +31,50 @@
 	const writing = $derived(writingSummary(texts));
 	const n = (x: number) => String(Math.round(x));
 	const short = (t: number) => new Date(t).toLocaleDateString(undefined, { month: 'short', day: 'numeric' });
+
+	const own = <T extends { lang: (typeof langs)[number] }>(rows: T[] | undefined) => (rows ?? []).filter((r) => langs.includes(r.lang));
+	const levels = $derived(countLevels(words));
+	const ladderFinding = $derived.by(() => {
+		if (!words.length) return null;
+		const made = levels.asked + levels.newSentence + levels.own;
+		return `You can produce ${made} of ${words.length} words you started. ${levels.own ? `${levels.own} of them you have used in your own texts.` : 'None of them has appeared in your own texts yet.'}`;
+	});
+	const levelRows = $derived(BANDS.map(([lo, hi, label]) => ({ label: `Rank ${label}`, values: countLevels(words.filter((w) => w.rank >= lo && w.rank <= hi)) })).filter((b) => Object.values(b.values).some(Boolean)));
+
+	const novelty = $derived({ fresh: sumRates(own(v?.novelty).map((r) => r.fresh)), seen: sumRates(own(v?.novelty).map((r) => r.seen)) });
+	const noveltyFinding = $derived.by(() => {
+		const d = difference(novelty.seen, novelty.fresh, wilson);
+		if (!d) return `Too early to tell. This needs ${MIN_COMPARE} answers of each kind, and you have ${novelty.fresh.n} in new sentences and ${novelty.seen.n} in familiar ones.`;
+		if (!d.sure) return 'No clear difference so far.';
+		return d.d > 0 ? `You do better in sentences you have already seen, by about ${pc(d.d)}. Part of what you remember is the sentence.` : 'You do at least as well in new sentences, so you know the words themselves.';
+	});
+	const SOURCE = { everyday: 'Everyday', interest: 'Your topics', own: 'Your own texts' } as const;
+	const sources = $derived(
+		(['everyday', 'interest', 'own'] as const).map((key) => {
+			const rows = own(v?.sources).filter((r) => r.source === key);
+			return { key, now: sumRates(rows.map((r) => r.now)), later: sumRates(rows.map((r) => r.later)) };
+		})
+	);
+	const sourceFinding = $derived.by(() => {
+		const [everyday, ...others] = sources;
+		const told = others.flatMap((s) => {
+			const d = difference(s.later, everyday.later, wilson);
+			return d ? [`${SOURCE[s.key]}: ${d.sure ? `${pc(Math.abs(d.d))} ${d.d > 0 ? 'better' : 'worse'} than everyday sentences` : 'no clear difference from everyday sentences'}.`] : [];
+		});
+		return told.length ? told.join(' ') : `Too early to compare. Each kind needs ${MIN_COMPARE} words asked again on a later day.`;
+	});
+	const share = (r: Rate) => {
+		const ci = wilson(r.ok, r.n);
+		return ci ? { value: pc(r.ok / r.n), range: `${pc(ci[0])}–${pc(ci[1])}` } : null;
+	};
+
+	const wait = $derived(timeToUse(own(v?.toUse)));
+	const waitFinding = $derived(
+		wait.curve.length < 2 ? null : wait.median === null ? `Fewer than half of the words you understand have become usable so far (${pc(wait.curve[wait.curve.length - 1].y)}).` : `Half of the words you understand become usable within about ${wait.median < 1.5 ? 'a day' : `${Math.round(wait.median)} days`}.`
+	);
+	const dots = $derived(
+		words.filter((w) => w.passive !== null && w.active !== null).map((w) => ({ id: w.id, x: w.passive!, y: w.active!, r: w.rank <= 1000 ? 5 : 3.5, color: `var(--viz-${w.lang})`, label: w.word, detail: `understand ${pc(w.passive)}, use ${pc(w.active)}, rank ${w.rank}`, href: statsWordUrl(w.lang, w.word) }))
+	);
 
 	const gapFinding = $derived.by(() => {
 		if (goal.understand < 1) return null;
@@ -60,6 +106,20 @@
 				<Metric label="Only understand" value={n(all.onlyUnderstand)} sub="{n(goal.onlyUnderstand)} of them frequent" help="Tested in use, and the word usually did not come" />
 				<Metric label="Not tested in use" value={n(all.untested)} sub="{n(goal.untested)} of them frequent" help="Asked only for the meaning, or produced only on the day you met the word" />
 			</div>
+
+			<Panel
+				title="How far has each word come?"
+				finding={ladderFinding}
+				sub="Every word stands on the highest step it holds now."
+				guide={{
+					why: 'Knowing a word is not yes or no. Understanding comes first, producing it on request later, and using it by choice last.',
+					read: 'Each bar is a group of words by how common they are. A word falls back when you fail to produce it on a later day.',
+					action: 'Look at the frequent groups. If most words stop at “only understood”, write short texts. If they stop at “produced when asked”, new sentences and own texts are the next step.'
+				}}
+				method="A step counts only on a later day than you met the word, by the first answer of that day and without a hint. A new sentence is one you had never been shown for that word; the text of questions has been stored since 24 December 2026, so this step starts from zero. Own text means you used the word without revealing it and the correction kept it. This step does not expire."
+			>
+				<StackedBars items={levelRows} segments={LEVELS} orientation="horizontal" normalized format={(x) => String(x)} />
+			</Panel>
 
 			<Panel
 				title="Which words can you use, and which do you only understand?"
@@ -104,6 +164,45 @@
 					yFormat={n}
 					height={200}
 				/>
+			</Panel>
+
+			<Panel
+				title="Do you know the word, or only the sentence?"
+				finding={noveltyFinding}
+				method="Compares the first answer of a day, later than the day you met the word, without hints. The two groups are not random: a familiar sentence also means a word you have practised longer, so a small difference proves little."
+			>
+				<div class="grid gap-3 sm:grid-cols-2">
+					{#each [['In a sentence you had never seen', novelty.fresh], ['In a sentence you had seen before', novelty.seen]] as const as [label, r] (label)}
+						{@const s = share(r)}
+						<Metric {label} value={s?.value ?? '—'} sub={s ? `correct, ${r.n} answers, 95% range ${s.range}` : 'no answers yet'} />
+					{/each}
+				</div>
+			</Panel>
+
+			<Panel
+				title="Which sentences help you remember?"
+				finding={sourceFinding}
+				sub="Whether you still knew the word the next day it came up, after practising it in each kind of sentence."
+				method="New sentences are chosen at random between everyday ones and your topics, so this is a fair test on you. Sentences from your own texts are not random: they hold words you could already use, so expect them to look better."
+			>
+				{#snippet controls()}<a href="/settings" class="btn">Change topics</a>{/snippet}
+				<!-- svelte-ignore a11y_no_noninteractive_tabindex -->
+				<div class="table-scroll" tabindex="0" role="region" aria-label="Recall by kind of sentence">
+					<table class="data-table">
+						<thead><tr><th>Sentences</th><th>Correct at once</th><th>Still known next time</th></tr></thead>
+						<tbody>
+							{#each sources as s (s.key)}
+								<tr>
+									<td>{SOURCE[s.key]}</td>
+									{#each [s.now, s.later] as r, i (i)}
+										{@const x = share(r)}
+										<td>{#if x}{x.value} <span class="text-faint">{x.range}, {r.n} answers</span>{:else}<span class="text-faint">no answers yet</span>{/if}</td>
+									{/each}
+								</tr>
+							{/each}
+						</tbody>
+					</table>
+				</div>
 			</Panel>
 
 			<Panel title="How does each language look?" sub="Your goal is the number of most frequent words you want to use yourself. Rarer words only have to be understood.">
@@ -166,6 +265,15 @@
 					</div>
 				{/if}
 			</Panel>
+
+			<More count={2}>
+				<Panel title="How long until a word you understand becomes one you can use?" finding={waitFinding} sub="Share of words you have produced yourself, by days since you first understood them." method="Kaplan–Meier estimate. Words you cannot produce yet count up to today, so new words do not distort the result. The curve stops when fewer than five words are left. It also depends on when the app asks, not only on you.">
+					<LineChart series={[{ key: 'use', label: 'Usable', color: 'var(--stage-mature)', points: wait.curve.length > 1 ? wait.curve.map((p) => ({ x: p.x, y: p.y, note: `${p.n} words` })) : [] }]} kind="step" yDomain={[0, 1]} yFormat={pc} xFormat={(d) => `${Math.round(d * 10) / 10} d`} xLabel="days since first understood" height={200} />
+				</Panel>
+				<Panel title="Where does each word stand?" sub="Each dot is a word tested in use. Bottom right are the words you understand but cannot produce. Large dots are the 1000 most frequent.">
+					<ScatterPlot points={dots} xScale="linear" xDomain={[0, 1]} yDomain={[0, 1]} xTicks={[0, 0.25, 0.5, 0.75, 1]} yTicks={[0, 0.25, 0.5, 0.75, 1]} xFormat={pc} yFormat={pc} xLabel="chance you understand it now" yLabel="chance you can use it now" label="Understanding against use, word by word" legend="Tap or hover a dot to see the word" empty="No words tested in use yet" />
+				</Panel>
+			</More>
 		</div>
 	{/if}
 </WithLog>

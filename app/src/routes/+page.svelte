@@ -132,7 +132,6 @@
 					streak={entry.streak}
 					needed={learn.needed(entry)}
 					attempt={entry.attempts}
-					chunkSeed={entry.chunkSeed ?? 0}
 					onanswer={(p) => answered(entry, p)}
 					onvoid={() => learn.voidAnswer(entry)}
 				/>
