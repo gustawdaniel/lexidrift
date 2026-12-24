@@ -242,7 +242,19 @@ export interface QueueResponse {
 	recent: QueueItem[];
 }
 
+// własna notatka do słowa; rev = wersja (rozpoznanie zmiany z innego urządzenia)
+export interface WordNote {
+	text: string;
+	rev: string;
+}
+
+export interface WordMistakes {
+	mistakes: { answer: string; expected: string | null; mode: string; at: string }[];
+	total: number;
+}
+
 export interface SessionItem {
+	note?: WordNote | null; // nie pokazywać przed odpowiedzią (chyba że jako podpowiedź)
 	kind: 'new' | 'review' | 'practice';
 	lang: Lang;
 	mode: Mode;
@@ -270,6 +282,7 @@ export interface SessionResponse {
 }
 
 export interface SessionSync {
+	notes?: Record<string, WordNote>; // notatki kart z kolejki; starsze API ich nie zwraca
 	staleIds: string[];
 	stats: { dueTotal: number; postponed?: number };
 	today: SessionResponse['today'];

@@ -29,6 +29,7 @@ import {LESSONS_PER_DAY, lessonsToday, pairKey, pairPlans} from './contrast';
 import {lexifyDefine} from './define';
 import {DEFAULT_MAX_REVIEWS, reviewLoad} from './load';
 import {isProperName} from './names';
+import {deleteNote, ensureNoteIndexes, getNote, mistakesQuery, noteBody, noteDeleteQuery, notesFor, putNote, withNotes, wrongAnswers} from './notes';
 import {chooseWords, FIRST_REVIEW, PROBE, pKnow, posterior, summarize, type Evidence, type Posterior} from './vocab';
 import {type Chunk, type ContrastLesson, cutGap, generateContrast, validGap, generateChunks, generateCloze, assessWriting, judgeAnswer, verifyGapped, judgeMeaning, normalize, quickMatch, transcribe} from './ai';
 import {reportApiError} from '../sentry';
@@ -88,6 +89,7 @@ async function db(): Promise<Db> {
         await database.collection('contrast_lessons').createIndex({userId: 1, at: -1});
         await database.collection('writings').createIndex({userId: 1, createdAt: -1});
         await database.collection('writings').createIndex({userId: 1, clientId: 1}, {unique: true});
+        await ensureNoteIndexes(database);
         await ensureQueueIndexes(database);
         await ensureSongIndexes(database);
         await ensureListenIndexes(database);
@@ -515,12 +517,13 @@ async function postSessionSync(req: FastifyRequest) {
     const now = new Date();
     const tz = tzOf(req);
     const dueBy = endOfDay(now, tz);
-    const [staleIds, load, today] = await Promise.all([
+    const [staleIds, load, today, notes] = await Promise.all([
         staleCardIds(database, uid, ids, dueBy),
         reviewLoad(database, uid, {langs: activeLangs, dayStart: startOfDay(now, tz), dayEnd: dueBy, max: maxReviewsPerDay, extra}),
         todayCounters(database, uid, startOfDay(now, tz)),
+        notesFor(database, uid, ids),
     ]);
-    return {staleIds, stats: {dueTotal: load.left, postponed: load.postponed}, today};
+    return {staleIds, stats: {dueTotal: load.left, postponed: load.postponed}, today, notes};
 }
 
 async function getSession(req: FastifyRequest) {
@@ -599,7 +602,7 @@ async function getSession(req: FastifyRequest) {
 
     return {
         nativeLanguage, learningLanguages, explainVia,
-        items: interleave<SessionItem>(reviewItems, newItems).slice(0, limit),
+        items: await withNotes(database, uid, interleave<SessionItem>(reviewItems, newItems).slice(0, limit)),
         stats: {dueTotal: load.left, postponed: load.postponed, newPaused: throttle === 0, newLeft},
         staleIds: await staleCardIds(database, uid, excluded, dueBy),
         today: await todayCounters(database, uid, today),
@@ -703,7 +706,7 @@ async function getPractice(req: FastifyRequest) {
             definition: publicDefinition(def),
         }];
     });
-    return {nativeLanguage, learningLanguages, explainVia, items: interleave<SessionItem>(items, []), weakTotal, scope};
+    return {nativeLanguage, learningLanguages, explainVia, items: await withNotes(database, uid, interleave<SessionItem>(items, [])), weakTotal, scope};
 }
 
 // Liczniki dnia z bazy (przetrwają odświeżenie i zmianę urządzenia)
@@ -1424,6 +1427,44 @@ async function getStatsDetail(req: FastifyRequest) {
     const user = await loadUser(database, uid);
     const {learningLanguages} = settingsOf(user);
     return detailedStats(database, uid, learningLanguages, tz);
+}
+
+// ---- notatka i wcześniejsze pomyłki na karcie słowa ----
+function definitionIdOf(req: FastifyRequest): ObjectId {
+    const {definitionId} = req.params as {definitionId: string};
+    if (!/^[0-9a-f]{24}$/i.test(definitionId)) throw Object.assign(new Error('Invalid definition id'), {statusCode: 400});
+    return new ObjectId(definitionId);
+}
+
+async function getWordNote(req: FastifyRequest) {
+    const id = definitionIdOf(req);
+    return {note: await getNote(await db(), userId(req), id)};
+}
+
+async function putWordNote(req: FastifyRequest, reply: FastifyReply) {
+    const id = definitionIdOf(req);
+    const body = noteBody.parse(req.body);
+    const database = await db();
+    if (!await database.collection('definitions').findOne({_id: id}, {projection: {_id: 1}})) throw Object.assign(new Error('Definition not found'), {statusCode: 404});
+    return noteReply(reply, await putNote(database, userId(req), id, body));
+}
+
+async function deleteWordNote(req: FastifyRequest, reply: FastifyReply) {
+    const id = definitionIdOf(req);
+    const {base} = noteDeleteQuery.parse(req.query);
+    return noteReply(reply, await deleteNote(await db(), userId(req), id, base));
+}
+
+function noteReply(reply: FastifyReply, saved: Awaited<ReturnType<typeof putNote>>) {
+    if (saved.ok) return {note: saved.note};
+    reply.code(409);
+    return {error: 'The note was changed on another device', note: saved.note};
+}
+
+async function getWordMistakes(req: FastifyRequest) {
+    const id = definitionIdOf(req);
+    const {limit} = mistakesQuery.parse(req.query);
+    return wrongAnswers(await db(), userId(req), id, limit);
 }
 
 function wrap(handler: (req: FastifyRequest, reply: FastifyReply) => Promise<unknown>) {
@@ -2181,6 +2222,10 @@ export function registerV2(server: FastifyInstance) {
     server.get('/v2/session', PROTECTED, wrap(getSession));
     server.post('/v2/session/sync', PROTECTED, wrap(postSessionSync));
     server.get('/v2/practice', PROTECTED, wrap(getPractice));
+    server.get('/v2/words/:definitionId/note', PROTECTED, wrap(getWordNote));
+    server.put('/v2/words/:definitionId/note', PROTECTED, wrap(putWordNote));
+    server.delete('/v2/words/:definitionId/note', PROTECTED, wrap(deleteWordNote));
+    server.get('/v2/words/:definitionId/mistakes', PROTECTED, wrap(getWordMistakes));
     server.post('/v2/review', PROTECTED, wrap(postReview));
     server.post('/v2/exercise/cloze', PROTECTED, wrap(postCloze));
     server.post('/v2/exercise/chunks', PROTECTED, wrap(postChunks));

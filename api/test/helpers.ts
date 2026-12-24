@@ -24,7 +24,7 @@ export async function testApp(): Promise<FastifyInstance> {
 
 export async function resetDb(): Promise<Db> {
     const db = await getDb();
-    for (const c of ['users', 'words', 'definitions', 'srs_cards', 'srs_reviews', 'ai_exercises', 'exercise_reports', 'generated_videos', 'user_queue', 'songs', 'user_songs', 'listen_tracks', 'api_tokens', 'contrast_lessons', 'writings']) {
+    for (const c of ['users', 'words', 'definitions', 'srs_cards', 'srs_reviews', 'ai_exercises', 'exercise_reports', 'generated_videos', 'user_queue', 'songs', 'user_songs', 'listen_tracks', 'api_tokens', 'contrast_lessons', 'writings', 'word_notes']) {
         await db.collection(c).deleteMany({});
     }
     return db;

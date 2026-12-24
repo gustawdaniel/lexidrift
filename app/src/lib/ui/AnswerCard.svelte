@@ -16,6 +16,8 @@
 	import { ActiveTimer, type TimingSnapshot } from '../timer';
 	import { autoSpeak, stopSpeaking } from '../media';
 	import { prefs } from '../state/prefs.svelte';
+	import { learn, type Entry } from '../state/learn.svelte';
+	import WordNotes from './WordNotes.svelte';
 
 	let showBackup = $state(false);
 	const backupLang = $derived.by(() => {
@@ -40,6 +42,7 @@
 		streak,
 		needed,
 		attempt = 0,
+		entry,
 		onanswer,
 		onvoid
 	}: {
@@ -50,6 +53,7 @@
 		streak: number;
 		needed: number;
 		attempt?: number;
+		entry?: Entry; // karta z kolejki: jej notatka i pomyłki
 		onanswer: (p: AnswerPayload) => Promise<unknown>;
 		// zadanie okazało się błędne: nie liczymy odpowiedzi
 		onvoid: () => void;
@@ -168,7 +172,15 @@
 						? question
 						: `${definition.translation[native]} — ${question}`
 	);
-	const hintLevel = $derived(Math.min(1, hints * 0.35));
+	// Własna notatka przed odpowiedzią tylko na życzenie. Może zawierać całą odpowiedź, więc kosztuje tyle co obie podpowiedzi.
+	const note = $derived(entry ? learn.noteOf(entry) : null);
+	let noteShown = $state(false);
+	const hintLevel = $derived(Math.min(1, (hints + (noteShown ? 2 : 0)) * 0.35));
+	function showNote() {
+		if (verdict || checking) return;
+		noteShown = true;
+		input?.focus();
+	}
 	// podpowiedź: najpierw obraz i kontekst, potem coraz więcej liter
 	const letters = $derived(hints < 1 || (mode === 'recognize' && mono) ? '' : expected.slice(0, Math.max(1, Math.ceil(expected.length * (hints === 1 ? 0.2 : 0.5)))) + '…');
 	const label = $derived(
@@ -334,7 +346,8 @@
 			verdictCorrect: verdict ? verdict.correct : undefined,
 			correctForm: verdict?.correctForm,
 			feedback: verdict?.feedback || undefined,
-			hints: String(hints)
+			hints: String(hints),
+			noteShown
 		}
 	});
 
@@ -596,6 +609,14 @@
 		{/if}
 	{/if}
 
+	{#if note?.text && !verdict && !loadError && ready}
+		{#if noteShown}
+			<p class="rounded-xl bg-accent-soft px-4 py-3 text-sm break-words whitespace-pre-wrap">{note.text}</p>
+		{:else}
+			<button type="button" class="btn-quiet" onclick={showNote} disabled={checking} title="Counts as two hints — lowers the score">Show my note (counts as a hint)</button>
+		{/if}
+	{/if}
+
 	{#if scriptMismatch}
 		<p role="alert" class="rounded-xl bg-warn-soft px-4 py-3 text-sm text-warn">
 			Wrong alphabet / keyboard layout — switch to {scriptMismatch.wanted === 'cyrillic' ? 'Cyrillic (RU)' : 'Latin'} and try again. Not counted.
@@ -672,6 +693,7 @@
 			{/if}
 			{#if origin}<p class="text-[13px] text-faint">{origin}</p>{/if}
 		</div>
+		{#if entry}<WordNotes {entry} wrong={!verdict.correct} />{/if}
 		{#if sendError}<p class="notice-bad">Could not save the answer: {sendError}</p>{/if}
 		<div class="flex gap-2">
 			{#if !verdict.correct}

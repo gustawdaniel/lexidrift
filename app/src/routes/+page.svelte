@@ -93,6 +93,21 @@
 		{learn.waitingToSync} answer{learn.waitingToSync === 1 ? '' : 's'} waiting to sync
 	</p>
 {/if}
+{#if learn.notesWaiting}
+	<p role="status" class="mb-3 text-xs text-muted" title="Saved on this device. They are sent as soon as the connection is back.">
+		{learn.notesWaiting} note{learn.notesWaiting === 1 ? '' : 's'} waiting to sync
+	</p>
+{/if}
+{#each learn.notesFailed as n (n.id)}
+	<div class="mb-3 notice-bad">
+		<p>A note could not be saved: {n.error}</p>
+		{#if n.text}<p class="mt-1 break-words whitespace-pre-wrap text-ink">{n.text}</p>{/if}
+		<div class="mt-2 flex gap-2">
+			<button type="button" class="btn" onclick={() => learn.retryNotes()}>Try again</button>
+			<button type="button" class="btn" onclick={() => learn.discardNote(n.id)}>Discard</button>
+		</div>
+	</div>
+{/each}
 {#if learn.practiceEmpty}
 	<p class="mb-3 rounded-lg bg-sunken px-3 py-2 text-sm text-muted">{learn.practiceEmpty}</p>
 {/if}
@@ -122,7 +137,7 @@
 	<div class="card card-lang p-5 sm:p-8" style="--lc:var(--l-{entry.item.lang})">
 		{#key entry.key + ':' + entry.attempts + ':' + entry.mode}
 			{#if entry.mode === 'learn'}
-				<LearnCard definition={entry.item.definition} via={viaOf(entry)} mono={entry.item.explain?.mono ?? false} queued={entry.item.queued} onlearned={(known) => learned(entry, known)} />
+				<LearnCard definition={entry.item.definition} via={viaOf(entry)} mono={entry.item.explain?.mono ?? false} queued={entry.item.queued} {entry} onlearned={(known) => learned(entry, known)} />
 			{:else}
 				<AnswerCard
 					definition={entry.item.definition}
@@ -132,6 +147,7 @@
 					streak={entry.streak}
 					needed={learn.needed(entry)}
 					attempt={entry.attempts}
+					{entry}
 					onanswer={(p) => answered(entry, p)}
 					onvoid={() => learn.voidAnswer(entry)}
 				/>

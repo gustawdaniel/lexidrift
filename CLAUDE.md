@@ -54,6 +54,13 @@ Wieczorne przypomnienie: Web Push z API (`api/src/v2/reminders.ts`, pętla co mi
 `push_subscriptions`, ustawienia w `users.reminder` (`time` HH:MM + `tz`). Wysyła raz dziennie, w oknie 2 h od wybranej
 godziny, tylko gdy coś zostało na dziś. iOS: push działa tylko w zainstalowanej PWA (Dodaj do ekranu głównego).
 
+## Notatki i pomyłki na karcie słowa
+
+Notatka użytkownika: `word_notes` (`userId` + `definitionId`, do 500 znaków, zwykły tekst), API w `api/src/v2/notes.ts`, przychodzi
+razem z sesją. Przed odpowiedzią widać ją tylko po kliknięciu podpowiedzi (kosztuje tyle co dwie). W aplikacji każda zmiana idzie najpierw do
+localStorage (`app/src/lib/state/notes.svelte.ts`), potem do API z wersją `rev`/`base`; 409 = nowsza wersja z innego urządzenia, wybiera użytkownik.
+Wcześniejsze złe odpowiedzi czytamy z `srs_reviews` dopiero po ocenie.
+
 ## Pułapki
 
 - `lexify`, `vocalize` i `imagify` wymagają JWT użytkownika albo `X-Service-Token` (moduł `src/adapters/io/guard.ts`, ten sam w trzech usługach) i mają limity per użytkownik/IP (`*_LIMIT_USER`, `*_LIMIT_IP`). Bez `JWT_SECRET` w `.env` usługa nie wystartuje.

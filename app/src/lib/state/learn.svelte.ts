@@ -2,7 +2,9 @@ import { load, save } from './storage';
 import { session } from './session.svelte';
 import type { Lang } from '../langs';
 import { isTransient, outbox, type ReviewBody } from './outbox.svelte';
-import { api, ApiError, type AnswerMode, type AnswerPayload, type Mode, type ReviewResult, type SessionItem, type SessionResponse, type ContrastLesson, type MixedUp, type MixedUpResponse, type PairPlan, type SessionSync, type Stats } from './api';
+import { notes } from './notes.svelte';
+import type { NoteView } from '../ui/WordMemory.svelte';
+import { api, ApiError, type AnswerMode, type AnswerPayload, type Mode, type ReviewResult, type SessionItem, type SessionResponse, type ContrastLesson, type MixedUp, type MixedUpResponse, type PairPlan, type SessionSync, type Stats, type WordNote } from './api';
 
 // ---------------------------------------------------------------------------
 // Sesja nauki: dwa poziomy planowania.
@@ -286,6 +288,55 @@ class LearnState {
 		const done = Math.max(0, total - left);
 		return { done, total, left, ratio: total ? done / total : 1 };
 	}
+	// ---- własne notatki do słów ----
+	private owner: string | null = null; // ostatnie zalogowane konto: szkic zapisuje się też, gdy sesja właśnie wygasła
+
+	private noteOwner(): string | null {
+		return (this.owner = ownerId() ?? this.owner);
+	}
+
+	constructor() {
+		notes.onsettled = (id, note) => this.setNote(id, note);
+	}
+
+	private setNote(id: string, note: WordNote | null) {
+		const stale = this.queue.filter((e) => e.item.definition.id === id && (e.item.note?.rev ?? null) !== (note?.rev ?? null));
+		for (const e of stale) e.item.note = note;
+		if (stale.length) this.persist();
+	}
+
+	noteOf(entry: Entry): NoteView | null {
+		return notes.view(ownerId() ?? this.owner, entry.item.definition.id, entry.item.note ?? null);
+	}
+
+	saveNote(entry: Entry, text: string | null) {
+		const owner = this.noteOwner();
+		if (owner) void notes.save(owner, entry.item.definition.id, text, entry.item.note ?? null);
+	}
+
+	resolveNote(entry: Entry, keep: 'mine' | 'other') {
+		const owner = this.noteOwner();
+		if (owner) void notes.resolve(owner, entry.item.definition.id, keep);
+	}
+
+	get notesWaiting(): number {
+		return notes.waiting(ownerId());
+	}
+
+	// odrzucone przez serwer; te z kart w kolejce pokazuje sama karta (tu zdradziłyby odpowiedź)
+	get notesFailed() {
+		const queued = new Set(this.queue.map((e) => e.item.definition.id));
+		return notes.failed(ownerId()).filter((n) => !queued.has(n.id));
+	}
+
+	retryNotes() {
+		void notes.retry(ownerId());
+	}
+
+	discardNote(id: string) {
+		notes.discard(ownerId(), id);
+	}
+
 	private lastShown = $state<{ word: string; lang: string } | null>(null);
 	private shownCount = 0;
 	private seq = 0;
@@ -335,8 +386,9 @@ class LearnState {
 		try {
 			const exclude = this.queue.map((e) => e.item.definition.id).join(',');
 			const langParam = this.focusLang ? `&lang=${this.focusLang}` : '';
+			const mark = notes.mark();
 			const res = await api<SessionResponse>(`/v2/practice?limit=20&scope=${scope}&exclude=${encodeURIComponent(exclude)}${langParam}`);
-			const fresh = res.items.map((i) => this.wrap(i));
+			const fresh = res.items.map((i) => this.wrap(i, mark));
 			if (!fresh.length) {
 				this.practiceEmpty = scope === 'leeches' ? 'No active leeches right now.' : "No weak words from today's session.";
 				return;
@@ -384,6 +436,8 @@ class LearnState {
 	start() {
 		if (this.day !== dayKey()) this.reset();
 		if (!this.queue.length) this.restore();
+		this.noteOwner();
+		this.retryNotes();
 		void this.fetchMore();
 	}
 
@@ -444,6 +498,7 @@ class LearnState {
 
 	// wróciła sieć / wracamy do aplikacji: najpierw zaległe odpowiedzi, potem uzgodnienie kolejki
 	async reconnect(): Promise<void> {
+		void notes.flush(ownerId()); // niezależnie od odpowiedzi: jedno nie wstrzymuje drugiego
 		if (!(await outbox.flush(ownerId()))) return;
 		if (this.queue.length) await this.syncQueue();
 		else if (this.error) await this.fetchMore();
@@ -461,6 +516,7 @@ class LearnState {
 			for (const e of this.queue) if (e.isNew && !e.committed) pendingByLang.set(e.item.lang, (pendingByLang.get(e.item.lang) ?? 0) + 1);
 			const pending = [...pendingByLang].map(([l, n]) => `${l}:${n}`).join(',');
 			const langParam = this.focusLang ? `&lang=${this.focusLang}` : '';
+			const mark = notes.mark();
 			const res = await api<SessionResponse>(`/v2/session?limit=20&exclude=${encodeURIComponent(exclude)}&pending=${encodeURIComponent(pending)}&extra=${this.extra}${langParam}`);
 			this.dueTotal = res.stats.dueTotal;
 			this.today = res.today;
@@ -469,7 +525,7 @@ class LearnState {
 			this.newLeft = Object.values(res.stats.newLeft).reduce((x, y) => x + y, 0);
 			this.dropStale(res.staleIds ?? []);
 			const have = new Set([...this.queue.map((e) => e.item.definition.id), ...outbox.definitionIds(ownerId())]);
-			const fresh = res.items.filter((i) => !have.has(i.definition.id)).map((i) => this.wrap(i));
+			const fresh = res.items.filter((i) => !have.has(i.definition.id)).map((i) => this.wrap(i, mark));
 			this.queue = [...this.queue, ...fresh];
 			this.done = this.visibleQueue().length === 0;
 			this.persist();
@@ -501,11 +557,18 @@ class LearnState {
 		if (this.syncing || this.loading || !this.queue.length || this.waitingToSync) return;
 		this.syncing = true;
 		try {
-			const ids = [...new Set(this.queue.filter((e) => !e.isPractice && !e.committed).map((e) => e.item.definition.id))];
+			// wszystkie karty: dropStale i tak pomija dogrywkę oraz zapisane tutaj, a notatki dotyczą każdej
+			const ids = [...new Set(this.queue.map((e) => e.item.definition.id))].slice(0, 500);
+			const mark = notes.mark();
 			const res = await api<SessionSync>('/v2/session/sync', { method: 'POST', body: { ids, lang: this.focusLang ?? undefined, extra: this.extra } });
 			this.dueTotal = res.stats.dueTotal;
 			this.postponed = res.stats.postponed ?? 0;
 			this.today = res.today;
+			if (res.notes) {
+				// karta na ekranie zostaje przy swojej wersji: ktoś może ją właśnie edytować, a nowszą wykryje zapis
+				const shown = this.current?.item.definition.id;
+				for (const id of ids) if (id !== shown) this.setNote(id, notes.fresh(id, res.notes[id] ?? null, mark));
+			}
 			if (this.dropStale(res.staleIds)) this.afterChange();
 		} catch (e) {
 			console.warn('queue sync failed', e);
@@ -522,7 +585,8 @@ class LearnState {
 		}
 	}
 
-	private wrap(item: SessionItem): Entry {
+	private wrap(raw: SessionItem, mark: number): Entry {
+		const item = { ...raw, note: notes.fresh(raw.definition.id, raw.note ?? null, mark) };
 		return {
 			key: `${item.definition.id}:${this.seq++}`,
 			item,
@@ -665,6 +729,7 @@ class LearnState {
 				probe: entry.isProbe || undefined
 		});
 		if (!res) return { score: null, rating: 0, committed: false, card: null };
+		void notes.flush(ownerId());
 		if (res.contrast) void this.prepareLesson(res.contrast);
 		else this.maybeLesson();
 
