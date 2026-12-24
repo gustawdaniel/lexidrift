@@ -186,44 +186,36 @@
 	onMount(() => void loadTracks());
 </script>
 
-<svelte:head><title>Listen · lexidrift</title></svelte:head>
 
 <div class="space-y-5">
-	<header class="flex flex-wrap items-start justify-between gap-3">
-		<div>
-			<h1 class="text-xl font-semibold">Listen</h1>
-			<p class="mt-0.5 text-sm text-muted">
-				Daily audio drills built automatically in the background from your hardest, most time-consuming words across all languages — saved as MP3 so you just press Play.
-			</p>
-		</div>
-		<button type="button" class="btn shrink-0 text-xs" onclick={() => (newOpen = !newOpen)}>
-			{newOpen ? 'Close' : '+ New mix'}
-		</button>
-	</header>
+	{#if !newOpen}
+		<button type="button" class="btn" onclick={() => (newOpen = true)}>Make a new mix</button>
+	{/if}
 
 	{#if newOpen}
-		<form class="space-y-3 rounded-xl border border-line bg-panel p-4" onsubmit={createMix}>
+		<form class="space-y-3 rounded-2xl border border-line bg-panel p-4" onsubmit={createMix}>
 			<div class="grid gap-4 sm:grid-cols-2">
 				<label class="text-sm">
-					<span class="label-caps mb-1 block">words · {newCount}</span>
+					<span class="label-caps mb-1 block">Words: {newCount}</span>
 					<input type="range" min="6" max="24" step="2" bind:value={newCount} disabled={creating} class="w-full" />
 				</label>
 				<label class="text-sm">
-					<span class="label-caps mb-1 block">tempo · {newBpm} bpm</span>
+					<span class="label-caps mb-1 block">Tempo: {newBpm} bpm</span>
 					<input type="range" min="116" max="140" step="2" bind:value={newBpm} disabled={creating} class="w-full" />
 				</label>
 			</div>
 			<div class="flex flex-wrap items-center gap-2">
 				<button type="submit" class="btn-primary text-xs" disabled={creating}>
-					{creating ? 'Queueing…' : 'Generate in background'}
+					{creating ? 'Queueing…' : 'Make the mix'}
 				</button>
-				<span class="font-mono text-[11px] text-faint">Mixes all learning languages · renders on the server, you can close this tab.</span>
+				<button type="button" class="btn-quiet" onclick={() => (newOpen = false)}>Cancel</button>
+				<span class="text-xs text-faint">It is made on the server, so you can close this page.</span>
 			</div>
 		</form>
 	{/if}
 
 	{#if error}
-		<p class="rounded-md border border-bad/40 bg-bad-soft px-3 py-2 text-sm text-bad">{error}</p>
+		<p class="notice-bad">{error}</p>
 	{/if}
 
 	{#if hasPending}
@@ -234,7 +226,7 @@
 	{/if}
 
 	{#if loading}
-		<div class="h-56 animate-pulse rounded-xl border border-line bg-panel"></div>
+		<div class="h-56 animate-pulse rounded-2xl border border-line bg-panel"></div>
 	{:else if active && active.audioUrl}
 		<!-- Natywny odtwarzacz MP3 (działa z wygaszonym ekranem / Bluetooth) -->
 		<audio
@@ -257,14 +249,14 @@
 		></audio>
 
 		<!-- Aktywny kawałek + Now Playing -->
-		<section class="overflow-hidden rounded-xl border border-line bg-panel">
+		<section class="overflow-hidden rounded-2xl border border-line bg-panel">
 			<div class="flex min-h-52 flex-col items-center justify-center px-6 py-7 text-center">
 				{#if currentEntry}
 					{@const it = currentEntry.item}
 					<div class="flex items-center gap-2">
 						<LangBadge lang={it.wordLang as Lang} />
 						{#if it.lapses > 0 || it.timeSpentSec > 0}
-							<span class="font-mono text-[11px] text-faint">
+							<span class="text-xs text-faint">
 								{[it.lapses > 0 ? `${it.lapses} lapses` : '', fmtSpent(it.timeSpentSec)].filter(Boolean).join(' · ')}
 							</span>
 						{/if}
@@ -292,7 +284,7 @@
 						{/each}
 					</div>
 					<p class="mt-2.5 text-lg font-semibold">{active.title}</p>
-					<p class="mt-1 font-mono text-xs text-faint">
+					<p class="mt-1 text-xs text-faint">
 						{active.wordCount} hardest words · {fmt(duration || active.durationSec)} · {active.bpm} BPM
 					</p>
 				{/if}
@@ -301,7 +293,7 @@
 			<!-- Pasek transportu -->
 			<div class="space-y-3 border-t border-line-soft bg-sunken/50 px-4 py-3.5">
 				<div class="flex items-center gap-2.5">
-					<span class="w-10 font-mono text-[11px] text-faint">{fmt(position)}</span>
+					<span class="w-10 text-xs text-faint">{fmt(position)}</span>
 					<input
 						type="range"
 						min="0"
@@ -311,7 +303,7 @@
 						class="min-w-0 flex-1"
 						oninput={(e) => seekTo(Number(e.currentTarget.value))}
 					/>
-					<span class="w-10 text-right font-mono text-[11px] text-faint">{fmt(duration || active.durationSec)}</span>
+					<span class="w-10 text-right text-xs text-faint">{fmt(duration || active.durationSec)}</span>
 				</div>
 
 				<div class="flex flex-wrap items-center gap-2">
@@ -324,7 +316,7 @@
 						{#each RATES as r (r)}
 							<button
 								type="button"
-								class="cursor-pointer rounded px-1.5 py-0.5 font-mono text-[11px] transition-colors {rate === r ? 'bg-accent text-white' : 'text-muted hover:text-ink'}"
+								class="cursor-pointer rounded px-1.5 py-0.5 text-xs tabular-nums transition-colors {rate === r ? 'bg-accent text-white' : 'text-muted hover:text-ink'}"
 								onclick={() => setRate(r)}
 							>
 								{r}×
@@ -345,10 +337,10 @@
 		</section>
 
 		<!-- Lista słówek w aktywnym miksie (kliknięcie przewija) -->
-		<section class="rounded-xl border border-line bg-panel p-4">
+		<section class="rounded-2xl border border-line bg-panel p-4">
 			<div class="mb-2 flex items-baseline justify-between">
 				<p class="label-caps">Words in this mix ({active.timeline.length})</p>
-				<span class="font-mono text-[11px] text-faint">tap any word to jump</span>
+				<span class="text-xs text-faint">tap any word to jump</span>
 			</div>
 			<ol class="divide-y divide-line-soft">
 				{#each active.timeline as e (e.index)}
@@ -359,7 +351,7 @@
 							class="flex w-full cursor-pointer items-start gap-2.5 py-2 text-left transition-colors hover:text-accent-ink {isCurrent ? 'text-accent-ink' : ''}"
 							onclick={() => seekTo(e.start, true)}
 						>
-							<span class="mt-0.5 w-10 shrink-0 font-mono text-[11px] text-faint">{fmt(e.start)}</span>
+							<span class="mt-0.5 w-10 shrink-0 text-xs text-faint">{fmt(e.start)}</span>
 							<LangBadge lang={e.item.wordLang as Lang} label={false} />
 							<div class="min-w-0 flex-1">
 								<div class="flex flex-wrap items-baseline gap-x-2">
@@ -367,11 +359,11 @@
 									<span class="truncate text-xs text-muted">{e.item.translation}</span>
 								</div>
 								{#if e.item.sentence}
-									<p class="truncate text-[11px] text-faint">{e.item.sentence}</p>
+									<p class="truncate text-xs text-faint">{e.item.sentence}</p>
 								{/if}
 							</div>
 							{#if e.item.lapses > 0 || e.item.timeSpentSec > 0}
-								<span class="shrink-0 font-mono text-[10px] text-faint">
+								<span class="shrink-0 text-xs text-faint">
 									{e.item.lapses > 0 ? `${e.item.lapses}×` : ''}{e.item.lapses > 0 && e.item.timeSpentSec > 0 ? ' · ' : ''}{e.item.timeSpentSec > 0 ? `${e.item.timeSpentSec}s` : ''}
 								</span>
 							{/if}
@@ -392,7 +384,7 @@
 	{#if tracks.length}
 		<section class="space-y-2">
 			<p class="label-caps">Saved mixes ({tracks.length})</p>
-			<ul class="divide-y divide-line-soft rounded-xl border border-line bg-panel">
+			<ul class="divide-y divide-line-soft rounded-2xl border border-line bg-panel">
 				{#each tracks as track (track.id)}
 					{@const isSelected = track.id === activeId}
 					<li class="flex flex-wrap items-center gap-3 px-3.5 py-3 {isSelected ? 'bg-accent-soft/35' : ''}">
@@ -424,7 +416,7 @@
 									<LangBadge {lang} label={false} />
 								{/each}
 							</div>
-							<p class="mt-0.5 font-mono text-[11px] text-faint">
+							<p class="mt-0.5 text-xs text-faint">
 								{#if track.status === 'ready'}
 									{track.wordCount} words · {fmt(track.durationSec)} · {track.bpm} BPM · {fmtDate(track.createdAt)}
 								{:else if track.status === 'failed'}
@@ -442,7 +434,7 @@
 									download={`lexidrift-${track.dayKey ?? track.id}.mp3`}
 									target="_blank"
 									rel="noopener"
-									class="btn h-7 px-2 font-mono text-[11px]"
+									class="btn h-7 px-2 text-xs tabular-nums"
 								>
 									MP3
 								</a>

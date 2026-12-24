@@ -33,4 +33,4 @@ export const wordUrl = (lang: Lang | string, word: string) =>
 	`https://lexidrift.com/${lang}/word/${encodeURIComponent(word.toLocaleLowerCase())}/`;
 
 // Widok jednego słowa w statystykach (historia nauki, krzywa pamięci, pomyłki)
-export const statsWordUrl = (lang: Lang | string, word: string) => `/stats/word?lang=${encodeURIComponent(lang)}&w=${encodeURIComponent(word)}`;
+export const statsWordUrl = (lang: Lang | string, word: string) => `/words/word?lang=${encodeURIComponent(lang)}&w=${encodeURIComponent(word)}`;

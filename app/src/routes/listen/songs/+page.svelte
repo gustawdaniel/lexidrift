@@ -471,23 +471,16 @@
 	onDestroy(() => destroyPlayer());
 </script>
 
-<svelte:head><title>{active ? `${active.artist} — ${active.title} · ` : ''}Songs · lexidrift</title></svelte:head>
 <svelte:window onkeydown={onKey} />
 
 <div class="space-y-5">
-	<header class="flex flex-wrap items-baseline justify-between gap-2">
-		<div>
-			<h1 class="text-xl font-semibold">Songs</h1>
-			<p class="mt-0.5 text-sm text-muted">Paste a YouTube song — get synced lyrics, unfiltered slang translations, and pick words for your daily FSRS queue.</p>
-		</div>
-		{#if active}
-			<button type="button" class="btn text-xs" onclick={() => { active = null; loopLineIndex = null; }}>← All songs ({songs.length})</button>
-		{/if}
-	</header>
+	{#if active}
+		<button type="button" class="btn-quiet -ml-2.5" onclick={() => { active = null; loopLineIndex = null; }}>Back to all songs ({songs.length})</button>
+	{/if}
 
 	<!-- Formularz dodawania piosenki -->
 	{#if !active}
-		<form class="space-y-3 rounded-xl border border-line bg-panel p-4" onsubmit={submitSong}>
+		<form class="space-y-3 rounded-2xl border border-line bg-panel p-4" onsubmit={submitSong}>
 			<div class="flex flex-col gap-2 sm:flex-row">
 				<input
 					type="url"
@@ -517,8 +510,8 @@
 						disabled={adding}
 					></textarea>
 					<div class="flex gap-2">
-						<button type="submit" class="btn-primary text-xs" disabled={adding}>{adding ? 'Analyzing…' : 'Analyze song'}</button>
-						<button type="button" class="btn text-xs" onclick={() => { manualOpen = false; error = null; }} disabled={adding}>Cancel</button>
+						<button type="submit" class="btn-primary" disabled={adding}>{adding ? 'Analyzing…' : 'Analyze song'}</button>
+						<button type="button" class="btn" onclick={() => { manualOpen = false; error = null; }} disabled={adding}>Cancel</button>
 					</div>
 				</div>
 			{/if}
@@ -526,20 +519,20 @@
 	{/if}
 
 	{#if error}
-		<p class="rounded-md border border-bad/40 bg-bad-soft px-3 py-2 text-sm text-bad">{error}</p>
+		<p class="notice-bad">{error}</p>
 	{/if}
 
 	{#if loadingSong}
-		<div class="h-72 animate-pulse rounded-xl border border-line bg-panel"></div>
+		<div class="h-72 animate-pulse rounded-2xl border border-line bg-panel"></div>
 	{:else if active}
 		<!-- Widok pojedynczej piosenki -->
 		<section class="space-y-4">
-			<div class="rounded-xl border border-line bg-panel p-4">
+			<div class="rounded-2xl border border-line bg-panel p-4">
 				<div class="flex flex-wrap items-start justify-between gap-3">
 					<div class="min-w-0">
 						<div class="flex items-center gap-2">
 							<LangBadge lang={active.lang} />
-							<span class="font-mono text-xs text-faint">
+							<span class="text-xs text-faint">
 								{active.stats.coveragePct}% known · {active.stats.queuedCount} queued · {active.stats.newCount} to review
 							</span>
 						</div>
@@ -565,15 +558,15 @@
 
 			<!-- Zakładki -->
 			<div class="flex flex-wrap items-center gap-2">
-				<button type="button" class="btn text-sm {tab === 'lyrics' ? 'border-accent bg-accent-soft text-accent-ink' : ''}" onclick={() => (tab = 'lyrics')}>
+				<button type="button" class="btn {tab === 'lyrics' ? 'btn-on' : ''}" onclick={() => (tab = 'lyrics')}>
 					Lyrics ({active.lines.length})
 				</button>
-				<button type="button" class="btn text-sm {tab === 'vocab' ? 'border-accent bg-accent-soft text-accent-ink' : ''}" onclick={() => (tab = 'vocab')}>
+				<button type="button" class="btn {tab === 'vocab' ? 'btn-on' : ''}" onclick={() => (tab = 'vocab')}>
 					Vocabulary ({active.vocab.length})
 				</button>
 				<button
 					type="button"
-					class="btn text-sm {tab === 'quiz' ? 'border-accent bg-accent-soft text-accent-ink' : ''}"
+					class="btn {tab === 'quiz' ? 'btn-on' : ''}"
 					onclick={() => { tab = 'quiz'; quizRevealed = false; }}
 				>
 					Quiz me ({active.stats.newCount})
@@ -583,7 +576,7 @@
 						{#if active.backupLang}
 							<button
 								type="button"
-								class="btn h-7 px-2 font-mono text-[11px] {showBackupAll ? 'border-accent bg-accent-soft text-accent-ink' : ''}"
+								class="btn h-7 px-2 text-xs tabular-nums {showBackupAll ? 'btn-on' : ''}"
 								onclick={toggleBackupAll}
 								disabled={loadingBackup}
 								title="Show backup translations in your native language ({active.backupLang.toUpperCase()})"
@@ -608,30 +601,30 @@
 				{/if}
 
 				<!-- Pasek sterowania odtwarzaniem (przyklejony podczas przewijania tekstu) -->
-				<div class="sticky top-2 z-10 flex flex-wrap items-center gap-2 rounded-xl border border-line bg-panel/95 px-3 py-2 shadow-sm backdrop-blur">
+				<div class="sticky top-15 z-10 flex flex-wrap items-center gap-2 rounded-2xl border border-line bg-panel px-3 py-2 shadow-card">
 					<button type="button" class="btn-primary h-7 px-3 text-xs" onclick={togglePlayback}>
 						{isPlaying ? '⏸ Pause' : '▶ Play'} <Kbd k="Space" />
 					</button>
 					<button
 						type="button"
-						class="btn h-7 px-2.5 text-xs {skipGaps ? 'border-accent bg-accent-soft text-accent-ink' : 'text-muted'}"
+						class="btn h-7 px-2.5 text-xs {skipGaps ? 'btn-on' : 'text-muted'}"
 						onclick={toggleSkipGaps}
 						title="Automatically jump over long instrumental breaks or music-video skits (>6s without lyrics)"
 					>
 						⏭ Skip breaks {skipGaps ? 'on' : 'off'}
 					</button>
-					<span class="font-mono text-[11px] text-faint">{fmtTime(currentTime)}</span>
+					<span class="text-xs text-faint">{fmtTime(currentTime)}</span>
 					{#if skipNotice}
-						<span class="rounded bg-accent-soft px-2 py-0.5 font-mono text-[11px] text-accent-ink">{skipNotice}</span>
+						<span class="rounded bg-accent-soft px-2 py-0.5 text-xs tabular-nums text-accent-ink">{skipNotice}</span>
 					{/if}
 					{#if loopLineIndex !== null}
-						<button type="button" class="ml-auto font-mono text-[11px] text-accent-ink underline" onclick={() => (loopLineIndex = null)}>
+						<button type="button" class="ml-auto text-xs tabular-nums text-accent-ink underline" onclick={() => (loopLineIndex = null)}>
 							stop loop
 						</button>
 					{/if}
 				</div>
 
-				<ul class="divide-y divide-line-soft rounded-xl border border-line bg-panel">
+				<ul class="divide-y divide-line-soft rounded-2xl border border-line bg-panel">
 					{#each active.lines as line (line.index)}
 						{@const isCurrent = line.index === activeLineIndex}
 						{@const isLooped = line.index === loopLineIndex}
@@ -641,7 +634,7 @@
 							{#if line.timeSec !== null}
 								<button
 									type="button"
-									class="mt-0.5 shrink-0 cursor-pointer rounded border bg-sunken px-1.5 py-0.5 font-mono text-[11px] hover:border-accent hover:text-ink {isCurrent && isPlaying ? 'border-accent text-accent-ink' : 'border-line text-muted'}"
+									class="mt-0.5 shrink-0 cursor-pointer rounded border bg-sunken px-1.5 py-0.5 text-xs tabular-nums hover:border-accent hover:text-ink {isCurrent && isPlaying ? 'border-accent text-accent-ink' : 'border-line text-muted'}"
 									title={isCurrent && isPlaying ? 'Pause' : `Jump to ${fmtTime(line.timeSec)}`}
 									onclick={() => playLine(line)}
 								>
@@ -655,18 +648,18 @@
 								{/if}
 								{#if showLineBackup && lineBackup?.translation}
 									<p class="mt-0.5 text-xs text-faint">
-										<span class="mr-1 font-mono text-[10px] uppercase">{active.backupLang}</span>{lineBackup.translation}
+										<span class="mr-1 text-xs">{active.backupLang}</span>{lineBackup.translation}
 									</p>
 								{/if}
 								{#if showTranslations && line.note}
-									<p class="mt-0.5 font-mono text-[11px] text-accent-ink">↳ {line.note}</p>
+									<p class="mt-0.5 text-xs tabular-nums text-accent-ink">↳ {line.note}</p>
 								{/if}
 							</div>
 							<div class="flex shrink-0 items-center gap-1">
 								{#if active.backupLang && !showBackupAll}
 									<button
 										type="button"
-										class="cursor-pointer rounded px-1.5 py-0.5 font-mono text-[10px] {peekedLines.includes(line.index) ? 'bg-accent-soft text-accent-ink' : 'text-faint hover:text-ink'}"
+										class="cursor-pointer rounded px-1.5 py-0.5 text-xs tabular-nums {peekedLines.includes(line.index) ? 'bg-accent-soft text-accent-ink' : 'text-faint hover:text-ink'}"
 										title="Peek {active.backupLang.toUpperCase()} translation for this line"
 										onclick={() => peekLine(line.index)}
 										disabled={loadingBackup}
@@ -677,7 +670,7 @@
 								{#if line.timeSec !== null}
 									<button
 										type="button"
-										class="cursor-pointer rounded px-1.5 py-0.5 font-mono text-[11px] {isLooped ? 'bg-accent text-white' : 'text-faint hover:text-ink'}"
+										class="cursor-pointer rounded px-1.5 py-0.5 text-xs tabular-nums {isLooped ? 'bg-accent text-white' : 'text-faint hover:text-ink'}"
 										title="Loop this line"
 										onclick={() => playLine(line, true)}
 									>
@@ -690,27 +683,27 @@
 				</ul>
 			{:else if tab === 'vocab'}
 				<div class="flex flex-wrap items-center gap-2 text-xs">
-					<button type="button" class="btn h-7 px-2.5 text-xs {vocabFilter === 'new' ? 'border-accent bg-accent-soft' : ''}" onclick={() => (vocabFilter = 'new')}>
+					<button type="button" class="btn h-7 px-2.5 text-xs {vocabFilter === 'new' ? 'btn-on' : ''}" onclick={() => (vocabFilter = 'new')}>
 						To review ({active.stats.newCount + active.stats.queuedCount})
 					</button>
-					<button type="button" class="btn h-7 px-2.5 text-xs {vocabFilter === 'all' ? 'border-accent bg-accent-soft' : ''}" onclick={() => (vocabFilter = 'all')}>
+					<button type="button" class="btn h-7 px-2.5 text-xs {vocabFilter === 'all' ? 'btn-on' : ''}" onclick={() => (vocabFilter = 'all')}>
 						All ({active.vocab.length})
 					</button>
 					<div class="ml-auto flex items-center gap-1">
-						<span class="font-mono text-[11px] text-faint">Sort:</span>
-						<button type="button" class="btn h-7 px-2 text-xs {vocabSort === 'rare' ? 'border-accent bg-accent-soft' : ''}" onclick={() => (vocabSort = 'rare')}>
+						<span class="text-xs text-faint">Sort:</span>
+						<button type="button" class="btn h-7 px-2 text-xs {vocabSort === 'rare' ? 'btn-on' : ''}" onclick={() => (vocabSort = 'rare')}>
 							Rarest
 						</button>
-						<button type="button" class="btn h-7 px-2 text-xs {vocabSort === 'song' ? 'border-accent bg-accent-soft' : ''}" onclick={() => (vocabSort = 'song')}>
+						<button type="button" class="btn h-7 px-2 text-xs {vocabSort === 'song' ? 'btn-on' : ''}" onclick={() => (vocabSort = 'song')}>
 							In song
 						</button>
-						<button type="button" class="btn h-7 px-2 text-xs {vocabSort === 'common' ? 'border-accent bg-accent-soft' : ''}" onclick={() => (vocabSort = 'common')}>
+						<button type="button" class="btn h-7 px-2 text-xs {vocabSort === 'common' ? 'btn-on' : ''}" onclick={() => (vocabSort = 'common')}>
 							Common
 						</button>
 					</div>
 				</div>
 
-				<ul class="divide-y divide-line-soft rounded-xl border border-line bg-panel">
+				<ul class="divide-y divide-line-soft rounded-2xl border border-line bg-panel">
 					{#each visibleVocab as v (v.word)}
 						{@const line = active.lines[v.lineIndex]}
 						{@const wordBackup = backup?.vocab[v.word.toLowerCase()]}
@@ -720,7 +713,7 @@
 								<div class="flex flex-wrap items-baseline gap-2">
 									<span class="text-base font-medium">{v.word}</span>
 									{#if v.surface.toLowerCase() !== v.word.toLowerCase()}
-										<span class="font-mono text-xs text-faint">({v.surface})</span>
+										<span class="text-xs text-faint">({v.surface})</span>
 									{/if}
 									<span class="text-sm text-accent-ink">{v.translation}</span>
 									{#if showWordBackup && wordBackup}
@@ -728,7 +721,7 @@
 									{:else if active.backupLang}
 										<button
 											type="button"
-											class="cursor-pointer rounded px-1 py-0.5 font-mono text-[10px] text-faint hover:bg-sunken hover:text-ink"
+											class="cursor-pointer rounded px-1 py-0.5 text-xs text-faint hover:bg-sunken hover:text-ink"
 											onclick={() => peekWord(v.word)}
 											disabled={loadingBackup}
 											title="Show {active.backupLang.toUpperCase()} backup translation"
@@ -737,9 +730,9 @@
 										</button>
 									{/if}
 									{#if v.note}
-										<span class="rounded bg-sunken px-1.5 py-0.5 font-mono text-[10px] text-muted">{v.note}</span>
+										<span class="rounded bg-sunken px-1.5 py-0.5 text-xs tabular-nums text-muted">{v.note}</span>
 									{/if}
-									<span class="font-mono text-[11px] text-faint">{v.rank ? `#${v.rank}` : 'slang/rare'}</span>
+									<span class="text-xs text-faint">{v.rank ? `#${v.rank}` : 'slang/rare'}</span>
 								</div>
 								{#if line}
 									<div class="mt-1 flex items-center gap-2 text-xs text-muted">
@@ -755,12 +748,12 @@
 
 							<div class="flex shrink-0 items-center gap-1.5">
 								{#if v.status === 'card'}
-									<span class="rounded-full bg-ok/15 px-2.5 py-0.5 font-mono text-[11px] text-ok">in cards</span>
+									<span class="rounded-full bg-ok/15 px-2.5 py-0.5 text-xs tabular-nums text-ok">in cards</span>
 								{:else if v.status === 'queued'}
-									<span class="rounded-full bg-accent-soft px-2.5 py-0.5 font-mono text-[11px] text-accent-ink">queued</span>
+									<span class="rounded-full bg-accent-soft px-2.5 py-0.5 text-xs tabular-nums text-accent-ink">queued</span>
 									<button type="button" class="btn h-7 px-2 text-xs" onclick={() => actWord(v.word, 'unqueue')} disabled={busyWord === v.word}>×</button>
 								{:else if v.status === 'known'}
-									<span class="rounded-full bg-sunken px-2.5 py-0.5 font-mono text-[11px] text-faint">known</span>
+									<span class="rounded-full bg-sunken px-2.5 py-0.5 text-xs text-faint">known</span>
 									<button type="button" class="btn h-7 px-2 text-xs" onclick={() => actWord(v.word, 'queue')} disabled={busyWord === v.word}>+ Queue</button>
 								{:else}
 									<button type="button" class="btn-primary h-7 px-2.5 text-xs" onclick={() => actWord(v.word, 'queue')} disabled={busyWord === v.word}>+ Queue</button>
@@ -774,8 +767,8 @@
 				<!-- Quiz me: szybkie odpytanie z nieznanych słówek tej piosenki -->
 				{#if quizWord}
 					{@const line = active.lines[quizWord.lineIndex]}
-					<div class="space-y-4 rounded-xl border border-line bg-panel p-5">
-						<div class="flex items-center justify-between font-mono text-xs text-faint">
+					<div class="space-y-4 rounded-2xl border border-line bg-panel p-5">
+						<div class="flex items-center justify-between text-xs text-faint">
 							<span>{quizPool.length} word{quizPool.length === 1 ? '' : 's'} left in this song</span>
 							<span>{quizWord.rank ? `#${quizWord.rank}` : 'slang/rare'}</span>
 						</div>
@@ -783,16 +776,16 @@
 						<div>
 							<h3 class="text-3xl font-semibold tracking-tight">{quizWord.word}</h3>
 							{#if quizWord.surface.toLowerCase() !== quizWord.word.toLowerCase()}
-								<p class="mt-0.5 font-mono text-xs text-faint">in song: “{quizWord.surface}”</p>
+								<p class="mt-0.5 text-xs text-faint">in song: “{quizWord.surface}”</p>
 							{/if}
 						</div>
 
 						{#if line}
-							<div class="space-y-1 rounded-md border border-line-soft bg-sunken p-3">
+							<div class="space-y-1 rounded-xl bg-sunken p-3">
 								<div class="flex items-start justify-between gap-2">
 									<p class="text-sm">{line.text}</p>
 									{#if line.timeSec !== null}
-										<button type="button" class="btn h-7 shrink-0 px-2 font-mono text-[11px]" onclick={() => playLine(line)}>
+										<button type="button" class="btn h-7 shrink-0 px-2 text-xs tabular-nums" onclick={() => playLine(line)}>
 											▶ {fmtTime(line.timeSec)}
 										</button>
 									{/if}
@@ -812,7 +805,7 @@
 									{#if active.backupLang && !qShowBackup}
 										<button
 											type="button"
-											class="btn h-6 px-1.5 font-mono text-[10px]"
+											class="btn h-6 px-1.5 text-xs tabular-nums"
 											onclick={() => peekWord(quizWord.word)}
 											disabled={loadingBackup}
 										>
@@ -845,26 +838,26 @@
 						{/if}
 					</div>
 				{:else}
-					<div class="rounded-xl border border-line bg-panel p-6 text-center">
+					<div class="rounded-2xl border border-line bg-panel p-6 text-center">
 						<p class="font-medium">All words in this song have been reviewed!</p>
 						<p class="mt-1 text-sm text-muted">
 							{active.stats.coveragePct}% known · {active.stats.queuedCount} waiting in your learning queue.
 						</p>
 						<div class="mt-4 flex justify-center gap-2">
 							<a href="/" class="btn-primary text-sm">Go learn them →</a>
-							<button type="button" class="btn text-sm" onclick={() => (tab = 'lyrics')}>Back to lyrics</button>
+							<button type="button" class="btn" onclick={() => (tab = 'lyrics')}>Back to lyrics</button>
 						</div>
 					</div>
 				{/if}
 			{/if}
 		</section>
 	{:else if loadingList}
-		<div class="h-32 animate-pulse rounded-xl border border-line bg-panel"></div>
+		<div class="h-32 animate-pulse rounded-2xl border border-line bg-panel"></div>
 	{:else if songs.length}
 		<!-- Lista zapisanych piosenek -->
 		<ul class="grid gap-3 sm:grid-cols-2">
 			{#each songs as song (song.id)}
-				<li class="flex flex-col justify-between rounded-xl border border-line bg-panel p-3.5 transition-colors hover:border-accent/60">
+				<li class="flex flex-col justify-between rounded-2xl border border-line bg-panel p-3.5 transition-colors hover:border-accent/60">
 					<button type="button" class="flex cursor-pointer items-start gap-3 text-left" onclick={() => openSong(song.id)}>
 						<img src={song.thumbnailUrl} alt="" class="h-14 w-24 shrink-0 rounded-md border border-line object-cover" loading="lazy" />
 						<div class="min-w-0 flex-1">
@@ -879,7 +872,7 @@
 						<div class="h-1.5 w-full overflow-hidden rounded-full bg-line">
 							<div class="h-full rounded-full bg-ok" style="width:{song.stats.coveragePct}%"></div>
 						</div>
-						<div class="flex items-center justify-between font-mono text-[11px] text-faint">
+						<div class="flex items-center justify-between text-xs text-faint">
 							<span>{song.stats.coveragePct}% known · {song.stats.queuedCount} queued · {song.stats.newCount} new</span>
 							<button type="button" class="hover:text-bad" onclick={() => removeSong(song.id)}>×</button>
 						</div>

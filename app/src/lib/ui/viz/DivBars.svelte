@@ -30,11 +30,11 @@
 
 <div class="w-full min-w-0 overflow-hidden" bind:clientWidth={width}>
 	<svg {width} {height} class="block w-full max-w-full" role="img" aria-label="surplus vs expectation" onpointerleave={() => (active = null)}>
-		<text x={sx(-ext)} y={11} class="fill-faint font-mono text-[10px]">← {compact ? 'worse' : negLabel}</text>
-		<text x={sx(ext)} y={11} text-anchor="end" class="fill-faint font-mono text-[10px]">{compact ? 'better' : posLabel} →</text>
+		<text x={sx(-ext)} y={11} class="fill-faint text-[11px] tabular-nums">← {compact ? 'worse' : negLabel}</text>
+		<text x={sx(ext)} y={11} text-anchor="end" class="fill-faint text-[11px] tabular-nums">{compact ? 'better' : posLabel} →</text>
 		{#each rows as r, i (r.key)}
 			{@const y = 20 + i * RH + RH / 2}
-			<text x={L - 6} y={y} dy="0.32em" text-anchor="end" class="fill-muted font-mono text-[11px]">{r.label}</text>
+			<text x={L - 6} y={y} dy="0.32em" text-anchor="end" class="fill-muted text-[11px] tabular-nums">{r.label}</text>
 			{#if r.value !== null}
 				{@const x0 = sx(0)}
 				{@const x1 = sx(r.value)}
@@ -46,9 +46,9 @@
 					<line x1={sx(r.lo)} x2={sx(r.lo)} y1={y - 4} y2={y + 4} stroke="var(--ink)" stroke-width="1.5" opacity="0.55" />
 					<line x1={sx(r.hi)} x2={sx(r.hi)} y1={y - 4} y2={y + 4} stroke="var(--ink)" stroke-width="1.5" opacity="0.55" />
 				{/if}
-				<text x={width - R + 6} y={y} dy="0.32em" class="fill-ink font-mono text-[11px]">{format(r.value)}</text>
+				<text x={width - R + 6} y={y} dy="0.32em" class="fill-ink text-[11px] tabular-nums">{format(r.value)}</text>
 			{:else}
-				<text x={sx(0) + 6} y={y} dy="0.32em" class="fill-faint font-mono text-[10px]">no data</text>
+				<text x={sx(0) + 6} y={y} dy="0.32em" class="fill-faint text-[11px] tabular-nums">no data</text>
 			{/if}
 			<rect
 				x={0}
@@ -64,6 +64,6 @@
 		<line x1={sx(0)} x2={sx(0)} y1={18} y2={height} stroke="var(--viz-axis)" stroke-width="1.5" />
 	</svg>
 	{#if picked && picked.note}
-		<p class="mt-1 font-mono text-[10px] text-muted">{picked.label}: {picked.value === null ? '—' : format(picked.value)} · {picked.note}</p>
+		<p class="mt-1 text-[11px] tabular-nums text-muted">{picked.label}: {picked.value === null ? '—' : format(picked.value)} · {picked.note}</p>
 	{/if}
 </div>

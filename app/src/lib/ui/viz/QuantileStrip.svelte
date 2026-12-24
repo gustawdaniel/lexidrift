@@ -46,16 +46,16 @@
 
 <div class="relative w-full min-w-0 overflow-hidden" bind:clientWidth={width}>
 	{#if !rows.length}
-		<div class="flex h-24 items-center justify-center rounded-lg border border-dashed border-line font-mono text-xs text-faint">not enough data yet</div>
+		<div class="flex h-24 items-center justify-center rounded-lg border border-dashed border-line text-xs text-faint">not enough data yet</div>
 	{:else}
 		<svg {width} {height} class="block w-full max-w-full" role="img" aria-label="quantiles" onpointerleave={() => (hover = null)}>
 			{#each visibleTicks as t (t)}
 				<line x1={sx(t)} x2={sx(t)} y1={0} y2={rows.length * RH} stroke="var(--viz-grid)" />
-				<text x={sx(t)} y={rows.length * RH + 15} text-anchor="middle" class="fill-faint font-mono text-[10px]">{format(t)}</text>
+				<text x={sx(t)} y={rows.length * RH + 15} text-anchor="middle" class="fill-faint text-[11px] tabular-nums">{format(t)}</text>
 			{/each}
 			{#each rows as r, i (r.key)}
 				{@const y = i * RH + RH / 2}
-				<text x={L - 6} y={y} dy="0.32em" text-anchor="end" class="fill-muted font-mono text-[10px]">{r.label}{r.sub ? ` · ${r.sub}` : ''}</text>
+				<text x={L - 6} y={y} dy="0.32em" text-anchor="end" class="fill-muted text-[11px] tabular-nums">{r.label}{r.sub ? ` · ${r.sub}` : ''}</text>
 				<line x1={sx(r.q[0])} x2={sx(r.q[4])} y1={y} y2={y} stroke={r.color} stroke-width="2" opacity="0.6" />
 				<rect x={sx(r.q[1])} y={y - 5} width={Math.max(2, sx(r.q[3]) - sx(r.q[1]))} height="10" rx="3" fill={r.color} />
 				<line x1={sx(r.q[2])} x2={sx(r.q[2])} y1={y - 8} y2={y + 8} stroke="var(--ink)" stroke-width="2" />
@@ -74,13 +74,13 @@
 		{#if hover}
 			{@const r = rows.find((x) => x.key === hover)}
 			{#if r}
-				<div class="mt-1.5 rounded-md border border-line bg-sunken px-2.5 py-1.5 font-mono text-[11px]">
+				<div class="mt-1.5 rounded-md border border-line bg-sunken px-2.5 py-1.5 text-[11px] tabular-nums">
 					<span class="text-muted">{r.label}{r.sub ? ` · ${r.sub}` : ''} (n={r.n}):</span>
 					<span class="text-ink"> median {format(r.q[2])}</span>
 					<span class="text-faint"> · IQR {format(r.q[1])}–{format(r.q[3])} · p10–p90 {format(r.q[0])}–{format(r.q[4])}</span>
 				</div>
 			{/if}
 		{/if}
-		<p class="mt-1 font-mono text-[10px] text-faint">{caption ?? `thin line p10–p90 · bar p25–p75 · tick = median · ${scale} scale (tap row for exact numbers)`}</p>
+		<p class="mt-1 text-[11px] tabular-nums text-faint">{caption ?? `thin line p10–p90 · bar p25–p75 · tick = median · ${scale} scale (tap row for exact numbers)`}</p>
 	{/if}
 </div>

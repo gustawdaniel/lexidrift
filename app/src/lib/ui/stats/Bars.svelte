@@ -48,7 +48,7 @@
 
 <div class="w-full min-w-0" bind:clientWidth={width}>
 	<!-- Pasek skali i aktywnego słupka (działa na dotyku bez hover) -->
-	<div class="mb-1.5 flex min-h-4 flex-wrap items-center justify-between gap-x-2 gap-y-0.5 font-mono text-[10px] text-faint">
+	<div class="mb-1.5 flex min-h-4 flex-wrap items-center justify-between gap-x-2 gap-y-0.5 text-[11px] tabular-nums text-faint">
 		{#if picked}
 			<span class="text-ink">
 				<span class="text-muted">{picked.label}:</span>
@@ -86,7 +86,7 @@
 					<div class="h-px w-full bg-line"></div>
 				{:else}
 					{#if displayValues && it.value !== null && it.value > 0}
-						<span class="pointer-events-none absolute -top-0.5 left-1/2 -translate-x-1/2 font-mono text-[9px] leading-none {isSelected ? 'font-semibold text-ink' : 'text-faint'}">
+						<span class="pointer-events-none absolute -top-0.5 left-1/2 -translate-x-1/2 text-[9px] leading-none {isSelected ? 'font-semibold text-ink' : 'text-faint'}">
 							{format(it.value)}
 						</span>
 					{/if}
@@ -104,7 +104,7 @@
 			</button>
 		{/each}
 	</div>
-	<div class="mt-1 flex gap-[2px] font-mono text-[10px] text-faint">
+	<div class="mt-1 flex gap-[2px] text-[11px] tabular-nums text-faint">
 		{#each items as it, i (i)}
 			<div class="min-w-0 flex-1 truncate text-center {active === i ? 'text-ink' : ''}">{i % step === 0 ? it.label : ''}</div>
 		{/each}

@@ -46,10 +46,10 @@
 </script>
 
 <div class="relative w-full min-w-0 overflow-hidden" bind:clientWidth={width}>
-	<div class="mb-1 flex min-h-4 flex-wrap items-center justify-between gap-2 font-mono text-[11px]">
+	<div class="mb-1 flex min-h-4 flex-wrap items-center justify-between gap-2 text-[11px] tabular-nums">
 		{#if title}<span class="text-muted">{title}</span>{/if}
 		{#if picked}
-			<span class="ml-auto text-[10px] text-ink">{picked.label}: {format(picked.value)}{#if picked.note} <span class="text-faint">· {picked.note}</span>{/if}</span>
+			<span class="ml-auto text-[11px] text-ink">{picked.label}: {format(picked.value)}{#if picked.note} <span class="text-faint">· {picked.note}</span>{/if}</span>
 		{/if}
 	</div>
 	<svg {width} {height} class="block w-full max-w-full" role="img" aria-label={title ?? 'histogram'} onpointerleave={() => (hover = null)}>
@@ -68,7 +68,7 @@
 				onpointerdown={() => (hover = hover === i ? null : i)}
 			/>
 			{#if i % step === 0}
-				<text x={M.l + i * slot + slot / 2} y={height - 3} text-anchor="middle" class="fill-faint font-mono text-[9px]">{it.label}</text>
+				<text x={M.l + i * slot + slot / 2} y={height - 3} text-anchor="middle" class="fill-faint text-[9px]">{it.label}</text>
 			{/if}
 		{/each}
 	</svg>

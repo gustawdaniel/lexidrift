@@ -86,7 +86,7 @@
 <!-- Pasek trybów pod polem tekstowym (ukryty gdy dokowana klawiatura na mobile ma własny pasek u góry) -->
 {#if !docked}
 	<div class="flex flex-wrap items-center gap-1.5 text-[11px] text-faint">
-		<span class="font-mono uppercase tracking-wider">RU:</span>
+		<span class="">RU:</span>
 		{#each RU_KEYBOARD_MODES as m (m.id)}
 			<button
 				type="button"
@@ -233,7 +233,7 @@
 	>
 		<div class="mx-auto max-w-lg space-y-1.5">
 			<div class="flex items-center gap-1 px-0.5 text-[11px]">
-				<span class="font-mono text-faint uppercase">RU</span>
+				<span class="text-faint">RU</span>
 				{#each RU_KEYBOARD_MODES as m (m.id)}
 					<button
 						type="button"

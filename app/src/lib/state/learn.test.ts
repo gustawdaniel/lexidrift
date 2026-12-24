@@ -374,7 +374,51 @@ describe('mixed-up pairs', () => {
 		await l.finishLesson(3, 4);
 		expect(l.lesson).toBeNull();
 		expect(words(l)).toEqual(before);
-		expect(api).toHaveBeenLastCalledWith('/v2/exercise/contrast/done', { method: 'POST', body: { lang: 'es', words: ['para', 'por'], correct: 3, total: 4 } });
+		expect(api).toHaveBeenCalledWith('/v2/exercise/contrast/done', { method: 'POST', body: { lang: 'es', words: ['para', 'por'], correct: 3, total: 4 } });
+	});
+
+	const plan = (words: [string, string], status = 'due') => ({ lang: 'es', words, mistakes: 3, status });
+	async function withPlans(plans: object[], autoLeft = 3) {
+		server.items = Array.from({ length: 20 }, (_, i) => item(`w${i}`));
+		const l = await started();
+		const base = api.getMockImplementation()!;
+		api.mockImplementation(async (path: string, init?: { body?: { words?: string[] } }) => {
+			if (path === '/v2/contrasts') return { pairs: plans, wrong: 10, typed: { recent: 50, previous: 40 }, autoLeft };
+			if (path === '/v2/exercise/contrast') return { ...lesson, step: 0, words: init!.body!.words };
+			if (path === '/v2/exercise/contrast/done') return { ok: true };
+			return base(path, init as never);
+		});
+		await l.loadMixedUp();
+		return l;
+	}
+	const answerMany = async (l: Learn, n: number) => {
+		for (let i = 0; i < n; i++) {
+			await l.answer(l.queue[0], reply(true));
+			await idle(l);
+		}
+	};
+
+	it('a due pair enters the session on its own, within the daily allowance', async () => {
+		const l = await withPlans([plan(['a', 'b'], 'training'), plan(['c', 'd'])]);
+		await answerMany(l, 8);
+		expect(l.lesson?.words).toEqual(['c', 'd']);
+		const none = await withPlans([plan(['c', 'd'])], 0);
+		await answerMany(none, 14);
+		expect(none.lesson).toBeNull();
+	});
+
+	it('practising several pairs opens them one after another and then refreshes the plan', async () => {
+		const l = await withPlans([plan(['a', 'b']), plan(['c', 'd'])]);
+		await l.runLessons(l.duePairs);
+		expect(l.lesson?.words).toEqual(['a', 'b']);
+		expect(l.lessonRun).toEqual({ done: 0, total: 2 });
+		await l.finishLesson(4, 4);
+		expect(l.lesson?.words).toEqual(['c', 'd']);
+		api.mockClear();
+		await l.finishLesson(4, 4);
+		expect(l.lesson).toBeNull();
+		expect(l.lessonRun).toBeNull();
+		expect(calls('/v2/contrasts')).toHaveLength(1);
 	});
 
 	it('a failed lesson does not stop the session', async () => {

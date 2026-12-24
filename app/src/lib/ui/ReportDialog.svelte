@@ -82,7 +82,7 @@
 <!-- skróty karty (Enter = dalej, 1/2, Alt+R) nie mogą działać pod oknem -->
 <dialog
 	bind:this={dialog}
-	class="m-auto w-[min(32rem,calc(100vw-2rem))] rounded-xl border border-line bg-panel p-0 text-ink shadow-xl backdrop:bg-black/40"
+	class="m-auto w-[min(32rem,calc(100vw-2rem))] rounded-2xl border border-line bg-panel p-0 text-ink shadow-xl backdrop:bg-black/40"
 	onkeydown={(e) => {
 		e.stopPropagation();
 		if (e.key === 'Enter' && (e.metaKey || e.ctrlKey)) void send();
@@ -108,7 +108,7 @@
 				{#each CATEGORIES as [key, label] (key)}
 					<button
 						type="button"
-						class="rounded-full border px-2.5 py-1 text-xs {categories.includes(key) ? 'border-accent bg-accent-soft text-accent-ink' : 'border-line text-muted hover:border-accent/60'}"
+						class="btn h-8 {categories.includes(key) ? 'border-accent bg-accent-soft text-accent-ink' : 'border-line text-muted hover:border-accent/60'}"
 						aria-pressed={categories.includes(key)}
 						onclick={() => toggle(key)}>{label}</button
 					>
@@ -147,7 +147,7 @@
 			{/if}
 		</fieldset>
 
-		{#if error}<p class="rounded-md border border-bad/40 bg-bad-soft px-3 py-2 text-sm text-bad">Could not send: {error}</p>{/if}
+		{#if error}<p class="notice-bad">Could not send: {error}</p>{/if}
 
 		<div class="flex justify-end gap-2">
 			<button type="button" class="btn" onclick={() => dialog?.close()}>Cancel</button>

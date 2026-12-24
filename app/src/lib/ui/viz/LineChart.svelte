@@ -183,9 +183,9 @@
 </script>
 
 <div class="relative w-full min-w-0 overflow-hidden" bind:clientWidth={width}>
-	{#if yLabel}<p class="mb-1 font-mono text-[10px] text-faint">↑ {yLabel}</p>{/if}
+	{#if yLabel}<p class="mb-1 text-[11px] tabular-nums text-faint">↑ {yLabel}</p>{/if}
 	{#if visible.length >= 2}
-		<div class="mb-2 flex flex-wrap gap-x-3 gap-y-1 font-mono text-[11px] text-muted">
+		<div class="mb-2 flex flex-wrap gap-x-3 gap-y-1 text-[11px] tabular-nums text-muted">
 			{#each visible as s (s.key)}
 				<span class="inline-flex items-center gap-1.5">
 					{#if lines}<span class="inline-block h-[2px] w-3.5 rounded" style="background:{s.color}"></span>{:else}<span class="inline-block h-2 w-2 rounded-full" style="background:{s.color}"></span>{/if}
@@ -195,7 +195,7 @@
 		</div>
 	{/if}
 	{#if !all.length}
-		<div class="flex items-center justify-center rounded-lg border border-dashed border-line font-mono text-xs text-faint" style="height:{height}px">{empty}</div>
+		<div class="flex items-center justify-center rounded-lg border border-dashed border-line text-xs text-faint" style="height:{height}px">{empty}</div>
 	{:else}
 		<svg
 			{width}
@@ -210,19 +210,19 @@
 			<!-- siatka i osie -->
 			{#each yt as v (v)}
 				<line x1={M.l} x2={M.l + W} y1={sy(v)} y2={sy(v)} stroke="var(--viz-grid)" stroke-width="1" />
-				<text x={M.l - 6} y={sy(v)} dy="0.32em" text-anchor="end" class="fill-faint font-mono text-[10px]">{yFormat(v)}</text>
+				<text x={M.l - 6} y={sy(v)} dy="0.32em" text-anchor="end" class="fill-faint text-[11px] tabular-nums">{yFormat(v)}</text>
 			{/each}
 			{#each xt as v (v)}
-				<text x={sx(v)} y={M.t + H + 14} text-anchor="middle" class="fill-faint font-mono text-[10px]">{xFormat(v)}</text>
+				<text x={sx(v)} y={M.t + H + 14} text-anchor="middle" class="fill-faint text-[11px] tabular-nums">{xFormat(v)}</text>
 			{/each}
 			<line x1={M.l} x2={M.l + W} y1={M.t + H} y2={M.t + H} stroke="var(--viz-axis)" stroke-width="1" />
-			{#if xLabel}<text x={M.l + W / 2} y={height - 4} text-anchor="middle" class="fill-faint font-mono text-[10px]">{xLabel}</text>{/if}
+			{#if xLabel}<text x={M.l + W / 2} y={height - 4} text-anchor="middle" class="fill-faint text-[11px] tabular-nums">{xLabel}</text>{/if}
 
 			{#if ref?.type === 'diagonal'}
 				<line x1={sx(Math.max(xd[0], yd[0]))} y1={sy(Math.max(xd[0], yd[0]))} x2={sx(Math.min(xd[1], yd[1]))} y2={sy(Math.min(xd[1], yd[1]))} stroke="var(--viz-axis)" stroke-dasharray="4 4" />
 			{:else if ref?.type === 'y'}
 				<line x1={M.l} x2={M.l + W} y1={sy(ref.value)} y2={sy(ref.value)} stroke="var(--viz-axis)" stroke-width="1.5" stroke-dasharray={ref.value === 0 ? undefined : '4 4'} />
-				{#if ref.label}<text x={M.l + 4} y={sy(ref.value) - 4} class="fill-faint font-mono text-[10px]">{ref.label}</text>{/if}
+				{#if ref.label}<text x={M.l + 4} y={sy(ref.value) - 4} class="fill-faint text-[11px] tabular-nums">{ref.label}</text>{/if}
 			{/if}
 
 			{#each visible as s (s.key)}
@@ -244,7 +244,7 @@
 
 			{#each endLabels as l (l.s.key)}
 				<line x1={l.x + 4} x2={l.x + 10} y1={l.y} y2={l.y} stroke={l.s.color} stroke-width="2" />
-				<text x={l.x + 13} y={l.y} dy="0.32em" class="fill-muted font-mono text-[10px]">{l.s.label}</text>
+				<text x={l.x + 13} y={l.y} dy="0.32em" class="fill-muted text-[11px] tabular-nums">{l.s.label}</text>
 			{/each}
 
 			{#if hover}
@@ -257,7 +257,7 @@
 		{#if hover && hover.rows.length}
 			{@const tipLeft = hover.px > width * 0.55 ? Math.max(4, hover.px - 176) : Math.min(Math.max(4, width - 176), hover.px + 12)}
 			<div
-				class="pointer-events-none absolute z-10 w-42 max-w-[calc(100%-8px)] rounded-md border border-line bg-panel px-2.5 py-1.5 font-mono text-[11px] shadow-lg"
+				class="pointer-events-none absolute z-10 w-42 max-w-[calc(100%-8px)] rounded-lg border border-line bg-panel px-2.5 py-1.5 text-[11px] tabular-nums shadow-lg"
 				style="top:{Math.max(0, Math.min(height - 56, hover.py - 10)) + (visible.length >= 2 ? 24 : 0) + (yLabel ? 16 : 0)}px;left:{tipLeft}px"
 			>
 				<div class="mb-1 text-faint">{xFormat(hover.x)}</div>

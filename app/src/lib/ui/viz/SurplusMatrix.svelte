@@ -24,7 +24,7 @@
 
 <!-- svelte-ignore a11y_no_noninteractive_tabindex -->
 <div class="table-scroll" tabindex="0" role="region" aria-label="Surplus matrix">
-	<table class="w-full border-separate border-spacing-[2px] font-mono text-[11px]">
+	<table class="w-full border-separate border-spacing-[2px] text-[11px] tabular-nums">
 		<thead>
 			<tr>
 				<th class="sticky left-0 z-10 bg-panel"></th>
@@ -51,5 +51,5 @@
 			{/each}
 		</tbody>
 	</table>
-	<p class="mt-1 font-mono text-[10px] text-faint">cell = actual − predicted accuracy in percentage points · blue = better than FSRS expected, red = worse · faded = few answers</p>
+	<p class="mt-1 text-[11px] tabular-nums text-faint">cell = actual − predicted accuracy in percentage points · blue = better than FSRS expected, red = worse · faded = few answers</p>
 </div>

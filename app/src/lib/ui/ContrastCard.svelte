@@ -11,6 +11,12 @@
 	let picked = $state<string | null>(null);
 	let correct = $state(0);
 
+	// od drugiego testu reguła jest schowana: przypominanie sobie uczy, czytanie nie. Po błędzie pokazuje się sama.
+	let ruleShown = $state(false);
+	const ruleOpen = $derived(ruleShown || lesson.step === 0);
+	const DAYS = [1, 3, 7, 21];
+	const verdict = $derived(correct === lesson.items.length ? (lesson.step >= 3 ? 'All correct. This pair is done.' : `All correct. Next test in ${DAYS[lesson.step]} ${lesson.step === 0 ? 'day' : 'days'}.`) : 'You will see this pair again tomorrow.');
+
 	const item = $derived(lesson.items[index]);
 	const last = $derived(index === lesson.items.length - 1);
 	const same = (a: string, b: string) => a.toLowerCase() === b.toLowerCase();
@@ -20,6 +26,7 @@
 		if (picked !== null) return;
 		picked = word;
 		if (same(word, item.answer)) correct++;
+		else ruleShown = true;
 	}
 
 	function next() {
@@ -43,7 +50,7 @@
 
 <article class="space-y-5">
 	<div class="flex items-center justify-between gap-2">
-		<p class="text-sm text-muted">You mix these two up</p>
+		<p class="text-sm text-muted">{lesson.step === 0 ? 'You mix these two up' : `Test ${lesson.step + 1} of 4`}</p>
 		<LangBadge lang={lesson.lang} />
 	</div>
 	<div class="space-y-2">
@@ -53,7 +60,11 @@
 				<span class="inline-flex items-center gap-1.5">{word}<Speak lang={lesson.lang} text={word} /></span>
 			{/each}
 		</h2>
-		<p class="max-w-prose leading-relaxed text-muted">{lesson.rule}</p>
+		{#if ruleOpen}
+			<p class="max-w-prose leading-relaxed text-muted">{lesson.rule}</p>
+		{:else}
+			<button type="button" class="btn-quiet -ml-2.5" onclick={() => (ruleShown = true)}>Show the rule</button>
+		{/if}
 	</div>
 
 	<div class="space-y-4 rounded-xl bg-sunken p-4 sm:p-5">
@@ -79,12 +90,12 @@
 			{/each}
 		</div>
 		<p class="min-h-5 text-sm font-medium {right ? 'text-ok' : 'text-bad'}" role="status">
-			{#if picked !== null}{right ? 'Correct' : `Here it has to be “${item.answer}”`}{/if}
+			{#if picked !== null}{right ? 'Correct.' : `Here it has to be “${item.answer}”.`}{#if last}<span class="font-normal text-muted"> {verdict}</span>{/if}{/if}
 		</p>
 	</div>
 
 	<div class="flex items-center justify-between gap-2">
-		<button type="button" class="btn-quiet" onclick={() => onfinish(correct, index)}>Skip lesson</button>
+		<button type="button" class="btn-quiet" onclick={() => onfinish(0, 0)}>Skip for now</button>
 		<button type="button" class="btn-primary h-11 px-6" onclick={next} disabled={picked === null}>{last ? 'Done' : 'Next'}<Kbd k="⏎" /></button>
 	</div>
 </article>

@@ -46,11 +46,8 @@
 		}
 	}
 
-	// koniec na dziś: lista par, które warto rozróżnić
-	const finished = $derived(!entry && !learn.loading && !learn.error);
-	$effect(() => {
-		if (finished) void learn.loadMixedUp();
-	});
+	// plan mylonych par: testy wchodzą między karty, lista jest na końcu sesji
+	$effect(() => void learn.loadMixedUp());
 
 	// błąd zapisu pokazuje sama karta (zostaje na ekranie, można ponowić)
 	function answered(e: Entry, p: AnswerPayload) {
@@ -60,6 +57,8 @@
 
 <svelte:head><title>Learn · lexidrift</title></svelte:head>
 
+<!-- jedna kolumna: na ekranie nauki liczy się tylko karta -->
+<div class="mx-auto max-w-2xl">
 <!-- nad kartą tylko jeden wąski pasek postępu (albo drill), żeby karta mieściła się nad klawiaturą -->
 {#if learn.practiceCount > 0}
 	{@const dp = learn.practiceProgress}
@@ -91,7 +90,7 @@
 {/if}
 
 {#if saveError}
-	<p class="mb-3 rounded-md border border-bad/40 bg-bad-soft px-3 py-2 text-sm text-bad">Could not save: {saveError}</p>
+	<p class="mb-3 notice-bad">Could not save: {saveError}</p>
 {/if}
 
 {#if learn.error}
@@ -148,29 +147,24 @@
 		</div>
 		<div class="flex flex-wrap gap-2">
 			{#if learn.postponed}
-				<button class="btn-primary h-11 px-5" onclick={() => learn.reviewMore(20)}>Review {Math.min(20, learn.postponed)} more</button>
+				<button class="btn h-11 px-5" onclick={() => learn.reviewMore(20)}>Review {Math.min(20, learn.postponed)} more</button>
 			{/if}
-			<button class="{learn.postponed ? 'btn' : 'btn-primary'} h-11 px-5" onclick={() => learn.practice('today')}>Drill today's weak words</button>
+			<button class="btn h-11 px-5" onclick={() => learn.practice('today')}>Drill today's weak words</button>
 			{#if learn.focusLang}
 				<button class="btn h-11 px-5" onclick={() => learn.setFocusLang(null)}>Show all languages</button>
 			{/if}
 		</div>
-		{#if learn.lessonError}
-			<p class="rounded-lg border border-bad/40 bg-bad-soft px-3 py-2 text-sm text-bad">Lesson failed: {learn.lessonError}</p>
-		{/if}
-		{#if learn.mixedUp.length}
+		{#if learn.lessonError}<p class="notice-bad">{learn.lessonError}</p>{/if}
+		{#if learn.duePairs.length}
+			{@const run = learn.duePairs.slice(0, 5)}
 			<div class="space-y-3 border-t border-line pt-6">
 				<div>
 					<h2 class="font-semibold">Words you mix up</h2>
-					<p class="text-sm text-muted">A one-minute lesson shows both side by side.</p>
+					<p class="mt-1 text-muted">{run.map((p) => p.words.join(' / ')).join(', ')}</p>
 				</div>
 				<div class="flex flex-wrap gap-2">
-					{#each learn.mixedUp.slice(0, 8) as pair (pair.lang + pair.words.join())}
-						<button class="btn" onclick={() => learn.openLesson(pair)} disabled={learn.lessonLoading !== null} title="{LANG_NAME[pair.lang]}: mixed up {pair.mistakes} times">
-							<LangBadge lang={pair.lang} label={false} />
-							{learn.lessonLoading === pair.words.join('/') ? 'Preparing…' : pair.words.join(' / ')}
-						</button>
-					{/each}
+					<button class="btn-primary h-11 px-5" onclick={() => learn.runLessons(run)} disabled={learn.lessonLoading !== null}>{learn.lessonLoading ? 'Preparing…' : `Practise ${run.length === 1 ? 'this pair' : `these ${run.length}`}`}</button>
+					<a href="/words/mix-ups" class="btn h-11 px-5">See all mix-ups</a>
 				</div>
 			</div>
 		{/if}
@@ -205,3 +199,4 @@
 		</p>
 	{/if}
 {/if}
+</div>

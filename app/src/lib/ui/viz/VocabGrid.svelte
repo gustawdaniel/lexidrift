@@ -29,7 +29,7 @@
 <div class="relative">
 	<svg viewBox="0 0 {width} {height}" class="h-auto w-full" role="img" aria-label="Vocabulary map by frequency rank">
 		{#each blocks as block, b (b)}
-			<text x="0" y={b * blockH + 10} class="fill-faint font-mono text-[8px]">{b * perBlock + 1}–{b * perBlock + block.length}</text>
+			<text x="0" y={b * blockH + 10} class="fill-faint text-[8px]">{b * perBlock + 1}–{b * perBlock + block.length}</text>
 			{#each block as c, i (c.rank)}
 				{@const col = Math.floor(i / perColumn)}
 				{@const row = i % perColumn}
@@ -51,5 +51,5 @@
 			{/each}
 		{/each}
 	</svg>
-	<p class="mt-1 h-4 font-mono text-[11px] text-muted">{hover ? hover.detail : 'hover a square to see the word · click a started word for its learning history, a new one for its definition'}</p>
+	<p class="mt-1 h-4 text-[11px] tabular-nums text-muted">{hover ? hover.detail : 'hover a square to see the word · click a started word for its learning history, a new one for its definition'}</p>
 </div>

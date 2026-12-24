@@ -1,7 +1,7 @@
 // Wspólny stan zakładek statystyk: log ładowany raz, filtry języków i okresu.
 import { api, errorMessage } from '#lib/state/api.js';
 import type { Lang } from '#lib/langs.js';
-import { decodeLog, type Answer, type Log, type LogResponse } from './log.js';
+import { decodeLog, type Answer, type CardRow, type Log, type LogResponse } from './log.js';
 
 // Kolejność serii = kolejność slotów palety (sprawdzona walidatorem: sąsiednie pary rozróżnialne też przy daltonizmie).
 export const VIZ_ORDER: Lang[] = ['en', 'es', 'ru', 'de', 'pl'];
@@ -13,7 +13,7 @@ export const PERIODS: { value: Period; label: string }[] = [
 	{ value: '7', label: '7 days' },
 	{ value: '30', label: '30 days' },
 	{ value: '90', label: '90 days' },
-	{ value: 'all', label: 'all time' }
+	{ value: 'all', label: 'All time' }
 ];
 
 class StatsState {
@@ -51,6 +51,12 @@ class StatsState {
 
 	get since(): number {
 		return this.period === 'all' ? 0 : Date.now() - Number(this.period) * 86_400_000;
+	}
+
+	// karty po filtrze języka (stan na teraz, więc okres ich nie dotyczy)
+	get cards(): CardRow[] {
+		const active = new Set(this.activeLangs);
+		return (this.log?.cards ?? []).filter((c) => active.has(c.lang));
 	}
 
 	// odpowiedzi po filtrach

@@ -1,7 +1,13 @@
 <script lang="ts">
-	import { LANG_FLAG, statsWordUrl, wordUrl, type Lang } from '#lib/langs.js';
+	import LangBadge from '#lib/ui/LangBadge.svelte';
+	import { statsWordUrl, type Lang } from '#lib/langs.js';
 	import { binOf, calib, days, groupBy, makeBins, num, pc, pp, signed, sortRows, wilson, type Answer, type Calib } from '#lib/stats/log.js';
 	import { stats, vizColor } from '#lib/stats/state.svelte.js';
+	import Bars from '#lib/ui/stats/Bars.svelte';
+	import More from '#lib/ui/stats/More.svelte';
+	import WithLog from '#lib/ui/stats/WithLog.svelte';
+	import Experiments from '#lib/ui/stats/sections/Experiments.svelte';
+	import ForgettingLaw from '#lib/ui/stats/sections/ForgettingLaw.svelte';
 	import Panel from '#lib/ui/stats/Panel.svelte';
 	import LineChart, { type Series } from '#lib/ui/viz/LineChart.svelte';
 	import DivBars, { type DivRow } from '#lib/ui/viz/DivBars.svelte';
@@ -12,7 +18,7 @@
 	const rows = $derived(stats.answers.filter((a) => a.committed && a.R !== null));
 	const langs = $derived(stats.activeLangs.filter((l) => rows.some((a) => a.lang === l)));
 	const byLang = $derived(groupBy(rows, (a) => a.lang));
-	const label = (l: string) => `${LANG_FLAG[l as Lang] ?? ''} ${l}`;
+	const label = (l: string) => l.toUpperCase();
 
 	function verdict(c: Calib): { text: string; cls: string } {
 		if (c.n < 20 || c.z === null) return { text: 'too few reviews', cls: 'text-faint' };
@@ -128,73 +134,61 @@
 	const misses = $derived(rows.filter((a) => !a.ok).sort((a, b) => b.R! - a.R!).slice(0, 10));
 	const when = (t: number) => new Date(t).toLocaleDateString(undefined, { month: 'short', day: 'numeric' });
 	const dateFmt = (t: number) => new Date(t).toLocaleDateString(undefined, { month: 'short', day: 'numeric' });
+
+	const ratings = $derived(['Again', 'Hard', 'Good', 'Easy'].map((label, i) => ({ label, value: stats.answers.filter((a) => a.committed && a.rating === i + 1).length })));
+	const overall = $derived.by(() => {
+		const c = calib(rows);
+		if (!c.n) return null;
+		const gap = `${Math.abs(c.surplusRate! * 100).toFixed(1)} points ${c.surplusRate! < 0 ? 'less' : 'more'} often than predicted (${pc(c.rate)} against ${pc(c.meanP)}, n = ${c.n})`;
+		return Math.abs(c.z ?? 0) < 2 ? `Yes, within chance. You recall words ${gap}.` : `Not quite. You recall words ${gap}.`;
+	});
 </script>
 
-<svelte:head><title>Expectation vs reality · stats · lexidrift</title></svelte:head>
-
-<p class="mb-4 text-sm text-muted">
-	Before every review FSRS predicts your chance of recalling the word (R). Here each first-try review is scored against that prediction:
-	<span class="font-mono">actual − predicted</span>. Positive = your memory is better than the model thinks (FSRS could space you out more); negative = it forgets faster than planned.
-	<span class="font-mono text-faint">n={rows.length} reviews with a prediction</span>
-</p>
-
-{#if !rows.length}
-	<div class="rounded-xl border border-dashed border-line p-8 text-center font-mono text-xs text-faint">
-		No reviews with a prediction yet. They appear from the second day a word is reviewed (new words have no R).
-	</div>
-{:else}
-	<div class="space-y-4">
-		<Panel title="per language" hint="expected = Σ predicted R, actual = words recalled. z = (actual − expected)/σ: |z|<2 is within chance. Brier: 0 perfect, 0.25 = coin flip. Lower log-loss = better predictions.">
+<WithLog>
+	{#if !rows.length}
+		<div class="card p-8 text-muted">No predictions to check yet. They start on the second day a word is reviewed.</div>
+	{:else}
+		<div class="space-y-4">
+			<Panel title="Does the scheduler predict you correctly?" finding={overall} sub="Words it expected you to recall against words you did." method="expected = Σ predicted R, actual = words recalled. z = (actual − expected)/σ: |z|<2 is within chance. Brier: 0 perfect, 0.25 = coin flip. Lower log-loss = better predictions.">
 			<!-- svelte-ignore a11y_no_noninteractive_tabindex -->
 			<div class="table-scroll" tabindex="0" role="region" aria-label="Calibration per language">
-				<table class="w-full border-collapse font-mono text-xs whitespace-nowrap">
-					<thead class="text-faint">
+				<table class="data-table">
+					<thead>
 						<tr>
-							<th class="sticky left-0 z-10 bg-panel py-1.5 pr-3 text-left" aria-sort={calSort === 'name' ? (calAsc ? 'ascending' : 'descending') : 'none'}><button class="cursor-pointer hover:text-ink" onclick={() => sortCal('name')}>lang{calArrow('name')}</button></th>
+							<th class="sticky left-0 z-10 bg-panel text-left" aria-sort={calSort === 'name' ? (calAsc ? 'ascending' : 'descending') : 'none'}><button onclick={() => sortCal('name')}>lang{calArrow('name')}</button></th>
 							{#each [['n', 'n'], ['expected', 'expected'], ['observed', 'actual'], ['surplus', 'surplus'], ['meanP', 'predicted'], ['rate', 'actual %'], ['surplusRate', 'Δ'], ['z', 'z'], ['brier', 'Brier'], ['logLoss', 'log-loss']] as [k, lbl] (k)}
-								<th class="px-2 py-1.5 text-right" aria-sort={calSort === k ? (calAsc ? 'ascending' : 'descending') : 'none'}><button class="cursor-pointer hover:text-ink" onclick={() => sortCal(k)}>{lbl}{calArrow(k)}</button></th>
+								<th aria-sort={calSort === k ? (calAsc ? 'ascending' : 'descending') : 'none'}><button onclick={() => sortCal(k)}>{lbl}{calArrow(k)}</button></th>
 							{/each}
-							<th class="py-1.5 pl-3 text-left">verdict</th>
+							<th class="text-left">verdict</th>
 						</tr>
 					</thead>
 					<tbody>
 						{#each table as { key, name, c } (key)}
 							{@const v = verdict(c)}
-							<tr class="border-t border-line-soft {key === 'all' ? 'font-semibold' : ''}">
-								<td class="sticky left-0 z-10 bg-panel py-1.5 pr-3">{#if key !== 'all'}<span class="mr-1 inline-block h-2 w-2 rounded-full" style="background:{vizColor(key)}"></span>{/if}{name}</td>
-								<td class="px-2 py-1.5 text-right">{c.n}</td>
-								<td class="px-2 py-1.5 text-right">{num(c.expected)}</td>
-								<td class="px-2 py-1.5 text-right">{c.observed}</td>
-								<td class="px-2 py-1.5 text-right">{signed(c.surplus)}</td>
-								<td class="px-2 py-1.5 text-right">{pc(c.meanP, 1)}</td>
-								<td class="px-2 py-1.5 text-right">{pc(c.rate, 1)}</td>
-								<td class="px-2 py-1.5 text-right text-ink">{pp(c.surplusRate)}</td>
-								<td class="px-2 py-1.5 text-right">{signed(c.z, 2)}</td>
-								<td class="px-2 py-1.5 text-right">{num(c.brier, 3)}</td>
-								<td class="px-2 py-1.5 text-right">{num(c.logLoss, 3)}</td>
-								<td class="py-1.5 pl-3 {v.cls}">{v.text}</td>
+							<tr class="{key === 'all' ? 'font-semibold' : ''}">
+								<td class="sticky left-0 z-10 bg-panel text-left">{#if key !== 'all'}<span class="mr-1 inline-block h-2 w-2 rounded-full" style="background:{vizColor(key)}"></span>{/if}{name}</td>
+								<td>{c.n}</td>
+								<td>{num(c.expected)}</td>
+								<td>{c.observed}</td>
+								<td>{signed(c.surplus)}</td>
+								<td>{pc(c.meanP, 1)}</td>
+								<td>{pc(c.rate, 1)}</td>
+								<td class="text-ink">{pp(c.surplusRate)}</td>
+								<td>{signed(c.z, 2)}</td>
+								<td>{num(c.brier, 3)}</td>
+								<td>{num(c.logLoss, 3)}</td>
+								<td class="{v.cls}">{v.text}</td>
 							</tr>
 						{/each}
 					</tbody>
 				</table>
 			</div>
 		</Panel>
-
-		<Panel
-			title="better or worse than expected"
-			hint="actual − predicted accuracy, percentage points, with 95% interval. If the whiskers cross zero, the difference may be luck."
-			guide={{
-				why: 'Tests whether FSRS is well-calibrated for each of your languages individually.',
-				read: 'Bars right of zero (blue) = you remember better than FSRS expected; left (red) = you forget faster. Whiskers crossing 0 = statistically indistinguishable from model.',
-				action: 'A strongly negative language needs slower intake or better mnemonics (or different explainVia) before intervals can grow.'
-			}}
-		>
-			<DivBars rows={div} format={(v) => pp(v)} />
-		</Panel>
-
-		<Panel
-			title="reliability diagram"
-			hint="each dot = reviews grouped by predicted R; x = mean prediction, y = how often you actually recalled (95% CI). On the dashed diagonal = perfectly calibrated. Above = better than predicted."
+			<ForgettingLaw />
+			<Panel
+			title="Can you trust the predicted probability?"
+			sub="On the diagonal the prediction is exact. Above it you do better than predicted."
+			method="each dot = reviews grouped by predicted R; x = mean prediction, y = how often you actually recalled (95% CI). On the dashed diagonal = perfectly calibrated. Above = better than predicted."
 			guide={{
 				why: 'Standard ML calibration plot — checks whether FSRS predicted probabilities match empirical frequencies.',
 				read: 'Dots on the 45° diagonal = perfect calibration; below = model is overconfident; above = model is underconfident.',
@@ -203,23 +197,44 @@
 		>
 			<LineChart series={reliability} kind="points" xDomain={[0.3, 1]} yDomain={[0, 1]} xFormat={(v) => pc(v)} yFormat={(v) => pc(v)} ref={{ type: 'diagonal' }} xLabel="predicted recall (R before the question)" yLabel="actual recall" height={300} />
 		</Panel>
-
-		<Panel title="surplus by prediction level" hint="where exactly the model is off: e.g. red at 90–95% means words FSRS was confident about slipped away more often than it thought">
+			<Panel
+			title="Where do you beat or miss the prediction?"
+			sub="Actual minus predicted recall, with 95% intervals. Whiskers over zero may be luck."
+			method="actual − predicted accuracy, percentage points, with 95% interval. If the whiskers cross zero, the difference may be luck."
+			guide={{
+				why: 'Tests whether FSRS is well-calibrated for each of your languages individually.',
+				read: 'Bars right of zero (blue) = you remember better than FSRS expected; left (red) = you forget faster. Whiskers crossing 0 = statistically indistinguishable from model.',
+				action: 'A strongly negative language needs slower intake or better mnemonics (or different explainVia) before intervals can grow.'
+			}}
+		>
+			<DivBars rows={div} format={(v) => pp(v)} />
+		</Panel>
+			<Experiments />
+			<More count={8}>
+				<Panel
+					title="What grades does the scheduler get?"
+					sub="Each scheduled answer gets a grade from correctness, hints and speed."
+					guide={{
+						why: 'These grades set your next intervals.',
+						read: 'A healthy mix is mostly Good, some Easy and less than 15% Again.',
+						action: 'If Again is above 20%, take fewer new words. Many Hard with good accuracy usually means slow typing, not weak memory.'
+					}}
+				>
+					<Bars items={ratings} format={(v) => String(v)} height={120} />
+				</Panel>
+				<Panel title="At which confidence is it wrong?" sub="Words recalled above or below expectation, by predicted chance." method="where exactly the model is off: e.g. red at 90–95% means words FSRS was confident about slipped away more often than it thought">
 			<SurplusMatrix rows={langs} columns={byR.columns} cells={byR.cells} rowLabel={label} />
 		</Panel>
-
-		<div class="grid gap-4 lg:grid-cols-2">
-			<Panel title="surplus by memory stability" hint="S before the review">
+				<Panel title="Is it wrong for young or old memories?" sub="The same difference, by how long the memory was expected to last." method="S before the review">
 				<SurplusMatrix rows={langs} columns={byS.columns} cells={byS.cells} rowLabel={label} />
 			</Panel>
-			<Panel title="surplus by time since last review" hint="elapsed days">
+				<Panel title="Is it wrong after short or long breaks?" sub="The same difference, by days since the last review." method="elapsed days">
 				<SurplusMatrix rows={langs} columns={byElapsed.columns} cells={byElapsed.cells} rowLabel={label} />
 			</Panel>
-		</div>
-
-		<Panel
-			title="cumulative surplus over time"
-			hint="running Σ(recalled − R). A line climbing steadily = consistently beating the model; the shaded band is ±2σ of pure chance (shown when ≤2 languages are visible)."
+				<Panel
+			title="Is the difference growing?"
+			sub="Running total of words recalled above expectation."
+			method="running Σ(recalled − R). A line climbing steadily = consistently beating the model; the shaded band is ±2σ of pure chance (shown when ≤2 languages are visible)."
 			guide={{
 				why: 'Sequential hypothesis test over time — spots systematic drift or sudden regime changes (fatigue, new rules, better sleep).',
 				read: 'Inside the ±2σ cone = normal random fluctuation. Breaking cleanly outside the cone means a real, non-random shift.',
@@ -228,36 +243,36 @@
 		>
 			<LineChart series={cumulative} kind="line" xScale="time" xFormat={dateFmt} yFormat={(v) => signed(v)} ref={{ type: 'y', value: 0 }} yLabel="words above expectation" height={260} />
 		</Panel>
-
-		<Panel title="by question type" hint="all visible languages pooled">
+				<Panel title="Which exercise is harder than predicted?" sub="All visible languages together." method="all visible languages pooled">
 			<DivBars rows={byMode} format={(v) => pp(v)} />
 		</Panel>
-
-		<div class="grid gap-4 lg:grid-cols-2">
-			<Panel title="beat the odds" hint="recalled although FSRS gave the lowest chance">
+				<div class="grid gap-4 lg:grid-cols-2">
+				<Panel title="Remembered against the odds" sub="Recalled although the predicted chance was lowest." method="recalled although FSRS gave the lowest chance">
 				<!-- svelte-ignore a11y_no_noninteractive_tabindex -->
 				<div class="table-scroll" tabindex="0" role="region" aria-label="Beat the odds">
-					<table class="w-full border-collapse font-mono text-xs whitespace-nowrap">
+					<table class="data-table">
 						<tbody>
 							{#each beatOdds as a, i (i)}
-								<tr class="border-t border-line-soft"><td class="py-1.5 pr-2"><a href={statsWordUrl(a.lang, a.word)} class="hover:text-accent hover:underline" title="Your learning history of this word">{LANG_FLAG[a.lang]} {a.word}</a></td><td class="px-2 py-1.5 text-right text-ok">R {pc(a.R)}</td><td class="px-2 py-1.5 text-right text-faint">{days(a.elapsed)} gap</td><td class="py-1.5 pl-2 text-right text-faint">{when(a.t)}</td></tr>
-							{:else}<tr><td class="py-2 text-faint">—</td></tr>{/each}
+								<tr><td><a href={statsWordUrl(a.lang, a.word)} class="hover:text-accent hover:underline" title="Your learning history of this word"><LangBadge lang={a.lang as Lang} label={false} /> {a.word}</a></td><td class="text-ok">R {pc(a.R)}</td><td class="text-faint">{days(a.elapsed)} gap</td><td class="text-faint">{when(a.t)}</td></tr>
+							{:else}<tr><td class="text-faint">—</td></tr>{/each}
 						</tbody>
 					</table>
 				</div>
 			</Panel>
-			<Panel title="unexpected misses" hint="forgotten although FSRS was most confident">
+				<Panel title="Forgotten unexpectedly" sub="Missed although the predicted chance was highest." method="forgotten although FSRS was most confident">
 				<!-- svelte-ignore a11y_no_noninteractive_tabindex -->
 				<div class="table-scroll" tabindex="0" role="region" aria-label="Unexpected misses">
-					<table class="w-full border-collapse font-mono text-xs whitespace-nowrap">
+					<table class="data-table">
 						<tbody>
 							{#each misses as a, i (i)}
-								<tr class="border-t border-line-soft"><td class="py-1.5 pr-2"><a href={statsWordUrl(a.lang, a.word)} class="hover:text-accent hover:underline" title="Your learning history of this word">{LANG_FLAG[a.lang]} {a.word}</a></td><td class="px-2 py-1.5 text-right text-bad">R {pc(a.R)}</td><td class="px-2 py-1.5 text-right text-faint">{days(a.elapsed)} gap</td><td class="py-1.5 pl-2 text-right text-faint">{when(a.t)}</td></tr>
-							{:else}<tr><td class="py-2 text-faint">—</td></tr>{/each}
+								<tr><td><a href={statsWordUrl(a.lang, a.word)} class="hover:text-accent hover:underline" title="Your learning history of this word"><LangBadge lang={a.lang as Lang} label={false} /> {a.word}</a></td><td class="text-bad">R {pc(a.R)}</td><td class="text-faint">{days(a.elapsed)} gap</td><td class="text-faint">{when(a.t)}</td></tr>
+							{:else}<tr><td class="text-faint">—</td></tr>{/each}
 						</tbody>
 					</table>
 				</div>
 			</Panel>
+				</div>
+			</More>
 		</div>
-	</div>
-{/if}
+	{/if}
+</WithLog>

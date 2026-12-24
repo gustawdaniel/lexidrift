@@ -72,7 +72,7 @@
 </script>
 
 <div class="w-full min-w-0" bind:clientWidth={width}>
-	<div class="mb-2 flex min-h-5 flex-wrap items-center gap-x-4 gap-y-1 font-mono text-[11px]">
+	<div class="mb-2 flex min-h-5 flex-wrap items-center gap-x-4 gap-y-1 text-[11px] tabular-nums">
 		{#if picked}
 			<span class="text-ink">{fmtDay(picked.day)}</span>
 			<span><strong class="text-ink">{picked.answers}</strong> <span class="text-faint">answers</span></span>
@@ -93,7 +93,7 @@
 		<!-- siatka i oś -->
 		{#each ticks as t (t)}
 			<line x1={L} x2={width - R} y1={y(t)} y2={y(t)} stroke="var(--viz-grid, var(--line))" stroke-width="1" />
-			<text x={L - 6} y={y(t)} dy="0.32em" text-anchor="end" class="fill-faint font-mono text-[10px]">{t}</text>
+			<text x={L - 6} y={y(t)} dy="0.32em" text-anchor="end" class="fill-faint text-[11px] tabular-nums">{t}</text>
 		{/each}
 
 		{#each days as d, i (d.day)}
@@ -131,7 +131,7 @@
 			{/if}
 
 			{#if i % labelEvery === 0 || i === n - 1}
-				<text x={x} y={H - 4} text-anchor="middle" class="fill-faint font-mono text-[9px]">{fmtDay(d.day)}</text>
+				<text x={x} y={H - 4} text-anchor="middle" class="fill-faint text-[9px]">{fmtDay(d.day)}</text>
 			{/if}
 
 			<!-- obszar trafienia: cała kolumna -->
@@ -142,7 +142,7 @@
 		<line x1={L} x2={width - R} y1={y(0)} y2={y(0)} stroke="var(--viz-axis, var(--line))" />
 		{#if rollPath}<path d={rollPath} fill="none" stroke="var(--muted)" stroke-width="1.5" stroke-dasharray="4 3" opacity="0.8" pointer-events="none" />{/if}
 
-		<text x={L - 6} y={rowMin + ROW / 2} dy="0.32em" text-anchor="end" class="fill-faint font-mono text-[9px]">min</text>
-		<text x={L - 6} y={rowNew + ROW / 2} dy="0.32em" text-anchor="end" class="fill-faint font-mono text-[9px]">new</text>
+		<text x={L - 6} y={rowMin + ROW / 2} dy="0.32em" text-anchor="end" class="fill-faint text-[9px]">min</text>
+		<text x={L - 6} y={rowNew + ROW / 2} dy="0.32em" text-anchor="end" class="fill-faint text-[9px]">new</text>
 	</svg>
 </div>

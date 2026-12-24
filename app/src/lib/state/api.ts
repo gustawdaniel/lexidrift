@@ -295,9 +295,27 @@ export interface MixedUp {
 	words: [string, string];
 	mistakes: number;
 }
+// plan treningu pary: test po 1, 3, 7 i 21 dniach, cztery bezbłędne zamykają parę
+export interface PairPlan extends MixedUp {
+	sinceLast: number;
+	recent: { wrong: number; answers: number };
+	previous: { wrong: number; answers: number };
+	step: number;
+	lessons: number;
+	lastAt: string | null;
+	nextAt: string | null;
+	status: 'due' | 'training' | 'separated';
+}
+export interface MixedUpResponse {
+	pairs: PairPlan[];
+	wrong: number;
+	typed: { recent: number; previous: number };
+	autoLeft: number;
+}
 export interface ContrastLesson {
 	lang: Lang;
 	words: [string, string];
+	step: number;
 	rule: string;
 	items: { gapped: string; answer: string; translation: string }[];
 }

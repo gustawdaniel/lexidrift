@@ -8,7 +8,7 @@
 		ring?: string; // np. obwódka dla pijawek (lapses >= 2)
 		label: string;
 		detail: string;
-		href?: string; // opcjonalny link: historia słowa (/stats/word) albo zewnętrzny
+		href?: string; // opcjonalny link: historia słowa (/words/word) albo zewnętrzny
 	}
 	export interface QuadrantLabels {
 		tl: string;
@@ -103,9 +103,9 @@
 </script>
 
 <div class="relative w-full min-w-0 overflow-hidden" bind:clientWidth={width}>
-	{#if yLabel}<p class="mb-1 font-mono text-[10px] text-faint">↑ {yLabel}</p>{/if}
+	{#if yLabel}<p class="mb-1 text-[11px] tabular-nums text-faint">↑ {yLabel}</p>{/if}
 	{#if !points.length}
-		<div class="flex items-center justify-center rounded-lg border border-dashed border-line font-mono text-xs text-faint" style="height:{height}px">{empty}</div>
+		<div class="flex items-center justify-center rounded-lg border border-dashed border-line text-xs text-faint" style="height:{height}px">{empty}</div>
 	{:else}
 		<svg
 			{width}
@@ -126,14 +126,14 @@
 			<!-- siatka -->
 			{#each yTicks as v (v)}
 				<line x1={M.l} x2={M.l + W} y1={sy(v)} y2={sy(v)} stroke="var(--viz-grid)" stroke-width="1" />
-				<text x={M.l - 6} y={sy(v)} dy="0.32em" text-anchor="end" class="fill-faint font-mono text-[10px]">{yFormat(v)}</text>
+				<text x={M.l - 6} y={sy(v)} dy="0.32em" text-anchor="end" class="fill-faint text-[11px] tabular-nums">{yFormat(v)}</text>
 			{/each}
 			{#each visibleXTicks as v (v)}
 				<line x1={sx(v)} x2={sx(v)} y1={M.t} y2={M.t + H} stroke="var(--viz-grid)" stroke-width="1" />
-				<text x={sx(v)} y={M.t + H + 14} text-anchor="middle" class="fill-faint font-mono text-[10px]">{xFormat(v)}</text>
+				<text x={sx(v)} y={M.t + H + 14} text-anchor="middle" class="fill-faint text-[11px] tabular-nums">{xFormat(v)}</text>
 			{/each}
 			<line x1={M.l} x2={M.l + W} y1={M.t + H} y2={M.t + H} stroke="var(--viz-axis)" stroke-width="1" />
-			<text x={M.l + W / 2} y={height - 4} text-anchor="middle" class="fill-faint font-mono text-[10px]">{xLabel}</text>
+			<text x={M.l + W / 2} y={height - 4} text-anchor="middle" class="fill-faint text-[11px] tabular-nums">{xLabel}</text>
 
 			<!-- linie podziału kwadrantów -->
 			{#if xRef !== undefined}
@@ -144,10 +144,10 @@
 			{/if}
 
 			{#if quadrants}
-				<text x={M.l + 5} y={M.t + 12} class="fill-bad font-mono text-[9px] opacity-80">{quadrants.tl}</text>
-				<text x={M.l + W - 5} y={M.t + 12} text-anchor="end" class="fill-faint font-mono text-[9px]">{quadrants.tr}</text>
-				<text x={M.l + 5} y={M.t + H - 5} class="fill-faint font-mono text-[9px]">{quadrants.bl}</text>
-				<text x={M.l + W - 5} y={M.t + H - 5} text-anchor="end" class="fill-ok font-mono text-[9px] opacity-85">{quadrants.br}</text>
+				<text x={M.l + 5} y={M.t + 12} class="fill-bad text-[9px] opacity-80">{quadrants.tl}</text>
+				<text x={M.l + W - 5} y={M.t + 12} text-anchor="end" class="fill-faint text-[9px]">{quadrants.tr}</text>
+				<text x={M.l + 5} y={M.t + H - 5} class="fill-faint text-[9px]">{quadrants.bl}</text>
+				<text x={M.l + W - 5} y={M.t + H - 5} text-anchor="end" class="fill-ok text-[9px] opacity-85">{quadrants.br}</text>
 			{/if}
 
 			<!-- punkty (słowa) -->
@@ -166,7 +166,7 @@
 				/>
 			{/each}
 		</svg>
-		<div class="mt-1.5 min-h-6 font-mono text-[11px] text-faint">
+		<div class="mt-1.5 min-h-6 text-[11px] tabular-nums text-faint">
 			{#if picked}
 				<div class="flex flex-wrap items-center gap-x-2 gap-y-0.5 rounded-md bg-sunken px-2 py-1 text-ink">
 					<span class="inline-block h-2.5 w-2.5 shrink-0 rounded-full" style="background:{picked.color}"></span>
@@ -178,7 +178,7 @@
 					<span class="text-muted">{picked.detail}</span>
 				</div>
 			{:else}
-				<span class="text-[10px]">{legend}</span>
+				<span class="text-[11px]">{legend}</span>
 			{/if}
 		</div>
 	{/if}

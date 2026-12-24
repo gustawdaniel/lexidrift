@@ -2,7 +2,7 @@ import { load, save } from './storage';
 import { session } from './session.svelte';
 import type { Lang } from '../langs';
 import { isTransient, outbox, type ReviewBody } from './outbox.svelte';
-import { api, ApiError, type AnswerMode, type AnswerPayload, type Mode, type ReviewResult, type SessionItem, type SessionResponse, type ContrastLesson, type MixedUp, type SessionSync, type Stats } from './api';
+import { api, ApiError, type AnswerMode, type AnswerPayload, type Mode, type ReviewResult, type SessionItem, type SessionResponse, type ContrastLesson, type MixedUp, type MixedUpResponse, type PairPlan, type SessionSync, type Stats } from './api';
 
 // ---------------------------------------------------------------------------
 // Sesja nauki: dwa poziomy planowania.
@@ -120,6 +120,9 @@ interface SavedDeck {
 	extra?: number;
 }
 
+const LESSON_EVERY = 12; // co tyle odpowiedzi może wejść test mylonej pary
+const pairId = (p: MixedUp) => `${p.lang}:${p.words.join('|')}`;
+
 class LearnState {
 	queue = $state<Entry[]>([]);
 	loading = $state(false);
@@ -145,19 +148,56 @@ class LearnState {
 
 	// ---- mylone pary: lekcja przygotowuje się w tle i wchodzi dopiero między kartami (nie przerywa pisania) ----
 	lesson = $state<ContrastLesson | null>(null);
-	mixedUp = $state<MixedUp[]>([]);
+	mixedUp = $state<PairPlan[]>([]);
+	pairsLoaded = $state(false);
+	wrongTyped = $state(0); // wszystkie złe odpowiedzi pisane, 90 dni
+	typed = $state({ recent: 0, previous: 0 });
 	lessonLoading = $state<string | null>(null);
 	lessonError = $state<string | null>(null);
+	lessonRun = $state<{ done: number; total: number } | null>(null); // trening kilku par z rzędu
+	private lessonQueue: MixedUp[] = [];
 	private readyLesson: ContrastLesson | null = null;
+	private prefetched = new Map<string, Promise<ContrastLesson>>();
+	private autoLessons = 0; // ile testów może jeszcze dziś wejść między karty
+	private sinceLesson = LESSON_EVERY / 2; // pierwszy po kilku odpowiedziach, nie od razu
+
+	get duePairs(): PairPlan[] {
+		return this.mixedUp.filter((p) => p.status === 'due');
+	}
+
+	private fetchLesson(pair: MixedUp): Promise<ContrastLesson> {
+		const key = pairId(pair);
+		const waiting = this.prefetched.get(key) ?? api<ContrastLesson>('/v2/exercise/contrast', { method: 'POST', body: { lang: pair.lang, words: pair.words } });
+		this.prefetched.delete(key);
+		return waiting;
+	}
+
+	private prefetchLesson(pair: MixedUp | undefined) {
+		if (!pair || this.prefetched.has(pairId(pair))) return;
+		const request = this.fetchLesson(pair);
+		request.catch(() => undefined); // błąd pokaże się przy otwarciu lekcji
+		this.prefetched.set(pairId(pair), request);
+	}
 
 	private async prepareLesson(pair: MixedUp) {
 		if (this.lesson || this.readyLesson) return;
+		this.sinceLesson = 0;
 		try {
-			this.readyLesson = await api<ContrastLesson>('/v2/exercise/contrast', { method: 'POST', body: { lang: pair.lang, words: pair.words } });
+			this.readyLesson = await this.fetchLesson(pair);
 			if (!this.current) this.showReadyLesson();
 		} catch (e) {
-			console.warn('contrast lesson failed', e); // para zostaje na liście na ekranie końcowym
+			console.warn('contrast lesson failed', e); // para zostaje na liście w Words › Mix-ups
 		}
+	}
+
+	// co kilkanaście kart jeden test najgorszej pary, której termin minął
+	private maybeLesson() {
+		this.sinceLesson++;
+		if (this.sinceLesson < LESSON_EVERY || this.autoLessons <= 0) return;
+		const pair = this.duePairs.find((p) => !this.focusLang || p.lang === this.focusLang);
+		if (!pair) return;
+		this.autoLessons--;
+		void this.prepareLesson(pair);
 	}
 
 	private showReadyLesson() {
@@ -166,39 +206,61 @@ class LearnState {
 		this.readyLesson = null;
 	}
 
-	async openLesson(pair: MixedUp) {
-		if (this.lessonLoading) return;
+	async runLessons(pairs: MixedUp[]) {
+		if (this.lessonLoading || !pairs.length) return;
+		this.lessonQueue = pairs.slice(1);
+		this.lessonRun = pairs.length > 1 ? { done: 0, total: pairs.length } : null;
+		await this.openLesson(pairs[0]);
+	}
+
+	private async openLesson(pair: MixedUp) {
 		this.lessonLoading = pair.words.join('/');
 		this.lessonError = null;
+		this.prefetchLesson(this.lessonQueue[0]);
 		try {
-			this.lesson = await api<ContrastLesson>('/v2/exercise/contrast', { method: 'POST', body: { lang: pair.lang, words: pair.words } });
+			this.lesson = await this.fetchLesson(pair);
 		} catch (e) {
-			this.lessonError = e instanceof Error ? e.message : String(e);
+			this.lessonQueue = [];
+			this.lessonRun = null;
+			this.lessonError = `Could not prepare ${pair.words.join(' / ')}: ${e instanceof Error ? e.message : String(e)}`;
 		} finally {
 			this.lessonLoading = null;
 		}
 	}
 
-	// skończona albo pominięta: para wróci po dwóch nowych pomyłkach
+	// total = 0 oznacza pominięcie: para wraca za 3 dni bez zmiany postępu
 	async finishLesson(correct: number, total: number) {
 		const done = this.lesson;
 		if (!done) return;
 		this.lesson = null;
-		this.mixedUp = this.mixedUp.filter((m) => !(m.lang === done.lang && m.words.join() === done.words.join()));
+		this.sinceLesson = 0;
+		const next = this.lessonQueue.shift();
+		if (this.lessonRun) this.lessonRun = next ? { ...this.lessonRun, done: this.lessonRun.done + 1 } : null;
+		const saving = api('/v2/exercise/contrast/done', { method: 'POST', body: { lang: done.lang, words: done.words, correct, total } });
+		const opening = next ? this.openLesson(next) : Promise.resolve();
 		try {
-			await api('/v2/exercise/contrast/done', { method: 'POST', body: { lang: done.lang, words: done.words, correct, total } });
+			await saving;
+			await opening;
+			if (!next) await this.loadMixedUp();
 		} catch (e) {
-			this.lessonError = `Could not save the lesson: ${e instanceof Error ? e.message : String(e)}`;
+			await opening;
+			this.lessonError = `Could not save the result: ${e instanceof Error ? e.message : String(e)}`;
 		}
 	}
 
 	async loadMixedUp() {
 		try {
-			this.mixedUp = (await api<{ pairs: MixedUp[] }>('/v2/contrasts')).pairs;
+			const res = await api<MixedUpResponse>('/v2/contrasts');
+			this.mixedUp = res.pairs;
+			this.wrongTyped = res.wrong;
+			this.typed = res.typed;
+			this.autoLessons = res.autoLeft;
+			this.pairsLoaded = true;
 		} catch (e) {
-			this.lessonError = e instanceof Error ? e.message : String(e);
+			this.lessonError = `Could not load your mix-ups: ${e instanceof Error ? e.message : String(e)}`;
 		}
 	}
+
 
 	// Postęp dnia w słowach: zrobione / (zrobione + zaległe + nowe do wprowadzenia + doćwiczane).
 	// Nie-committed powtórki w kolejce są już policzone w dueTotal (nie dublujemy ich),
@@ -602,6 +664,7 @@ class LearnState {
 		});
 		if (!res) return { score: null, rating: 0, committed: false, card: null };
 		if (res.contrast) void this.prepareLesson(res.contrast);
+		else this.maybeLesson();
 
 		this.reviewedThisSession++;
 		this.today.answers++;

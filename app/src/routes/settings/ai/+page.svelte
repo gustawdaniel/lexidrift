@@ -1,4 +1,5 @@
 <script lang="ts">
+	import Segmented from '#lib/ui/Segmented.svelte';
 	import { onMount } from 'svelte';
 	import {
 		API_URL,
@@ -9,7 +10,7 @@
 		type TutorPromptResponse
 	} from '#lib/state/api.js';
 	import { session } from '#lib/state/session.svelte.js';
-	import { LANG_FLAG, LANG_NAME, type Lang } from '#lib/langs.js';
+	import { LANG_NAME, type Lang } from '#lib/langs.js';
 
 	// Wsad do zewnętrznego LLM (ChatGPT / Claude w przeglądarce) + konfiguracja serwera MCP (`POST /mcp`).
 	let selectedLangs = $state<Lang[]>([]); // puste = wszystkie uczone języki
@@ -170,89 +171,35 @@
 	});
 </script>
 
-<svelte:head><title>AI Tutor & MCP · lexidrift</title></svelte:head>
 
 <div class="space-y-6">
 	<!-- Sekcja 1: Wsad do ChatGPT / Claude z przeglądarki -->
-	<section class="space-y-4 rounded-xl border border-line bg-panel p-4 sm:p-5">
+	<section class="card space-y-5 p-5 sm:p-7">
 		<div>
-			<h1 class="text-lg font-semibold">AI Tutor Prompt</h1>
+			<h2 class="text-lg font-semibold">Prompt from your mistakes</h2>
 			<p class="mt-0.5 text-sm text-muted">
-				Export your real mistakes, confused word pairs, and hardest vocabulary as a ready-to-paste coaching brief for ChatGPT or Claude — so the LLM teaches the exact grammar rules you're missing.
+				Paste it into ChatGPT or Claude to get a lesson about exactly what you get wrong.
 			</p>
 		</div>
 
 		<!-- Filtry wsadu -->
-		<div class="flex flex-wrap items-center gap-3 border-y border-line-soft py-3 text-xs">
-			<div class="flex flex-wrap items-center gap-1.5">
-				<span class="font-mono text-[11px] text-faint">Languages:</span>
-				<button
-					type="button"
-					class="btn h-7 px-2.5 text-xs {selectedLangs.length === 0 ? 'border-accent bg-accent-soft text-accent-ink' : ''}"
-					onclick={selectAllLangs}
-				>
-					All ({availableLangs.length})
-				</button>
+		<div class="space-y-3">
+			<div class="flex flex-wrap gap-2" role="group" aria-label="Languages">
+				<button type="button" class="btn {selectedLangs.length === 0 ? 'btn-on' : ''}" aria-pressed={selectedLangs.length === 0} onclick={selectAllLangs}>All languages</button>
 				{#each availableLangs as lang (lang)}
 					{@const on = selectedLangs.includes(lang)}
-					<button
-						type="button"
-						class="btn h-7 px-2.5 text-xs {on ? 'border-accent bg-accent-soft text-accent-ink' : ''}"
-						onclick={() => toggleLang(lang)}
-					>
-						{LANG_FLAG[lang]} {LANG_NAME[lang]}
-					</button>
+					<button type="button" class="btn {on ? 'btn-on' : ''}" aria-pressed={on} onclick={() => toggleLang(lang)}>{LANG_NAME[lang]}</button>
 				{/each}
 			</div>
-
-			<div class="flex flex-wrap items-center gap-1.5">
-				<span class="font-mono text-[11px] text-faint">Focus:</span>
-				{#each [
-					['grammar', 'Grammar & confusions'],
-					['vocab', 'Hardest words'],
-					['full', 'Full review']
-				] as const as [val, label] (val)}
-					<button
-						type="button"
-						class="btn h-7 px-2.5 text-xs {focus === val ? 'border-accent bg-accent-soft text-accent-ink' : ''}"
-						onclick={() => { focus = val; void loadPrompt(); }}
-					>
-						{label}
-					</button>
-				{/each}
-			</div>
-
-			<div class="flex items-center gap-1.5">
-				<span class="font-mono text-[11px] text-faint">Prompt:</span>
-				<button
-					type="button"
-					class="btn h-7 px-2 font-mono text-xs {promptLang === 'pl' ? 'border-accent bg-accent-soft text-accent-ink' : ''}"
-					onclick={() => { promptLang = 'pl'; void loadPrompt(); }}
-				>
-					🇵🇱 PL
-				</button>
-				<button
-					type="button"
-					class="btn h-7 px-2 font-mono text-xs {promptLang === 'en' ? 'border-accent bg-accent-soft text-accent-ink' : ''}"
-					onclick={() => { promptLang = 'en'; void loadPrompt(); }}
-				>
-					🇬🇧 EN
-				</button>
-				<select
-					class="field h-7 w-auto py-0 font-mono text-xs"
-					bind:value={days}
-					onchange={() => void loadPrompt()}
-					aria-label="Lookback window"
-				>
-					<option value={14}>14d</option>
-					<option value={30}>30d</option>
-					<option value={90}>90d</option>
-				</select>
+			<div class="flex flex-wrap gap-2">
+				<Segmented label="Focus" options={[['grammar', 'Grammar and mix-ups'], ['vocab', 'Hardest words'], ['full', 'Everything']]} bind:value={focus} onchange={() => void loadPrompt()} />
+				<Segmented label="Period" options={[[14, '14 days'], [30, '30 days'], [90, '90 days']]} bind:value={days} onchange={() => void loadPrompt()} />
+				<Segmented label="Prompt language" options={[['pl', 'Polski'], ['en', 'English']]} bind:value={promptLang} onchange={() => void loadPrompt()} />
 			</div>
 		</div>
 
 		{#if error}
-			<p class="rounded-md border border-bad/40 bg-bad-soft px-3 py-2 text-sm text-bad">{error}</p>
+			<p class="notice-bad">{error}</p>
 		{/if}
 
 		{#if loading && !data}
@@ -261,31 +208,22 @@
 			<!-- Podgląd wykrytych pomyłek -->
 			<div class="space-y-2">
 				<p class="font-mono text-xs text-muted">
-					{data.diagnostic.problemWords.length} problem words · {data.diagnostic.confusionPairs.length} confusion pairs · {data.diagnostic.totals.answers} answers ({data.diagnostic.totals.accuracyPct ?? '—'}%) in last {data.diagnostic.days}d
+					Includes {data.diagnostic.problemWords.length} problem words and {data.diagnostic.confusionPairs.length} mixed-up pairs from {data.diagnostic.totals.answers} answers.
 				</p>
-				{#if data.diagnostic.confusionPairs.length}
-					<div class="flex flex-wrap gap-1.5">
-						{#each data.diagnostic.confusionPairs.slice(0, 10) as cp (`${cp.lang}:${cp.expected}:${cp.typed}`)}
-							<span class="rounded-md border border-line bg-sunken px-2 py-0.5 font-mono text-[11px]">
-								<span class="text-faint">{cp.lang}</span> <span class="font-medium text-ink">{cp.expected}</span> → <span class="text-bad">{cp.typed}</span> <span class="text-faint">({cp.count}×)</span>
-							</span>
-						{/each}
-					</div>
-				{/if}
 			</div>
 
 			<!-- Przyciski akcji -->
 			<div class="flex flex-wrap items-center gap-2">
-				<button type="button" class="btn-primary text-xs" onclick={copyPrompt}>
-					{copied ? '✓ Copied to clipboard' : 'Copy prompt'}
+				<button type="button" class="btn-primary" onclick={copyPrompt}>
+					{copied ? 'Copied' : 'Copy prompt'}
 				</button>
-				<button type="button" class="btn text-xs" onclick={() => openIn('chatgpt')}>
-					Copy & open ChatGPT ↗
+				<button type="button" class="btn" onclick={() => openIn('chatgpt')}>
+					Copy and open ChatGPT
 				</button>
-				<button type="button" class="btn text-xs" onclick={() => openIn('claude')}>
-					Copy & open Claude ↗
+				<button type="button" class="btn" onclick={() => openIn('claude')}>
+					Copy and open Claude
 				</button>
-				{#if loading}<span class="font-mono text-[11px] text-faint">updating…</span>{/if}
+				{#if loading}<span class="text-xs text-faint">updating…</span>{/if}
 			</div>
 
 			<textarea
@@ -299,17 +237,17 @@
 	</section>
 
 	<!-- Sekcja 2: Serwer MCP (bezpośrednie podpięcie pod Claude / Cursor / ChatGPT / Antigravity) -->
-	<section class="space-y-4 rounded-xl border border-line bg-panel p-4 sm:p-5">
+	<section class="card space-y-5 p-5 sm:p-7">
 		<div>
-			<h2 class="text-lg font-semibold">MCP Server <span class="font-mono text-xs font-normal text-faint">Streamable HTTP</span></h2>
+			<h2 class="text-lg font-semibold">Direct connection (MCP)</h2>
 			<p class="mt-0.5 text-sm text-muted">
-				Connect LexiDrift directly to Claude Desktop, Cursor, ChatGPT, or any MCP-compatible assistant so it can inspect your mistakes live and push new words straight back to your FSRS queue.
+				An assistant connected this way sees your mistakes live and can add words to your queue. Create a token, then paste the configuration into Claude Desktop, Cursor or another MCP client.
 			</p>
 		</div>
 
 		<div class="rounded-lg border border-line-soft bg-sunken p-3 font-mono text-xs">
 			<p><span class="text-faint">Endpoint:</span> <span class="text-ink select-all">{mcpEndpoint}</span></p>
-			<p class="mt-1 text-[11px] text-muted">
+			<p class="mt-1 text-xs text-muted">
 				Tools: <code>get_learning_summary</code>, <code>get_problem_words</code>, <code>get_recent_mistakes</code>, <code>get_tutor_prompt</code>, <code>get_queue_and_songs</code>, <code>add_word_to_queue</code> · Prompt: <code>lexidrift_tutor_session</code>
 			</p>
 		</div>
@@ -322,8 +260,8 @@
 				bind:value={tokenName}
 				disabled={creatingToken}
 			/>
-			<button type="submit" class="btn-primary text-xs" disabled={creatingToken}>
-				{creatingToken ? 'Creating…' : '+ Create MCP token'}
+			<button type="submit" class="btn-primary" disabled={creatingToken}>
+				{creatingToken ? 'Creating…' : 'Create token'}
 			</button>
 		</form>
 
@@ -342,10 +280,10 @@
 							<span class="font-medium">{t.name}</span>
 							<span class="ml-2 font-mono text-faint">{t.prefix}…</span>
 							{#if t.lastUsedAt}
-								<span class="ml-2 font-mono text-[11px] text-faint">last used {new Date(t.lastUsedAt).toLocaleDateString()}</span>
+								<span class="ml-2 text-xs text-faint">last used {new Date(t.lastUsedAt).toLocaleDateString()}</span>
 							{/if}
 						</div>
-						<button type="button" class="text-faint hover:text-bad" onclick={() => revokeToken(t.id)}>Revoke</button>
+						<button type="button" class="btn-quiet h-8 hover:text-bad" onclick={() => revokeToken(t.id)}>Revoke</button>
 					</li>
 				{/each}
 			</ul>
@@ -353,12 +291,12 @@
 
 		<div class="space-y-1.5">
 			<div class="flex items-center justify-between">
-				<span class="label-caps">MCP client config</span>
-				<button type="button" class="btn h-6 px-2 text-[11px]" onclick={copyMcpConfig}>
-					{copiedMcp ? '✓ Copied' : 'Copy JSON'}
+				<span class="label-caps">Client configuration</span>
+				<button type="button" class="btn h-8" onclick={copyMcpConfig}>
+					{copiedMcp ? 'Copied' : 'Copy JSON'}
 				</button>
 			</div>
-			<pre class="overflow-x-auto rounded-lg border border-line-soft bg-sunken p-3 font-mono text-[11px] leading-relaxed">{mcpConfigSnippet}</pre>
+			<pre class="overflow-x-auto rounded-lg border border-line-soft bg-sunken p-3 text-xs tabular-nums leading-relaxed">{mcpConfigSnippet}</pre>
 		</div>
 	</section>
 </div>

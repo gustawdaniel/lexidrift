@@ -501,7 +501,7 @@
 	{#if !ready && !loadError}
 		<div class="h-16 animate-pulse rounded-xl bg-sunken"></div>
 	{:else if loadError}
-		<p class="rounded-xl bg-bad-soft px-4 py-3 text-sm text-bad">Could not build the exercise: {loadError}</p>
+		<p class="notice-bad">Could not build the exercise: {loadError}</p>
 	{:else if mode === 'recognize'}
 		<div class="flex items-center gap-2">
 			<h2 class="text-3xl font-semibold tracking-tight sm:text-4xl">{definition.word}</h2>
@@ -606,7 +606,7 @@
 	{/if}
 
 	{#if checkError}
-		<p class="rounded-xl bg-bad-soft px-4 py-3 text-sm text-bad">Check failed: {checkError}</p>
+		<p class="notice-bad">Check failed: {checkError}</p>
 		<div class="flex gap-2">
 			<button class="btn flex-1" onclick={() => submit(false)}>I was wrong</button>
 			<button class="btn flex-1" onclick={() => submit(true)}>I was right</button>
@@ -664,7 +664,7 @@
 				{#if bridge}<p class="text-muted">{example[native]}</p>{/if}
 			{/if}
 		</div>
-		{#if sendError}<p class="rounded-xl bg-bad-soft px-4 py-3 text-sm text-bad">Could not save the answer: {sendError}</p>{/if}
+		{#if sendError}<p class="notice-bad">Could not save the answer: {sendError}</p>{/if}
 		<div class="flex gap-2">
 			{#if !verdict.correct}
 				<button class="btn h-12 rounded-xl" onclick={() => submit(true)} disabled={sending} title="Count it as correct">I was right</button>

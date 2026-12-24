@@ -340,7 +340,7 @@ const CONTRAST_ITEMS = 4;
 
 // Lekcja dla mylonej pary. Zdanie zostaje tylko wtedy, gdy kontrola potwierdzi, że właściwe słowo pasuje, a drugie nie —
 // inaczej uczylibyśmy rozróżnienia, którego w tym zdaniu nie ma.
-export async function generateContrast(words: [string, string], lang: string, nativeLang: string): Promise<ContrastLesson> {
+export async function generateContrast(words: [string, string], lang: string, nativeLang: string, used: string[] = []): Promise<ContrastLesson> {
     const kept: ContrastItem[] = [];
     let rule = '';
     const enough = () => words.every((w) => kept.filter((i) => normalize(i.answer) === normalize(w)).length >= 1) && kept.length >= 3;
@@ -349,7 +349,8 @@ export async function generateContrast(words: [string, string], lang: string, na
             'You are an experienced language teacher who explains differences simply. Reply with JSON only.',
             `A learner of ${langName(lang)} keeps mixing up "${words[0]}" and "${words[1]}".
 "rule": in ${langName(nativeLang)}, at most 2 short sentences (max 35 words): when to use each word, as a practical test the learner can apply. No grammar jargon without a plain explanation.
-"items": 6 short everyday ${langName(lang)} sentences (max 9 words), 3 with "${words[0]}" and 3 with "${words[1]}", mixed order. In every sentence exactly one of the two words is possible: putting the other one there must be a grammar mistake or contradict the translation. Use the exact forms "${words[0]}" and "${words[1]}" (capitalised at the start of a sentence), only one of them once per sentence.
+"items": 6 short everyday ${langName(lang)} sentences (max 9 words), 3 with "${words[0]}" and 3 with "${words[1]}", mixed order. In every sentence exactly one of the two words is possible: putting the other one there must be a grammar mistake or contradict the translation. Use the exact forms "${words[0]}" and "${words[1]}" (capitalised at the start of a sentence), only one of them once per sentence.${used.length ? `
+The learner has already seen these, write different ones: ${used.slice(-24).join(' | ')}` : ''}
 Return JSON: {"rule": "...", "items": [{"sentence": "<full sentence>", "answer": "<the word used>", "translation": "<${translationTask(lang, nativeLang, 'the sentence')}>"}]}.`,
             {model: config.CHECK_MODEL},
         );
@@ -363,7 +364,7 @@ Return JSON: {"rule": "...", "items": [{"sentence": "<full sentence>", "answer":
             verifyGapped(lang, items),
             verifyGapped(lang, items.map((it) => ({...it, answer: other(it)}))),
         ]);
-        kept.push(...items.filter((it, i) => right[i] && !wrong[i] && !kept.some((k) => k.gapped === it.gapped)));
+        kept.push(...items.filter((it, i) => right[i] && !wrong[i] && !used.includes(it.gapped) && !kept.some((k) => k.gapped === it.gapped)));
         rule ||= res.rule?.trim() ?? '';
     }
     if (!rule || !enough()) throw new Error(`AI produced no usable contrast for "${words.join('/')}"`);

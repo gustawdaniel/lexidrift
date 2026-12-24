@@ -25,7 +25,7 @@ import {
 import {buildLearningDiagnostic, renderTutorPrompt} from './tutor';
 import {type ApiTokenDoc, createApiToken, ensureApiTokenIndexes} from './mcp';
 import {S3Adapter} from '../helpers/storage/s3';
-import {confusionsOf, LESSONS_PER_DAY, lessonsToday, pairKey} from './contrast';
+import {LESSONS_PER_DAY, lessonsToday, pairKey, pairPlans} from './contrast';
 import {lexifyDefine} from './define';
 import {DEFAULT_MAX_REVIEWS, reviewLoad} from './load';
 import {isProperName} from './names';
@@ -877,7 +877,7 @@ async function saveReview(uid: ObjectId, body: z.infer<typeof reviewBody>) {
     if ((await lessonsToday(database, uid)) >= LESSONS_PER_DAY) return result;
     // ta odpowiedź mogła domknąć myloną parę: aplikacja pokaże wtedy oba słowa obok siebie
     const pair = pairKey(body.expected || definition.word, body.answer);
-    const contrast = (await confusionsOf(database, uid, [definition.lang])).find((c) => pairKey(...c.words) === pair);
+    const contrast = (await pairPlans(database, uid, [definition.lang])).pairs.find((c) => c.status === 'due' && pairKey(...c.words) === pair);
     return contrast ? {...result, contrast} : result;
 }
 
@@ -1108,14 +1108,16 @@ async function postCheck(req: FastifyRequest) {
 }
 
 // ---- mylone pary słów ----
+const CONTRAST_ROUNDS = 6;
 const contrastBody = z.object({lang: langSchema, words: z.tuple([z.string().min(1).max(40), z.string().min(1).max(40)])});
 
-// Mylone pary, które czekają na lekcję (co najmniej 2 pomyłki od ostatniej)
+// Wszystkie mylone pary z planem treningu; `wrong` = wszystkie złe odpowiedzi pisane w tym samym okresie
 async function getContrasts(req: FastifyRequest) {
     const database = await db();
     const uid = userId(req);
     const {learningLanguages} = settingsOf(await loadUser(database, uid));
-    return {pairs: (await confusionsOf(database, uid, learningLanguages)).slice(0, 20)};
+    const [{pairs, wrong, typed}, done] = await Promise.all([pairPlans(database, uid, learningLanguages), lessonsToday(database, uid)]);
+    return {pairs, wrong, typed, autoLeft: Math.max(0, LESSONS_PER_DAY - done)};
 }
 
 async function postContrast(req: FastifyRequest) {
@@ -1124,20 +1126,23 @@ async function postContrast(req: FastifyRequest) {
     const uid = userId(req);
     const {explainVia, nativeLanguage} = settingsOf(await loadUser(database, uid));
     // tylko pary z własnych pomyłek: dowolne słowa byłyby darmowym dostępem do modelu
-    const own = await confusionsOf(database, uid, [lang]);
-    if (!own.some((c) => pairKey(...c.words) === pairKey(...words))) throw Object.assign(new Error('No such mixed-up pair'), {statusCode: 404});
+    const own = (await pairPlans(database, uid, [lang])).pairs.find((c) => pairKey(...c.words) === pairKey(...words));
+    if (!own) throw Object.assign(new Error('No such mixed-up pair'), {statusCode: 404});
     const key = {kind: 'contrast', lang, nativeLang: explainVia[lang] ?? nativeLanguage, pair: pairKey(...words)};
     const cache = database.collection('ai_exercises');
-    const cached = await cache.findOne(key);
-    if (cached) return {lang, words, ...(cached.exercise as ContrastLesson)};
-    const exercise = await generateContrast(words, lang, key.nativeLang);
-    await cache.insertOne({...key, exercise, model: config.CHECK_MODEL, createdAt: new Date()});
-    return {lang, words, ...exercise};
+    // każdy kolejny test ma nowe zdania: inaczej uczyłbyś się zdań na pamięć, a nie różnicy
+    const round = own.lessons % CONTRAST_ROUNDS;
+    const earlier = await cache.find(key).toArray();
+    const cached = earlier.find((e) => (e.round ?? 0) === round);
+    if (cached) return {lang, words, step: own.step, ...(cached.exercise as ContrastLesson)};
+    const exercise = await generateContrast(own.words, lang, key.nativeLang, earlier.flatMap((e) => (e.exercise as ContrastLesson).items.map((i) => i.gapped)));
+    await cache.insertOne({...key, round, exercise, model: config.CHECK_MODEL, createdAt: new Date()});
+    return {lang, words, step: own.step, ...exercise};
 }
 
 const contrastDoneBody = contrastBody.extend({correct: z.number().int().min(0).max(20), total: z.number().int().min(0).max(20)});
 
-// Lekcja skończona albo pominięta: para wróci dopiero po dwóch nowych pomyłkach
+// Lekcja skończona (total = wszystkie zdania) albo pominięta (total = 0)
 async function postContrastDone(req: FastifyRequest) {
     const {lang, words, correct, total} = contrastDoneBody.parse(req.body);
     await (await db()).collection('contrast_lessons').insertOne({userId: userId(req), lang, pair: pairKey(...words), correct, total, at: new Date()});

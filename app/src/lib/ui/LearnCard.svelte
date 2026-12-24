@@ -164,7 +164,7 @@
 			</ul>
 			{#if chunks.source === 'examples'}<p class="text-xs text-faint" title={chunks.aiError}>phrases from examples (AI unavailable)</p>{/if}
 		{:else if chunksError}
-			<p class="rounded-xl bg-bad-soft px-4 py-3 text-sm text-bad">Could not load phrases: {chunksError}</p>
+			<p class="notice-bad">Could not load phrases: {chunksError}</p>
 		{:else}
 			<div class="h-24 animate-pulse rounded-xl bg-sunken"></div>
 		{/if}

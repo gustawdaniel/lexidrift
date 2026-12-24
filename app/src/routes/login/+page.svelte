@@ -86,6 +86,6 @@
 		<p class="mt-2 text-muted">New words and reviews mixed together, spaced with FSRS, practised in context with AI.</p>
 		<div class="mt-8 min-h-11" bind:this={button} aria-busy={busy}></div>
 		{#if busy}<p class="mt-3 text-sm text-muted">Signing in…</p>{/if}
-		{#if error}<p class="mt-3 rounded-md border border-bad/40 bg-bad-soft px-3 py-2 text-sm text-bad">{error}</p>{/if}
+		{#if error}<p class="mt-3 notice-bad">{error}</p>{/if}
 	</div>
 </main>

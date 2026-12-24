@@ -3,7 +3,7 @@ import jwt from 'jsonwebtoken';
 import {ObjectId, type Db} from 'mongodb';
 import {config} from '../src/config';
 import {closeDb} from '../src/db';
-import {findConfusions} from '../src/v2/contrast';
+import {planPairs} from '../src/v2/contrast';
 import {reminderCounts} from '../src/v2/reminders';
 import {lexifyDefine, resetDefineForTests} from '../src/v2/define';
 import {LANG, WORDS, noonOffset, resetDb, seedUser, seedWordsAndDefinitions, testApp} from './helpers';
@@ -280,7 +280,7 @@ describe('mixed-up pairs', () => {
     it('the second mistake between the same two words, in either direction, asks for a lesson; typos never do', async () => {
         const {wrong, pairs} = await setup();
         expect((await wrong('perro')).contrast).toBeUndefined();
-        expect((await wrong('casa', 'perro')).contrast).toEqual({lang: LANG, words: ['casa', 'perro'], mistakes: 2});
+        expect((await wrong('casa', 'perro')).contrast).toMatchObject({lang: LANG, words: ['casa', 'perro'], mistakes: 2, status: 'due'});
         await wrong('caza');
         await wrong('caza');
         expect(await pairs()).toHaveLength(1);
@@ -291,7 +291,7 @@ describe('mixed-up pairs', () => {
         await wrong('perro');
         await wrong('perro');
         await post('/done', {lang: LANG, words: ['perro', 'casa'], correct: 3, total: 4});
-        expect(await pairs()).toEqual([]);
+        expect(await pairs()).toMatchObject([{status: 'training', step: 0, lessons: 1}]);
         expect((await wrong('perro')).contrast).toBeUndefined();
         expect((await wrong('perro')).contrast).toBeDefined();
     });
@@ -307,10 +307,41 @@ describe('mixed-up pairs', () => {
     it('keeps the real spelling (für, not fur) and keeps мой apart from мои', () => {
         const forms: Record<string, string> = {fur: 'für', für: 'für', mit: 'mit', мой: 'мой', мои: 'мои'};
         const at = new Date();
-        const find = (expected: string, answer: string) => findConfusions([1, 2].map(() => ({lang: 'de', word: expected, expected, answer, reviewedAt: at})), [], (_l, w) => forms[w] ?? null).map((c) => c.words);
+        const find = (expected: string, answer: string) => planPairs({mistakes: [1, 2].map(() => ({lang: 'de', word: expected, expected, answer, reviewedAt: at})), lessons: [], spelling: (_l, w) => forms[w] ?? null}).map((c) => c.words);
         expect(find('für', 'mit')).toEqual([['für', 'mit']]);
         expect(find('fur', 'mit')).toEqual([['für', 'mit']]);
         expect(find('мой', 'мои')).toEqual([]);
+    });
+
+    describe('training plan', () => {
+        const DAY = 86_400_000;
+        const now = new Date('2026-12-24T12:00:00Z');
+        const ago = (d: number) => new Date(now.getTime() - d * DAY);
+        const plan = (lessons: [number, number, number][], mistakes = [40, 41]) => planPairs({
+            now, spelling: (_l, w) => w,
+            mistakes: mistakes.map((d) => ({lang: 'es', word: 'por', expected: 'por', answer: 'para', reviewedAt: ago(d)})),
+            lessons: lessons.map(([d, correct, total]) => ({lang: 'es', pair: 'para|por', at: ago(d), correct, total})),
+        })[0];
+
+        it('tests come back after 1, 3, 7 and 21 days; four clean ones close the pair', () => {
+            expect(plan([])).toMatchObject({status: 'due', step: 0});
+            expect(plan([[0.5, 4, 4]])).toMatchObject({status: 'training', step: 1, nextAt: ago(-0.5).toISOString()});
+            expect(plan([[1.5, 4, 4]])).toMatchObject({status: 'due', step: 1});
+            expect(plan([[4, 4, 4], [2.9, 4, 4]])).toMatchObject({status: 'training', step: 2});
+            expect(plan([[14, 4, 4], [13, 4, 4], [10, 4, 4], [3, 4, 4]])).toMatchObject({status: 'separated', step: 4});
+        });
+
+        it('cramming on one day counts once, a mistake starts over, skipping changes nothing', () => {
+            expect(plan([[0.3, 4, 4], [0.2, 4, 4], [0.1, 4, 4]]).step).toBe(1);
+            expect(plan([[5, 4, 4], [4, 4, 4], [0.5, 3, 4]])).toMatchObject({step: 0, status: 'training'});
+            expect(plan([[5, 4, 4], [1, 0, 0]])).toMatchObject({step: 1, status: 'training'});
+        });
+
+        it('two new real mistakes reopen even a closed pair', () => {
+            const clean: [number, number, number][] = [[14, 4, 4], [13, 4, 4], [10, 4, 4], [3, 4, 4]];
+            expect(plan(clean, [40, 41, 1]).status).toBe('separated');
+            expect(plan(clean, [40, 41, 1, 2])).toMatchObject({status: 'due', step: 0, sinceLast: 2, recent: {wrong: 2}, previous: {wrong: 0}});
+        });
     });
 
     it('the lesson keeps only sentences where the other word is impossible, and is generated once', async () => {
@@ -339,6 +370,10 @@ describe('mixed-up pairs', () => {
             expect(JSON.stringify(lesson.items)).not.toContain('gusta');
             await post('', {lang: LANG, words: ['perro', 'casa']});
             expect(generated).toBe(1);
+            // kolejny test tej pary nie powtarza zdań
+            await post('/done', {lang: LANG, words: ['casa', 'perro'], correct: 4, total: 4});
+            expect((await post('', {lang: LANG, words: ['casa', 'perro']})).statusCode).toBe(500);
+            expect(generated).toBe(3);
             expect((await post('', {lang: LANG, words: ['agua', 'libro']})).statusCode).toBe(404); // nie jego para
         } finally {
             config.OPENAI_API_KEY = '';

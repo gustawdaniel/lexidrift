@@ -1,6 +1,6 @@
 # LexiDrift — Przewodnik po statystykach i metrykach
 
-Sekcja `/stats` jest podzielona na 5 zakładek bez powielania wykresów. Każdy główny wykres ma w prawym górnym rogu przycisk `?` z krótką instrukcją **Why / How to read / Action**.
+Aplikacja ma pięć działów: **Learn**, **Words**, **Listen**, **Progress**, **Settings**. Statystyki są w `Progress`, a wszystko o pojedynczych słowach w `Words`. Tytuł każdego wykresu jest pytaniem; pod nim bywa wniosek z danych, a instrukcja czytania i metoda są przy wykresie. Rzadziej potrzebne wykresy są pod przyciskiem na dole strony.
 
 ---
 
@@ -18,15 +18,28 @@ Wykresy rozdzielają kolory tak, aby mózg nigdy nie mylił języka ze stanem pa
 
 ---
 
-## 2. Architektura zakładek (i co celowo usunięto)
+## 2. Gdzie co jest
 
-| Zakładka | Pytanie, na które odpowiada |
+| Ekran | Pytanie, na które odpowiada |
 |---|---|
-| **Overview** (`/stats`) | Szybki kokpit: KPI, automatyczne sygnały behawioralne, aktywność, prognoza powtórek, rytm dobowy, krzywa zapominania, spacing w sesji, najtrudniejsze słowa i pokrycie list frekwencyjnych. |
-| **Vocabulary & dynamics** (`/stats/vocabulary`) | Gdzie idzie czas (normalna nauka vs dogrywki), dynamika budowania słownictwa (`words`, `ΣS`, `ΔS`, `daily accuracy`), lejek opanowania, przestrzeń fazowa FSRS (`S × D`), krzywa zmęczenia w sesji, ECDF `D` i `S`, mnożniki `S_after / S_before` i kohorty akwizycji. |
-| **Response time** (`/stats/time`) | Płynność przywołania, pauzy i skupienie, ECDF czasu, kwantyle język × tryb, kompromis szybkość–trafność, czas vs `R`, próba i pora dnia. |
-| **Expectation vs reality** (`/stats/calibration`) | Kalibracja modelu FSRS: nadwyżka `O − E`, `z-score`, Brier, log-loss, reliability diagram, macierze nadwyżki (po `R`, `S`, `elapsed`) i skumulowany dryf w pasmie `±2σ`. |
-| **Words** (`/stats/words`) | Sortowalna tabela każdego słowa (domyślnie od najgorszego `O − E`). |
+| **Progress › Overview** (`/stats`) | Jak idzie i co czeka: główne liczby, aktywność, prognoza z dziennym limitem, porównanie języków. |
+| **Progress › Memory** (`/stats/memory`) | Ile słów pamiętasz i jak długo. |
+| **Progress › Mistakes** (`/stats/mistakes`) | Skąd biorą się błędy: rodzaje, wpływ poszczególnych czynników, ćwiczenia, zmęczenie, pora dnia. |
+| **Progress › Time** (`/stats/time`) | Na co idzie czas i czy odpowiadasz szybciej. |
+| **Progress › Scheduler** (`/stats/scheduler`) | Czy FSRS dobrze przewiduje: kalibracja, krzywa zapominania, oceny. |
+| **Words › All words** (`/words`) | Tabela słów, domyślnie od największej liczby błędów; historia słowa w `/words/word`. |
+| **Words › Mix-ups** (`/words/mix-ups`) | Mylone pary i ich trening. |
+| **Words › Frequency map** (`/words/map`) | Ile najczęstszych słów języka już znasz. |
+
+Filtry języka i okresu działają na wszystkie liczby w `Progress`, bo wszystkie są liczone z tego samego logu (`/v2/stats/log`). Stare adresy przekierowuje `app/src/lib/redirects.ts`.
+
+### Trening mylonych par
+
+* Para powstaje, gdy w ciągu 90 dni co najmniej dwa razy wpiszesz jedno słowo zamiast drugiego.
+* Test pokazuje oba słowa obok siebie w zdaniach, w których pasuje tylko jedno. Bezbłędny test przesuwa następny o 1, 3, 7 i 21 dni, za każdym razem z nowymi zdaniami. Błąd zaczyna od początku, cztery bezbłędne testy zamykają parę.
+* Dwie nowe pomyłki w zwykłej nauce otwierają parę ponownie.
+* Do trzech testów dziennie wchodzi samo między karty; resztę można ćwiczyć na ekranie Mix-ups.
+* Odsetek pomyłek = pomyłki w parze / wszystkie odpowiedzi na oba słowa, ostatnie 14 dni obok poprzednich 14. Kod: `api/src/v2/contrast.ts`.
 
 **Usunięte z `Overview` jako szum / duplikaty:**
 * `card states` — w LexiDrift v2 wszystkie zapisane karty mają `state = Review` (kroki krótkoterminowe obsługuje kolejka sesji), więc wykres zawsze miał jeden słupek i trzy zera.
@@ -59,6 +72,6 @@ Wykresy rozdzielają kolory tak, aby mózg nigdy nie mylił języka ze stanem pa
 
 ## 4. Eksport surowych danych (pandas / R / DuckDB)
 
-W zakładkach `Vocabulary & dynamics`, `Response time`, `Expectation vs reality` i `Words` dostępne są przyciski `csv` i `json` (z `/v2/stats/log`, do 100 000 najnowszych odpowiedzi). Kolumny CSV:
+Na ekranach `Progress` i `Words` dostępne są przyciski `csv` i `json` (z `/v2/stats/log`, do 100 000 najnowszych odpowiedzi). Kolumny CSV:
 
 `time, lang, word, rank, mode, source, correct, ms, median_ms, hint, R_before, committed, score, rating, elapsed_days, S_before, S_after, D_before, attempt, gap_cards, answer_len`

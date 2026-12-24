@@ -47,7 +47,7 @@
 
 <div class="w-full min-w-0" bind:clientWidth={width}>
 	<!-- Legenda segmentów -->
-	<div class="mb-2 flex flex-wrap items-center gap-x-3 gap-y-1 font-mono text-[11px] text-muted">
+	<div class="mb-2 flex flex-wrap items-center gap-x-3 gap-y-1 text-[11px] tabular-nums text-muted">
 		{#each segments as seg (seg.key)}
 			<span class="inline-flex items-center gap-1.5">
 				<span class="inline-block h-2.5 w-2.5 shrink-0 rounded-[2px]" style="background:{seg.color}"></span>
@@ -55,12 +55,12 @@
 			</span>
 		{/each}
 		{#if orientation === 'vertical' && hasAny}
-			<span class="ml-auto text-[10px] text-faint">{normalized ? '100% share' : `max ${format(maxTotal)}`}</span>
+			<span class="ml-auto text-[11px] text-faint">{normalized ? '100% share' : `max ${format(maxTotal)}`}</span>
 		{/if}
 	</div>
 
 	{#if !items.length || !hasAny}
-		<div class="flex h-28 items-center justify-center rounded-lg border border-dashed border-line font-mono text-xs text-faint">{empty}</div>
+		<div class="flex h-28 items-center justify-center rounded-lg border border-dashed border-line text-xs text-faint">{empty}</div>
 	{:else if orientation === 'horizontal'}
 		<!-- Poziomy rozkład (np. Mastery Funnel per język) -->
 		<div class="space-y-2.5" role="group" aria-label="Horizontal stacked breakdown" onpointerleave={() => (active = null)}>
@@ -72,7 +72,7 @@
 					onpointerenter={() => (active = i)}
 					onclick={() => (active = active === i ? null : i)}
 				>
-					<div class="mb-1 flex items-baseline justify-between gap-2 font-mono text-xs">
+					<div class="mb-1 flex items-baseline justify-between gap-2 text-xs">
 						<span class="text-ink">{it.label}</span>
 						<span class="text-[11px] text-faint">{format(tot)}{it.note ? ` · ${it.note}` : ''}</span>
 					</div>
@@ -82,7 +82,7 @@
 							{@const w = normalized ? (tot > 0 ? (v / tot) * 100 : 0) : (v / maxTotal) * 100}
 							{#if w > 0}
 								<div
-									class="flex h-full items-center justify-center overflow-hidden text-[10px] font-mono text-white/95 transition-opacity {active === null || active === i ? 'opacity-95' : 'opacity-55'}"
+									class="flex h-full items-center justify-center overflow-hidden text-[11px] tabular-nums text-white/95 transition-opacity {active === null || active === i ? 'opacity-95' : 'opacity-55'}"
 									style="width:{w}%;background:{seg.color}"
 									title="{it.label} · {seg.label}: {format(v)} ({pct(v, tot)})"
 								>
@@ -123,7 +123,7 @@
 				</button>
 			{/each}
 		</div>
-		<div class="mt-1 flex gap-[2px] font-mono text-[10px] text-faint">
+		<div class="mt-1 flex gap-[2px] text-[11px] tabular-nums text-faint">
 			{#each items as it, i (it.label + i)}
 				<div class="min-w-0 flex-1 truncate text-center {active === i ? 'text-ink' : ''}">{i % step === 0 ? it.label : ''}</div>
 			{/each}
@@ -131,7 +131,7 @@
 	{/if}
 
 	<!-- Pasek szczegółów aktywnego wiersza / słupka -->
-	<div class="mt-2 min-h-5 font-mono text-[11px] text-faint">
+	<div class="mt-2 min-h-5 text-[11px] tabular-nums text-faint">
 		{#if picked && picked.it}
 			<div class="flex flex-wrap items-center gap-x-2.5 gap-y-0.5 rounded-md bg-sunken px-2 py-1 text-ink">
 				<span class="font-medium">{picked.it.label}</span>
@@ -147,7 +147,7 @@
 				{/each}
 			</div>
 		{:else}
-			<span class="text-[10px]">tap or hover a bar for exact breakdown</span>
+			<span class="text-[11px]">tap or hover a bar for exact breakdown</span>
 		{/if}
 	</div>
 </div>

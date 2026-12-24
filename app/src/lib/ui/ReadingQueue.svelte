@@ -94,7 +94,7 @@
 <div class="space-y-3">
 	<div class="flex flex-wrap items-center justify-between gap-2">
 		<div>
-			<p class="label-caps">Reading queue{items.length ? ` · ${items.length} waiting` : ''}</p>
+			<p class="font-semibold">{items.length ? `${items.length} waiting` : 'Nothing waiting'}</p>
 			<p class="mt-1 text-xs text-faint">
 				Words marked <span class="font-medium text-muted">learning</span> on
 				<a href="https://readest.lexidrift.com" target="_blank" rel="noreferrer" class="underline hover:text-ink">readest.lexidrift.com</a>
@@ -102,7 +102,7 @@
 			</p>
 		</div>
 		{#if readestConfigured}
-			<button type="button" class="btn text-xs" onclick={syncNow} disabled={busy || loading}>
+			<button type="button" class="btn" onclick={syncNow} disabled={busy || loading}>
 				{busy ? 'Syncing…' : 'Sync from Readest'}
 			</button>
 		{/if}
@@ -115,7 +115,7 @@
 			{/each}
 		</select>
 		<input type="text" class="field min-w-0 flex-1 text-sm" placeholder="Add a word manually…" bind:value={word} disabled={busy} />
-		<button type="submit" class="btn text-sm" disabled={busy || !word.trim()}>Add</button>
+		<button type="submit" class="btn" disabled={busy || !word.trim()}>Add</button>
 	</form>
 
 	{#if note}
@@ -133,9 +133,9 @@
 						<div class="flex flex-wrap items-baseline gap-2">
 							<span class="font-medium">{item.word}</span>
 							{#if item.bookTitle}
-								<span class="font-mono text-[11px] text-faint">{item.bookTitle}</span>
+								<span class="text-[11px] tabular-nums text-faint">{item.bookTitle}</span>
 							{:else if item.source === 'readest'}
-								<span class="font-mono text-[11px] text-faint">Readest</span>
+								<span class="text-[11px] tabular-nums text-faint">Readest</span>
 							{/if}
 						</div>
 						{#if item.contextSentence}

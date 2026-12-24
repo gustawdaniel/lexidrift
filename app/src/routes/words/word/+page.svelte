@@ -1,10 +1,12 @@
 <script lang="ts">
+	import LangBadge from '#lib/ui/LangBadge.svelte';
 	import { page } from '$app/state';
-	import { LANG_FLAG, statsWordUrl, wordUrl, type Lang } from '#lib/langs.js';
-	import { days, median, pc, secs, wilson, type Answer } from '#lib/stats/log.js';
+	import { statsWordUrl, wordUrl, type Lang } from '#lib/langs.js';
+	import { days, median, pc, secs, wilson, type Answer, signed } from '#lib/stats/log.js';
 	import { stats } from '#lib/stats/state.svelte.js';
 	import { decayRows, estimateDecay, fitDecay, fsrsR, wordStability } from '#lib/stats/science.js';
 	import { stabilityColor } from '#lib/stats/colormap.js';
+	import Metric from '#lib/ui/stats/Metric.svelte';
 	import Panel from '#lib/ui/stats/Panel.svelte';
 	import LineChart, { type Series } from '#lib/ui/viz/LineChart.svelte';
 
@@ -143,51 +145,48 @@
 	const when = (t: number) => new Date(t).toLocaleString(undefined, { month: 'short', day: 'numeric', hour: '2-digit', minute: '2-digit' });
 	const kFmt = (k: number) => (k >= 10 ? k.toFixed(0) : k >= 1 ? k.toFixed(1) : k.toFixed(2));
 	const SRC: Record<string, string> = { new: 'learning', review: 'scheduled review', relearn: 'relearn after miss', drill: 'drill' };
+
+	$effect(() => void stats.load());
 </script>
 
-<svelte:head><title>{word || 'word'} · stats · lexidrift</title></svelte:head>
+<svelte:head><title>{word || 'word'} · Words · lexidrift</title></svelte:head>
 
-{#if !log}
-	<div class="h-40 animate-pulse rounded-md bg-sunken"></div>
+{#if stats.error}
+	<p class="notice-bad">{stats.error}</p>
+{:else if !log}
+	<div class="h-80 animate-pulse rounded-2xl bg-sunken"></div>
 {:else if wi < 0}
-	<p class="text-sm text-muted">No answers or card for “{word}” ({lang}). <a class="text-accent hover:underline" href="/stats/words">Back to words</a></p>
+	<p class="text-sm text-muted">No answers or card for “{word}” ({lang}). <a class="text-accent hover:underline" href="/words">Back to words</a></p>
 {:else}
 	<div class="space-y-4">
 		<div class="flex flex-wrap items-end justify-between gap-3">
 			<div>
-				<a href="/stats/words" class="font-mono text-[11px] text-faint hover:text-ink">← words</a>
+				<a href="/words" class="text-[13px] text-muted hover:text-ink">All words</a>
 				<h1 class="mt-1 text-2xl font-semibold">
-					{LANG_FLAG[lang as Lang] ?? ''} {word}
+					<LangBadge lang={lang as Lang} label={false} /> {word}
 					<a href={wordUrl(lang, word)} target="_blank" rel="noopener noreferrer" class="ml-1 align-middle text-sm font-normal text-faint hover:text-accent" title="Open definition on lexidrift.com">definition ↗</a>
 				</h1>
-				<p class="font-mono text-[11px] text-faint">rank {rank ?? '—'} in spoken {lang} · first seen {answers.length ? dateFmt(answers[0].t) : '—'}</p>
+				<p class="text-xs text-faint">rank {rank ?? '—'} in spoken {lang} · first seen {answers.length ? dateFmt(answers[0].t) : '—'}</p>
 			</div>
 			{#if card}
-				<div class="flex items-center gap-2 font-mono text-xs">
+				<div class="flex items-center gap-2 text-[13px] text-muted tabular-nums">
 					<span class="inline-block h-4 w-4 rounded" style="background:{stabilityColor(card.S)}"></span>
-					<span>S {days(card.S)} · D {card.D.toFixed(1)} · R now {pc(card.R)} · next {card.due <= Date.now() ? 'today' : `in ${days((card.due - Date.now()) / DAY)}`}</span>
+					<span>Lasts {days(card.S)}, difficulty {card.D.toFixed(1)}, recall now {pc(card.R)}, next review {card.due <= Date.now() ? 'today' : `in ${days((card.due - Date.now()) / DAY)}`}</span>
 				</div>
 			{/if}
 		</div>
 
-		<div class="grid grid-cols-2 gap-2 sm:grid-cols-4">
-			{#each [
-				{ k: 'answers', v: String(answers.length), s: `${committed.length} scheduled · ${card?.lapses ?? 0} lapses` },
-				{ k: 'accuracy', v: pc(acc), s: accCi ? `95% CI ${pc(accCi[0])}–${pc(accCi[1])}` : '' },
-				{ k: 'observed − expected', v: oe.n ? `${oe.obs - oe.exp >= 0 ? '+' : '−'}${Math.abs(oe.obs - oe.exp).toFixed(1)}` : '—', s: oe.n ? `${oe.obs}/${oe.n} recalled vs ${oe.exp.toFixed(1)} FSRS expected` : 'no scheduled reviews yet' },
-				{ k: 'time spent', v: secs(totalMs), s: `median correct ${secs(myMedian)} (yours in ${lang}: ${secs(overallMedian)})` }
-			] as t (t.k)}
-				<div class="rounded-xl border border-line bg-panel p-3">
-					<p class="label-caps">{t.k}</p>
-					<p class="mt-1 font-mono text-xl">{t.v}</p>
-					<p class="mt-0.5 text-[11px] text-faint">{t.s}</p>
-				</div>
-			{/each}
+		<div class="metrics">
+			<Metric label="Answers" value={String(answers.length)} sub="{committed.length} scheduled, forgotten {card?.lapses ?? 0}×" />
+			<Metric label="Correct" value={pc(acc)} sub={accCi ? `95% CI ${pc(accCi[0])}–${pc(accCi[1])}` : undefined} />
+			<Metric label="Against expectation" value={oe.n ? signed(oe.obs - oe.exp) : '—'} sub={oe.n ? `${oe.obs} of ${oe.n} recalled, ${oe.exp.toFixed(1)} expected` : 'no scheduled reviews yet'} />
+			<Metric label="Time spent" value={secs(totalMs)} sub="median {secs(myMedian)}, usual {secs(overallMedian)}" />
 		</div>
 
 		<Panel
-			title="memory trajectory"
-			hint="Predicted recall probability between reviews, reconstructed from the stability FSRS stored after each one, projected 30 days ahead. Dots: every answer (top = recalled, bottom = failed)."
+			title="How has this memory held up?"
+			sub="Predicted chance of recall between reviews. Dots are your answers."
+			method="Predicted recall probability between reviews, reconstructed from the stability FSRS stored after each one, projected 30 days ahead. Dots: every answer (top = recalled, bottom = failed)."
 			guide={{
 				why: 'Shows the actual life of this memory: how quickly it decayed after each review and whether your answers agreed with the prediction.',
 				read: `Solid: FSRS forgetting curve R(t) = (1 + f·t/S)^(−d), d = ${decay.toFixed(3)} read from your scheduler. Dashed: the same with this word's stability multiplier k_w and your time-independent error rate ε = ${pc(eps)} (from Memory science). Each jump back to the top is a scheduled review.`,
@@ -199,8 +198,8 @@
 
 		<div class="grid gap-4 lg:grid-cols-2">
 			<Panel
-				title="is this word harder than FSRS thinks?"
-				hint={rows.length ? `Posterior of k_w — how long you keep this word relative to FSRS (1 = as predicted). ${rows.length} scheduled reviews.` : 'Needs at least one scheduled review.'}
+				title="Is this word harder than the scheduler thinks?"
+				sub="How long you keep it compared with the prediction. 1 means as predicted." method={rows.length ? `Posterior of k_w — how long you keep this word relative to FSRS (1 = as predicted). ${rows.length} scheduled reviews.` : 'Needs at least one scheduled review.'}
 				guide={{
 					why: 'Per-word difficulty with honest uncertainty: a single miss should not label a word as hard.',
 					read: 'Bayesian model R_obs = (1 − ε)·R(t, k_w·S) with prior ln k_w ~ N(0, 0.8²) — shrinkage towards FSRS (partial pooling). The curve is the posterior density on a log axis; the band is the 90% credible interval.',
@@ -217,22 +216,22 @@
 				{/if}
 			</Panel>
 
-			<Panel title="stability ladder" hint="Stability S after each scheduled review (log scale). Each successful review should multiply it; a lapse resets it.">
+			<Panel title="How long does it last after each review?" sub="Each good review should move it up; forgetting resets it." method="Stability S after each scheduled review (log scale). Each successful review should multiply it; a lapse resets it.">
 				<LineChart series={ladder} kind="step" xScale="time" xFormat={dateFmt} yDomain={sDomain} yTicks={S_TICKS} yFormat={(v) => days(10 ** v)} yLabel="S (log)" height={190} empty="no scheduled reviews yet" />
 			</Panel>
 		</div>
 
 		<div class="grid gap-4 lg:grid-cols-2">
-			<Panel title="confusions" hint="Wrong answers that were another word you are learning — both directions.">
+			<Panel title="What do you mix it up with?" sub="Wrong answers that were another word you are learning." method="Wrong answers that were another word you are learning — both directions.">
 				{#if confusions.length}
-					<table class="w-full font-mono text-xs">
-						<thead class="text-faint"><tr><th class="py-1 text-left">word</th><th class="text-right" title="you answered that word here">you said it</th><th class="text-right" title="you answered this word when asked for that one">it said this</th></tr></thead>
+					<table class="data-table">
+						<thead><tr><th class="text-left">word</th><th title="you answered that word here">you said it</th><th title="you answered this word when asked for that one">it said this</th></tr></thead>
 						<tbody>
 							{#each confusions as c (c.word + c.lang)}
-								<tr class="border-t border-line-soft">
-									<td class="py-1"><a class="hover:text-accent hover:underline" href={statsWordUrl(c.lang, c.word)}>{LANG_FLAG[c.lang]} {c.word}</a></td>
-									<td class="text-right">{c.out || ''}</td>
-									<td class="text-right">{c.inn || ''}</td>
+								<tr>
+									<td><a class="hover:text-accent hover:underline" href={statsWordUrl(c.lang, c.word)}><LangBadge lang={c.lang as Lang} label={false} /> {c.word}</a></td>
+									<td>{c.out || ''}</td>
+									<td>{c.inn || ''}</td>
 								</tr>
 							{/each}
 						</tbody>
@@ -241,21 +240,21 @@
 					<p class="text-sm text-faint">No confusions with other words.</p>
 				{/if}
 				{#if errCounts.length}
-					<p class="mt-3 font-mono text-[11px] text-muted">error types: {errCounts.map(([k, n]) => `${k} ×${n}`).join(' · ')}</p>
+					<p class="mt-3 text-xs tabular-nums text-muted">error types: {errCounts.map(([k, n]) => `${k} ×${n}`).join(' · ')}</p>
 				{/if}
 			</Panel>
 
-			<Panel title="by exercise" hint="Accuracy per exercise format with 95% Wilson intervals, and median time of correct answers.">
-				<table class="w-full font-mono text-xs">
-					<thead class="text-faint"><tr><th class="py-1 text-left">format</th><th class="text-right">n</th><th class="text-right">correct</th><th class="text-right">95% CI</th><th class="text-right">median</th></tr></thead>
+			<Panel title="Which exercise is hardest for this word?" sub="Accuracy with 95% intervals and median answer time." method="Accuracy per exercise format with 95% Wilson intervals, and median time of correct answers.">
+				<table class="data-table">
+					<thead><tr><th class="text-left">format</th><th>n</th><th>correct</th><th>95% CI</th><th>median</th></tr></thead>
 					<tbody>
 						{#each byMode as m (m.mode)}
-							<tr class="border-t border-line-soft">
-								<td class="py-1">{m.mode}</td>
-								<td class="text-right">{m.n}</td>
-								<td class="text-right">{pc(m.ok / m.n)}</td>
-								<td class="text-right text-faint">{m.ci ? `${pc(m.ci[0])}–${pc(m.ci[1])}` : ''}</td>
-								<td class="text-right">{secs(m.med)}</td>
+							<tr>
+								<td>{m.mode}</td>
+								<td>{m.n}</td>
+								<td>{pc(m.ok / m.n)}</td>
+								<td class="text-faint">{m.ci ? `${pc(m.ci[0])}–${pc(m.ci[1])}` : ''}</td>
+								<td>{secs(m.med)}</td>
 							</tr>
 						{/each}
 					</tbody>
@@ -263,34 +262,34 @@
 			</Panel>
 		</div>
 
-		<Panel title="response time" hint="Every timed answer. Faster correct answers over time = the retrieval is becoming automatic.">
+		<Panel title="Is recall becoming automatic?" sub="Every timed answer. Falling times mean yes." method="Every timed answer. Faster correct answers over time = the retrieval is becoming automatic.">
 			<LineChart series={timing} kind="points" xScale="time" xFormat={dateFmt} yFormat={(v) => `${v.toFixed(0)}s`} yLabel="seconds" ref={overallMedian ? { type: 'y', value: overallMedian / 1000, label: `your ${lang} median` } : undefined} height={180} />
 		</Panel>
 
-		<Panel title="every answer" hint="Full history, oldest first.">
+		<Panel title="Full history" sub="Every answer, oldest first." method="Full history, oldest first.">
 			<div class="table-scroll">
-				<table class="w-full font-mono text-xs whitespace-nowrap">
-					<thead class="text-faint">
-						<tr><th class="py-1 text-left">when</th><th class="text-left">format</th><th class="text-left">kind</th><th class="text-right">result</th><th class="text-right">time</th><th class="text-right" title="FSRS recall probability before the answer">R</th><th class="text-right" title="days since previous review">gap</th><th class="pr-3 text-right">S before → after</th><th class="pl-3 text-left">note</th></tr>
+				<table class="data-table">
+					<thead>
+						<tr><th class="text-left">when</th><th class="text-left">format</th><th class="text-left">kind</th><th>result</th><th>time</th><th title="FSRS recall probability before the answer">R</th><th title="days since previous review">gap</th><th>S before → after</th><th class="text-left">note</th></tr>
 					</thead>
 					<tbody>
 						{#each answers as a, i (i)}
-							<tr class="border-t border-line-soft">
-								<td class="py-1 pr-2 text-faint">{when(a.t)}</td>
-								<td class="pr-2">{a.mode}</td>
-								<td class="pr-2 text-muted">{SRC[a.source] ?? a.source}{a.committed ? '' : ' ·'}</td>
-								<td class="text-right {a.ok ? 'text-ok' : 'text-bad'}">{a.ok ? '✓' : '✗'}{a.hint ? ' (hint)' : ''}</td>
-								<td class="text-right">{secs(a.ms)}</td>
-								<td class="text-right">{pc(a.R)}</td>
-								<td class="text-right text-faint">{a.elapsed !== null ? days(a.elapsed) : ''}</td>
-								<td class="pr-3 text-right">{a.committed && a.Sa !== null ? `${days(a.S)} → ${days(a.Sa)}` : ''}</td>
-								<td class="pl-3 text-muted">{a.err ?? ''}{a.cw !== null && log.words[a.cw] ? ` → ${log.words[a.cw].word}` : ''}</td>
+							<tr>
+								<td class="text-faint">{when(a.t)}</td>
+								<td>{a.mode}</td>
+								<td class="text-muted">{SRC[a.source] ?? a.source}{a.committed ? '' : ' ·'}</td>
+								<td class="{a.ok ? 'text-ok' : 'text-bad'}">{a.ok ? '✓' : '✗'}{a.hint ? ' (hint)' : ''}</td>
+								<td>{secs(a.ms)}</td>
+								<td>{pc(a.R)}</td>
+								<td class="text-faint">{a.elapsed !== null ? days(a.elapsed) : ''}</td>
+								<td>{a.committed && a.Sa !== null ? `${days(a.S)} → ${days(a.Sa)}` : ''}</td>
+								<td class="text-muted">{a.err ?? ''}{a.cw !== null && log.words[a.cw] ? ` → ${log.words[a.cw].word}` : ''}</td>
 							</tr>
 						{/each}
 					</tbody>
 				</table>
 			</div>
-			<p class="mt-2 font-mono text-[10px] text-faint">· = practice answer that did not update the schedule</p>
+			<p class="mt-2 text-xs text-faint">· = practice answer that did not update the schedule</p>
 		</Panel>
 	</div>
 {/if}
