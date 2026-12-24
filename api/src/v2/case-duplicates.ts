@@ -13,8 +13,10 @@ const KEEP_NOUNS = new Set(['ehe', 'paar', 'all', 'nichts']);
 
 // Najpierw usuwamy nawiasy: "pronoun (third person singular, neuter)" to jedna część mowy, a nie dwie po przecinku.
 // \b, bo "pronoun" zawiera "noun"; "nominalized verb" (rzeczownik odczasownikowy) też jest rzeczownikiem.
+// Sam rodzaj albo liczba ("noun, neuter") to nie druga część mowy.
+const QUALIFIER = /^(?:(?:masculine|feminine|neuter|singular|plural)\s*)+$/i;
 const splitPos = (pos: string | undefined) => (pos ?? '').replace(/\([^)]*\)/g, ' ')
-    .split(/[/,;&]|\bor\b|\band\b/i).map((p) => p.trim()).filter(Boolean);
+    .split(/[/,;&]|\bor\b|\band\b/i).map((p) => p.trim()).filter((p) => p && !QUALIFIER.test(p));
 const isNounPart = (part: string) => /\b(noun|nominali[sz]ed)\b/i.test(part);
 const isGrammarPart = (part: string) => /\b(pronoun|article|conjunction)\b/i.test(part);
 

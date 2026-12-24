@@ -30,6 +30,12 @@ describe('isCaseDuplicate', () => {
         expect(dup(w('ihr', 'pronoun, determiner'), w('Ihr', 'noun'))).toBe(false);
     });
 
+    it('gender and number after a comma are not a second part of speech', () => {
+        expect(dup(w('haus', 'noun, neuter'), w('Haus', 'noun, neuter'))).toBe(true);
+        expect(dup(w('es', 'pronoun, neuter singular'), w('Es', 'noun'))).toBe(true);
+        expect(dup(w('essen', 'verb, plural'), w('Essen', 'noun, neuter'))).toBe(false);
+    });
+
     it('real nouns next to a lowercase pronoun or conjunction stay apart', () => {
         expect(dup(w('ehe', 'conjunction'), w('Ehe', 'noun'))).toBe(false);
         expect(dup(w('paar', 'indefinite pronoun'), w('Paar', 'noun'))).toBe(false);
