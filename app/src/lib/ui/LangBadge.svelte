@@ -1,8 +1,9 @@
 <script lang="ts">
-	import { LANG_FLAG, LANG_TEXT, type Lang } from '../langs';
+	import { LANG_NAME, LANG_PILL, type Lang } from '../langs';
+	// label = pełna nazwa języka; bez niej sam kod (listy, tabele)
 	let { lang, label = true }: { lang: Lang; label?: boolean } = $props();
 </script>
 
-<span class="inline-flex items-center gap-1 font-mono text-[12px] font-medium uppercase {LANG_TEXT[lang]}">
-	<span aria-hidden="true">{LANG_FLAG[lang]}</span>{#if label}{lang}{/if}
+<span class="inline-flex shrink-0 items-center rounded-full px-2 py-0.5 text-[11px] leading-4 font-semibold {LANG_PILL[lang]}" title={LANG_NAME[lang]}>
+	{label ? LANG_NAME[lang] : lang.toUpperCase()}
 </span>

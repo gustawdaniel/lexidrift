@@ -51,7 +51,7 @@
 {#if supported}
 	<button
 		type="button"
-		class="btn h-10 w-10 shrink-0 px-0 {active ? 'border-bad text-bad' : ''}"
+		class="btn h-12 w-12 shrink-0 rounded-xl px-0 {active ? 'border-bad text-bad' : ''}"
 		onclick={toggle}
 		{disabled}
 		aria-label={active ? 'Stop listening' : `Say it (${lang.toUpperCase()})`}

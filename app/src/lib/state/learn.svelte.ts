@@ -2,7 +2,7 @@ import { load, save } from './storage';
 import { session } from './session.svelte';
 import type { Lang } from '../langs';
 import { isTransient, outbox, type ReviewBody } from './outbox.svelte';
-import { api, ApiError, type AnswerMode, type AnswerPayload, type Mode, type ReviewResult, type SessionItem, type SessionResponse, type SessionSync, type Stats } from './api';
+import { api, ApiError, type AnswerMode, type AnswerPayload, type Mode, type ReviewResult, type SessionItem, type SessionResponse, type ContrastLesson, type MixedUp, type SessionSync, type Stats } from './api';
 
 // ---------------------------------------------------------------------------
 // Sesja nauki: dwa poziomy planowania.
@@ -117,6 +117,7 @@ interface SavedDeck {
 	practiceScope?: 'today' | 'leeches' | null;
 	practiceTotal?: number;
 	practiceDone?: number;
+	extra?: number;
 }
 
 class LearnState {
@@ -131,6 +132,73 @@ class LearnState {
 	// liczniki całego dnia z bazy + to, co doszło od ostatniego pobrania
 	today = $state({ answers: 0, correct: 0, newWords: 0, finished: 0, minutes: 0 });
 	newLeft = $state(0);
+	// zaległe odłożone na kolejne dni przez dzienny limit; extra = ile uczeń dobrał dziś ponad limit
+	postponed = $state(0);
+	newPaused = $state(false);
+	private extra = 0;
+
+	async reviewMore(count = 20) {
+		if (this.loading) return;
+		this.extra += count;
+		await this.fetchMore();
+	}
+
+	// ---- mylone pary: lekcja przygotowuje się w tle i wchodzi dopiero między kartami (nie przerywa pisania) ----
+	lesson = $state<ContrastLesson | null>(null);
+	mixedUp = $state<MixedUp[]>([]);
+	lessonLoading = $state<string | null>(null);
+	lessonError = $state<string | null>(null);
+	private readyLesson: ContrastLesson | null = null;
+
+	private async prepareLesson(pair: MixedUp) {
+		if (this.lesson || this.readyLesson) return;
+		try {
+			this.readyLesson = await api<ContrastLesson>('/v2/exercise/contrast', { method: 'POST', body: { lang: pair.lang, words: pair.words } });
+			if (!this.current) this.showReadyLesson();
+		} catch (e) {
+			console.warn('contrast lesson failed', e); // para zostaje na liście na ekranie końcowym
+		}
+	}
+
+	private showReadyLesson() {
+		if (!this.readyLesson || this.lesson) return;
+		this.lesson = this.readyLesson;
+		this.readyLesson = null;
+	}
+
+	async openLesson(pair: MixedUp) {
+		if (this.lessonLoading) return;
+		this.lessonLoading = pair.words.join('/');
+		this.lessonError = null;
+		try {
+			this.lesson = await api<ContrastLesson>('/v2/exercise/contrast', { method: 'POST', body: { lang: pair.lang, words: pair.words } });
+		} catch (e) {
+			this.lessonError = e instanceof Error ? e.message : String(e);
+		} finally {
+			this.lessonLoading = null;
+		}
+	}
+
+	// skończona albo pominięta: para wróci po dwóch nowych pomyłkach
+	async finishLesson(correct: number, total: number) {
+		const done = this.lesson;
+		if (!done) return;
+		this.lesson = null;
+		this.mixedUp = this.mixedUp.filter((m) => !(m.lang === done.lang && m.words.join() === done.words.join()));
+		try {
+			await api('/v2/exercise/contrast/done', { method: 'POST', body: { lang: done.lang, words: done.words, correct, total } });
+		} catch (e) {
+			this.lessonError = `Could not save the lesson: ${e instanceof Error ? e.message : String(e)}`;
+		}
+	}
+
+	async loadMixedUp() {
+		try {
+			this.mixedUp = (await api<{ pairs: MixedUp[] }>('/v2/contrasts')).pairs;
+		} catch (e) {
+			this.lessonError = e instanceof Error ? e.message : String(e);
+		}
+	}
 
 	// Postęp dnia w słowach: zrobione / (zrobione + zaległe + nowe do wprowadzenia + doćwiczane).
 	// Nie-committed powtórki w kolejce są już policzone w dueTotal (nie dublujemy ich),
@@ -268,6 +336,7 @@ class LearnState {
 		this.seq = saved.seq;
 		this.sessionId = saved.sessionId;
 		this.lastShown = saved.lastShown;
+		this.extra = saved.extra ?? 0;
 		const left = saved.queue.filter((e) => e.isPractice).length;
 		this.practiceMode = left > 0;
 		this.practiceScope = left > 0 ? (saved.practiceScope ?? null) : null;
@@ -288,7 +357,8 @@ class LearnState {
 			lastShown: $state.snapshot(this.lastShown),
 			practiceScope: this.practiceScope,
 			practiceTotal: this.practiceTotal,
-			practiceDone: this.practiceDone
+			practiceDone: this.practiceDone,
+			extra: this.extra
 		};
 		save(DECK_KEY, deck);
 	}
@@ -327,9 +397,11 @@ class LearnState {
 			for (const e of this.queue) if (e.isNew && !e.committed) pendingByLang.set(e.item.lang, (pendingByLang.get(e.item.lang) ?? 0) + 1);
 			const pending = [...pendingByLang].map(([l, n]) => `${l}:${n}`).join(',');
 			const langParam = this.focusLang ? `&lang=${this.focusLang}` : '';
-			const res = await api<SessionResponse>(`/v2/session?limit=20&exclude=${encodeURIComponent(exclude)}&pending=${encodeURIComponent(pending)}${langParam}`);
+			const res = await api<SessionResponse>(`/v2/session?limit=20&exclude=${encodeURIComponent(exclude)}&pending=${encodeURIComponent(pending)}&extra=${this.extra}${langParam}`);
 			this.dueTotal = res.stats.dueTotal;
 			this.today = res.today;
+			this.postponed = res.stats.postponed ?? 0;
+			this.newPaused = res.stats.newPaused ?? false;
 			this.newLeft = Object.values(res.stats.newLeft).reduce((x, y) => x + y, 0);
 			this.dropStale(res.staleIds ?? []);
 			const have = new Set([...this.queue.map((e) => e.item.definition.id), ...outbox.definitionIds(ownerId())]);
@@ -366,8 +438,9 @@ class LearnState {
 		this.syncing = true;
 		try {
 			const ids = [...new Set(this.queue.filter((e) => !e.isPractice && !e.committed).map((e) => e.item.definition.id))];
-			const res = await api<SessionSync>('/v2/session/sync', { method: 'POST', body: { ids, lang: this.focusLang ?? undefined } });
+			const res = await api<SessionSync>('/v2/session/sync', { method: 'POST', body: { ids, lang: this.focusLang ?? undefined, extra: this.extra } });
 			this.dueTotal = res.stats.dueTotal;
+			this.postponed = res.stats.postponed ?? 0;
 			this.today = res.today;
 			if (this.dropStale(res.staleIds)) this.afterChange();
 		} catch (e) {
@@ -432,6 +505,7 @@ class LearnState {
 	}
 
 	private afterChange() {
+		this.showReadyLesson();
 		this.persist();
 		const visible = this.visibleQueue();
 		if (visible.length < 6 && !this.practiceMode) void this.fetchMore();
@@ -527,6 +601,7 @@ class LearnState {
 				probe: entry.isProbe || undefined
 		});
 		if (!res) return { score: null, rating: 0, committed: false, card: null };
+		if (res.contrast) void this.prepareLesson(res.contrast);
 
 		this.reviewedThisSession++;
 		this.today.answers++;
@@ -606,6 +681,9 @@ class LearnState {
 		this.finishedThisSession = 0;
 		this.lastShown = null;
 		this.shownCount = 0;
+		this.extra = 0;
+		this.lesson = null;
+		this.readyLesson = null;
 		this.day = dayKey();
 		this.sessionId = crypto.randomUUID();
 		save(DECK_KEY, null);

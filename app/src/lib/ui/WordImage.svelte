@@ -18,7 +18,7 @@
 	});
 </script>
 
-<div class="aspect-[4/3] w-full overflow-hidden rounded-md border border-line-soft bg-sunken">
+<div class="aspect-[4/3] w-full overflow-hidden rounded-xl bg-sunken">
 	{#if src}
 		<img {src} alt="" class="h-full w-full object-cover" />
 	{:else if error}

@@ -484,11 +484,11 @@
 	}}
 />
 
-<article class="space-y-3 sm:space-y-4">
+<article class="space-y-4 sm:space-y-5">
 	<div class="flex items-center justify-between gap-2">
 		<span class="label-caps">
 			{label}{#if mode === 'produce'} <LangBadge lang={definition.lang} label={false} />{/if}
-			{#if timerPaused && !verdict}<span class="ml-1.5 rounded bg-warn-soft px-1.5 py-0.5 font-mono text-[10px] text-warn" title="Timer paused while away — starts again when you interact">paused</span>{/if}
+			{#if timerPaused && !verdict}<span class="ml-1.5 rounded-full bg-warn-soft px-2 py-0.5 text-[11px] text-warn" title="Timer paused while away — starts again when you interact">paused</span>{/if}
 		</span>
 		<span class="flex items-center gap-2">
 			<span class="flex gap-1" title="Correct in a row: {streak}/{needed}">
@@ -499,36 +499,36 @@
 	</div>
 
 	{#if !ready && !loadError}
-		<div class="h-16 animate-pulse rounded-md bg-sunken"></div>
+		<div class="h-16 animate-pulse rounded-xl bg-sunken"></div>
 	{:else if loadError}
-		<p class="rounded-md border border-bad/40 bg-bad-soft px-3 py-2 text-sm text-bad">Could not build the exercise: {loadError}</p>
+		<p class="rounded-xl bg-bad-soft px-4 py-3 text-sm text-bad">Could not build the exercise: {loadError}</p>
 	{:else if mode === 'recognize'}
 		<div class="flex items-center gap-2">
-			<h2 class="text-2xl font-semibold tracking-tight sm:text-3xl">{definition.word}</h2>
+			<h2 class="text-3xl font-semibold tracking-tight sm:text-4xl">{definition.word}</h2>
 			<Speak lang={definition.lang} text={definition.word} />
 		</div>
 		{#if hints >= 1 && example}<p class="text-muted">{example[definition.lang]}</p>{/if}
 	{:else if mode === 'produce'}
 		{#if mono}
-			<p class="text-lg text-accent-ink sm:text-xl">{question}</p>
+			<p class="text-xl leading-snug font-medium sm:text-2xl">{question}</p>
 			{#if bridge && hints >= 2}<p class="text-muted">≈ {definition.translation[native]}</p>{/if}
 		{:else}
-			<p class="text-xl text-accent-ink sm:text-2xl">{definition.translation[native]}</p>
+			<p class="text-2xl leading-snug font-semibold tracking-tight sm:text-3xl">{definition.translation[native]}</p>
 			<p class="text-muted">{question}</p>
 		{/if}
 	{:else if mode === 'cloze' && cloze}
-		<p class="text-xl leading-snug sm:text-2xl">{cloze.sentence}</p>
-		{#if showTranslation}<p class="text-sm text-faint">{cloze.translation}</p>{/if}
-		{#if cloze.source === 'examples'}<p class="font-mono text-[11px] text-faint" title={cloze.aiError}>{fallbackLabel(cloze.aiError)}</p>{/if}
+		<p class="text-2xl leading-snug font-medium">{cloze.sentence}</p>
+		{#if showTranslation}<p class="text-[15px] text-muted">{cloze.translation}</p>{/if}
+		{#if cloze.source === 'examples'}<p class="text-xs text-faint" title={cloze.aiError}>{fallbackLabel(cloze.aiError)}</p>{/if}
 	{:else if mode === 'chunk' && chunk}
-		<p class="text-xl leading-snug sm:text-2xl">{chunk.gapped}</p>
-		{#if showTranslation}<p class="text-sm text-faint">{chunk.translation}</p>{/if}
-		{#if chunkSource?.source === 'examples'}<p class="font-mono text-[11px] text-faint" title={chunkSource.aiError}>{fallbackLabel(chunkSource.aiError)}</p>{/if}
+		<p class="text-2xl leading-snug font-medium">{chunk.gapped}</p>
+		{#if showTranslation}<p class="text-[15px] text-muted">{chunk.translation}</p>{/if}
+		{#if chunkSource?.source === 'examples'}<p class="text-xs text-faint" title={chunkSource.aiError}>{fallbackLabel(chunkSource.aiError)}</p>{/if}
 	{/if}
 
 	{#if hints >= 1 && !verdict}
 		{#if !definition.functionWord}<WordImage prompt={example?.image_prompt} />{/if}
-		<div class="space-y-1 rounded-md border border-accent/40 bg-accent-soft px-3 py-2 text-sm">
+		<div class="space-y-1 rounded-xl bg-accent-soft px-4 py-3 text-sm">
 			{#if mode === 'cloze' && cloze?.hint}<p>{cloze.hint}</p>{/if}
 			{#if mode === 'recognize' && mono}
 				{#if example}<p>{example[definition.lang]}</p>{/if}
@@ -544,7 +544,7 @@
 	{/if}
 
 	{#if !loadError}
-		<div class="flex gap-2">
+		<div class="flex flex-wrap gap-2 sm:flex-nowrap">
 			<input
 				bind:this={input}
 				bind:value={answer}
@@ -553,7 +553,7 @@
 				{oninput}
 				oncompositionend={convertImeFallback}
 				disabled={Boolean(verdict) || checking || !ready}
-				class="field h-10 min-w-0 flex-1 text-base"
+				class="field h-12 min-w-0 basis-full rounded-xl px-4 text-base sm:flex-1 sm:basis-0"
 				placeholder={mode === 'recognize' ? (mono ? `explain in ${definition.lang.toUpperCase()} or give a synonym…` : `meaning in ${native.toUpperCase()}…`) : `type in ${definition.lang.toUpperCase()}…`}
 				autocomplete="off"
 				autocorrect="off"
@@ -564,8 +564,8 @@
 			/>
 			{#if !verdict}
 				<Mic lang={answerLang} onresult={spoken} onlistening={(active) => timer.setRecording(active)} disabled={checking || !ready} />
-				<button class="btn h-10 shrink-0" onclick={useHint} disabled={hints >= 2} title="Hint (Alt+H) — lowers the score">hint{hints ? ` ${hints}/2` : ''}</button>
-				<button class="btn-primary h-10 shrink-0" onclick={check} disabled={checking || !ready}>{checking ? '…' : 'Check'}<Kbd k="⏎" /></button>
+				<button class="btn h-12 shrink-0 rounded-xl" onclick={useHint} disabled={hints >= 2} title="Hint (Alt+H) — lowers the score">Hint{hints ? ` ${hints}/2` : ''}</button>
+				<button class="btn-primary h-12 flex-1 rounded-xl px-6 text-sm sm:flex-none" onclick={check} disabled={checking || !ready}>{checking ? '…' : 'Check'}<Kbd k="⏎" /></button>
 			{/if}
 		</div>
 		{#if ruActive}
@@ -577,7 +577,7 @@
 						type="button"
 						tabindex="-1"
 						disabled={checking}
-						class="flex h-8 min-w-[2rem] cursor-pointer items-center justify-center rounded border border-line bg-sunken px-2 text-sm font-medium text-ink select-none hover:border-accent/60 hover:bg-panel active:scale-95 active:bg-accent active:text-on-accent disabled:opacity-50"
+						class="flex h-9 min-w-9 cursor-pointer items-center justify-center rounded-lg bg-sunken px-2 text-[15px] text-ink transition-colors select-none hover:bg-line active:scale-95 active:bg-accent active:text-on-accent disabled:opacity-50"
 						style="touch-action: manipulation"
 						onpointerdown={(e) => {
 							e.preventDefault();
@@ -592,21 +592,21 @@
 	{/if}
 
 	{#if scriptMismatch}
-		<p role="alert" class="rounded-md border border-warn/40 bg-warn-soft px-3 py-2 text-sm text-warn">
+		<p role="alert" class="rounded-xl bg-warn-soft px-4 py-3 text-sm text-warn">
 			Wrong alphabet / keyboard layout — switch to {scriptMismatch.wanted === 'cyrillic' ? 'Cyrillic (RU)' : 'Latin'} and try again. Not counted.
 			<span class="font-mono">{scriptMismatch.chars.join(' ')}</span>
 		</p>
 	{/if}
 
 	{#if alternative && !verdict}
-		<p role="status" class="rounded-md border border-accent/40 bg-accent-soft px-3 py-2 text-sm">
+		<p role="status" class="rounded-xl bg-accent-soft px-4 py-3 text-sm">
 			<span class="font-semibold text-accent-ink">“{alternative.answer}” fits too</span> — but we are practising another word. Try again, not counted.
 			{#if alternative.feedback}<span class="mt-1 block text-muted">{alternative.feedback}</span>{/if}
 		</p>
 	{/if}
 
 	{#if checkError}
-		<p class="rounded-md border border-bad/40 bg-bad-soft px-3 py-2 text-sm text-bad">Check failed: {checkError}</p>
+		<p class="rounded-xl bg-bad-soft px-4 py-3 text-sm text-bad">Check failed: {checkError}</p>
 		<div class="flex gap-2">
 			<button class="btn flex-1" onclick={() => submit(false)}>I was wrong</button>
 			<button class="btn flex-1" onclick={() => submit(true)}>I was right</button>
@@ -614,26 +614,26 @@
 	{/if}
 
 	{#if verdict?.exerciseBroken}
-		<div class="space-y-2 rounded-md border border-warn/40 bg-warn-soft p-3 text-sm">
+		<div class="space-y-2 rounded-xl bg-warn-soft p-4 text-sm">
 			<p class="font-semibold text-warn">This exercise was broken</p>
 			<p>The expected answer “{expected}” does not really fit. It has been removed and this answer does not count.</p>
 			{#if verdict.feedback}<p class="text-faint">{verdict.feedback}</p>{/if}
 		</div>
-		<button class="btn-primary w-full" onclick={() => { stopSpeaking(); onvoid(); }}>Next<Kbd k="⏎" /></button>
+		<button class="btn-primary h-12 w-full rounded-xl text-sm" onclick={() => { stopSpeaking(); onvoid(); }}>Next<Kbd k="⏎" /></button>
 	{:else if verdict}
-		<div class="space-y-2 rounded-md border p-3 {verdict.correct ? 'border-ok/40 bg-ok-soft' : 'border-bad/40 bg-bad-soft'}">
+		<div class="space-y-2 rounded-xl p-4 {verdict.correct ? 'bg-ok-soft' : 'bg-bad-soft'}">
 			<div class="flex flex-wrap items-center gap-2">
 				<span class="font-semibold {verdict.correct ? 'text-ok' : 'text-bad'}">{verdict.correct ? 'Correct' : 'Not quite'}</span>
-				<span class="font-mono">{verdict.correctForm}</span>
+				<span class="text-lg font-medium">{verdict.correctForm}</span>
 				{#if answerLang === definition.lang}<Speak lang={definition.lang} text={verdict.correctForm} />{/if}
 			</div>
 			{#if verdict.feedback}<p class="text-sm">{verdict.feedback}</p>{/if}
-			{#if verdict.by === 'fallback'}<p class="font-mono text-[11px] text-faint" title={verdict.aiError}>checked without AI (AI unavailable)</p>{/if}
+			{#if verdict.by === 'fallback'}<p class="text-xs text-faint" title={verdict.aiError}>checked without AI (AI unavailable)</p>{/if}
 		</div>
 		<!-- po odpowiedzi: obraz i pełny obraz słowa, żeby utrwalić połączenie -->
 		<!-- jeden obraz na słowo (z cache), nie na zdanie; słowa funkcyjne nie mają sensownego obrazu -->
 		{#if !definition.functionWord}<WordImage prompt={example?.image_prompt} />{/if}
-		<div class="space-y-1 rounded-md border border-line-soft bg-sunken p-3 text-sm">
+		<div class="space-y-1.5 rounded-xl bg-sunken p-4 text-sm">
 			<div class="flex flex-wrap items-center gap-2">
 				<span class="text-base font-semibold">{definition.word}</span>
 				<Speak lang={definition.lang} text={definition.word} />
@@ -641,7 +641,7 @@
 				{#if backupLang && !showBackup}
 					<button
 						type="button"
-						class="ml-auto cursor-pointer rounded border border-line bg-panel px-1.5 py-0.5 font-mono text-[10px] text-faint hover:border-accent hover:text-ink"
+						class="btn-quiet ml-auto h-8 text-xs"
 						onclick={() => (showBackup = true)}
 					>
 						{LANG_FLAG[backupLang]} {backupLang.toUpperCase()}
@@ -658,24 +658,24 @@
 				<div class="flex items-center gap-2"><span>{chunk.text}</span><Speak lang={definition.lang} text={chunk.text} label="Play phrase" /></div>
 			{:else if mode === 'cloze' && cloze && fullSentence}
 				<div class="flex items-center gap-2"><span>{fullSentence}</span><Speak lang={definition.lang} text={fullSentence} label="Play sentence" /></div>
-				<p class="text-faint">{cloze.translation}</p>
+				<p class="text-muted">{cloze.translation}</p>
 			{:else if example}
 				<div class="flex items-center gap-2"><span>{example[definition.lang]}</span><Speak lang={definition.lang} text={example[definition.lang]} label="Play example" /></div>
-				{#if bridge}<p class="text-faint">{example[native]}</p>{/if}
+				{#if bridge}<p class="text-muted">{example[native]}</p>{/if}
 			{/if}
 		</div>
-		{#if sendError}<p class="rounded-md border border-bad/40 bg-bad-soft px-3 py-2 text-sm text-bad">Could not save the answer: {sendError}</p>{/if}
+		{#if sendError}<p class="rounded-xl bg-bad-soft px-4 py-3 text-sm text-bad">Could not save the answer: {sendError}</p>{/if}
 		<div class="flex gap-2">
 			{#if !verdict.correct}
-				<button class="btn" onclick={() => submit(true)} disabled={sending} title="Count it as correct">I was right</button>
+				<button class="btn h-12 rounded-xl" onclick={() => submit(true)} disabled={sending} title="Count it as correct">I was right</button>
 			{/if}
-			<button class="btn-primary flex-1" onclick={() => submit(verdict!.correct)} disabled={sending}>Next<Kbd k="⏎" /></button>
+			<button class="btn-primary h-12 flex-1 rounded-xl text-sm" onclick={() => submit(verdict!.correct)} disabled={sending}>Next<Kbd k="⏎" /></button>
 		</div>
 	{/if}
 
 	{#if !verdict?.exerciseBroken}
 		<div class="flex justify-end">
-			<button class="text-[11px] text-faint hover:text-bad" onclick={openReport} title="Report a problem with this card (grammar, translation, image…)">report a problem</button>
+			<button class="btn-quiet h-8 text-xs" onclick={openReport} title="Report a problem with this card (grammar, translation, image…)">Report a problem</button>
 		</div>
 	{/if}
 	{#if reportOpen}

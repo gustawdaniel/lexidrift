@@ -18,9 +18,9 @@
 	let open = $state(false);
 </script>
 
-<section class="min-w-0 rounded-xl border border-line bg-panel p-3 sm:p-4">
+<section class="min-w-0 rounded-2xl border border-line bg-panel p-4 sm:p-5">
 	<div class="mb-1 flex items-start justify-between gap-2">
-		<h2 class="label-caps pt-0.5">{title}</h2>
+		<h2 class="pt-0.5 text-[15px] font-semibold">{title}</h2>
 		{#if guide}
 			<button
 				type="button"

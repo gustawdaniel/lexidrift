@@ -19,12 +19,13 @@ export const LANG_TEXT: Record<Lang, string> = {
 	pl: 'text-l-pl',
 	ru: 'text-l-ru'
 };
-export const LANG_BORDER: Record<Lang, string> = {
-	en: 'border-l-en',
-	de: 'border-l-de',
-	es: 'border-l-es',
-	pl: 'border-l-pl',
-	ru: 'border-l-ru'
+// etykieta języka: jego kolor na bladym tle tego samego koloru
+export const LANG_PILL: Record<Lang, string> = {
+	en: 'bg-l-en/10 text-l-en',
+	de: 'bg-l-de/10 text-l-de',
+	es: 'bg-l-es/10 text-l-es',
+	pl: 'bg-l-pl/10 text-l-pl',
+	ru: 'bg-l-ru/10 text-l-ru'
 };
 
 // Link do wyrenderowanej podstrony definicji słowa na landingu (lexidrift.com)

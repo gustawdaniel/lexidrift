@@ -1,4 +1,5 @@
 <script lang="ts">
+	import { goto } from '$app/navigation';
 	import { api, errorMessage, type Me } from '#lib/state/api.js';
 	import { session } from '#lib/state/session.svelte.js';
 	import { learn } from '#lib/state/learn.svelte.js';
@@ -13,6 +14,7 @@
 	let learning = $state<Lang[]>([]);
 	let newPerDay = $state(10);
 	let newPerDayByLang = $state<Partial<Record<Lang, number>>>({});
+	let maxReviews = $state(60);
 	let explainVia = $state<Partial<Record<Lang, Lang>>>({});
 	let saving = $state(false);
 	let message = $state<{ ok: boolean; text: string } | null>(null);
@@ -24,11 +26,17 @@
 		learning = [...me.learningLanguages];
 		newPerDay = me.newPerDay;
 		newPerDayByLang = { ...me.newPerDayByLang };
+		maxReviews = me.maxReviewsPerDay ?? 60;
 		explainVia = { ...me.explainVia };
 	});
 
 	function toggle(l: Lang) {
 		learning = learning.includes(l) ? learning.filter((x) => x !== l) : [...learning, l];
+	}
+
+	function logout() {
+		session.logout();
+		void goto('/login');
 	}
 
 	async function save() {
@@ -43,6 +51,7 @@
 					learningLanguages: learning,
 					newPerDay,
 					newPerDayByLang: perLang,
+					maxReviewsPerDay: Math.max(10, Math.min(1000, Math.round(maxReviews) || 60)),
 					explainVia: Object.fromEntries(learning.map((l) => [l, explainVia[l] ?? native]))
 				}
 			});
@@ -58,17 +67,14 @@
 
 <svelte:head><title>Settings · lexidrift</title></svelte:head>
 
-<h1 class="mb-6 text-xl font-semibold">Settings</h1>
+<h1 class="mb-6 text-2xl font-semibold tracking-tight">Settings</h1>
 
-<section class="space-y-6">
-	<div>
-		<p class="label-caps mb-2">Native language (default explanations + optional backup translations)</p>
-		<select class="field max-w-xs" bind:value={native}>
-			{#each LANGS as l (l)}<option value={l}>{LANG_FLAG[l]} {LANG_NAME[l]}</option>{/each}
-		</select>
-		<p class="mt-1.5 text-xs text-faint">When you study a language through another one (e.g. German via English), you can reveal a backup translation in your native language with one tap on hard words or song lines.</p>
-	</div>
-
+<div class="space-y-5">
+	<section class="card space-y-6 p-5 sm:p-6">
+		<div>
+			<h2 class="text-base font-semibold">Languages and daily plan</h2>
+			<p class="text-sm text-muted">Synced to your account. Press Save to apply.</p>
+		</div>
 	<div>
 		<p class="label-caps mb-2">I learn (mixed in one session)</p>
 		<div class="flex flex-wrap gap-2">
@@ -79,6 +85,14 @@
 			{/each}
 		</div>
 		<p class="mt-2 text-xs text-faint">Similar languages (e.g. Russian next to Polish) interfere more — each language has its own colour to keep them apart.</p>
+	</div>
+
+	<div>
+		<p class="label-caps mb-2">Native language (default explanations + optional backup translations)</p>
+		<select class="field max-w-xs" bind:value={native}>
+			{#each LANGS as l (l)}<option value={l}>{LANG_FLAG[l]} {LANG_NAME[l]}</option>{/each}
+		</select>
+		<p class="mt-1.5 text-xs text-faint">When you study a language through another one (e.g. German via English), you can reveal a backup translation in your native language with one tap on hard words or song lines.</p>
 	</div>
 
 	{#if learning.length}
@@ -100,6 +114,11 @@
 			</p>
 		</div>
 	{/if}
+	<div>
+		<label class="label-caps mb-2 block" for="max-reviews">Reviews per day (all languages together)</label>
+		<input id="max-reviews" type="number" min="10" max="1000" step="5" class="field w-24" bind:value={maxReviews} />
+		<p class="mt-2 text-xs text-faint">Words closest to being forgotten come first; the rest moves to the next days. You can always ask for more after a session.</p>
+	</div>
 
 	<div>
 		<p class="label-caps mb-2">New words per day (per language)</p>
@@ -125,6 +144,17 @@
 		<p class="mt-2 text-xs text-faint">Fewer new words are introduced automatically when reviews pile up.</p>
 	</div>
 
+	<div class="flex items-center gap-3 border-t border-line pt-5">
+		<button class="btn-primary" onclick={save} disabled={saving || learning.filter((l) => l !== native).length === 0}>{saving ? 'Saving…' : 'Save'}</button>
+		{#if message}<span class="text-sm {message.ok ? 'text-ok' : 'text-bad'}">{message.text}</span>{/if}
+	</div>
+	</section>
+
+	<section class="card space-y-6 p-5 sm:p-6">
+		<div>
+			<h2 class="text-base font-semibold">This device</h2>
+			<p class="text-sm text-muted">Applied immediately and kept in this browser.</p>
+		</div>
 	<div>
 		<p class="label-caps mb-2">Theme</p>
 		<div class="flex flex-wrap gap-2">
@@ -145,7 +175,7 @@
 		<p class="label-caps mb-2">Auto-read</p>
 		<label class="flex items-center gap-2 text-sm">
 			<input type="checkbox" checked={prefs.autoRead} onchange={(e) => prefs.setAutoRead(e.currentTarget.checked)} />
-			Read words and sentences aloud automatically (saved in this browser)
+			Read words and sentences aloud automatically
 		</label>
 	</div>
 
@@ -160,24 +190,25 @@
 		</div>
 		<p class="mt-2 text-xs text-faint">
 			{RU_KEYBOARD_MODES.find((m) => m.id === prefs.ruKeyboard)?.hint}
-			Active only when answering in Russian (saved in this browser).
+			Active only when answering in Russian.
 		</p>
 	</div>
+	</section>
 
-	<ReminderSettings />
+	<section class="card p-5 sm:p-6"><ReminderSettings /></section>
 
-	<ReadingQueue />
+	<section class="card p-5 sm:p-6"><ReadingQueue /></section>
 
-	<div class="flex items-center justify-between gap-3 rounded-xl border border-line bg-panel p-4">
+	<div class="flex items-center justify-between gap-3 card p-5 sm:p-6">
 		<div>
 			<p class="text-sm font-medium">AI Tutor prompt & MCP server</p>
 			<p class="mt-0.5 text-xs text-muted">Export your mistakes for ChatGPT / Claude or create a personal MCP token for <code>api.lexidrift.com/mcp</code>.</p>
 		</div>
-		<a href="/stats/tutor" class="btn shrink-0 text-xs">Open →</a>
+		<a href="/stats/tutor" class="btn shrink-0 text-xs">Open</a>
 	</div>
 
-	<div class="flex items-center gap-3">
-		<button class="btn-primary" onclick={save} disabled={saving || learning.filter((l) => l !== native).length === 0}>{saving ? 'Saving…' : 'Save'}</button>
-		{#if message}<span class="text-sm {message.ok ? 'text-ok' : 'text-bad'}">{message.text}</span>{/if}
+	<div class="flex items-center justify-between gap-3 px-1">
+		<p class="min-w-0 truncate text-sm text-muted">{session.me?.email ?? ''}</p>
+		<button class="btn-danger shrink-0" onclick={logout}>Log out</button>
 	</div>
-</section>
+</div>

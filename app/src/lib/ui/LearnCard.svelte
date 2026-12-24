@@ -95,29 +95,29 @@
 
 <svelte:window onkeydown={onkey} />
 
-<article class="space-y-4">
+<article class="space-y-5">
 	<div class="flex items-center justify-between">
 		<span class="label-caps">
-			new word · #{definition.rank}{definition.functionWord ? ' · learn it in phrases' : ''}{#if queued} · from {queued.bookTitle ?? (queued.source === 'readest' ? 'Readest' : queued.source === 'song' ? 'song' : 'queue')}{/if}
+			New word · #{definition.rank}{definition.functionWord ? ' · learn it in phrases' : ''}{#if queued} · from {queued.bookTitle ?? (queued.source === 'readest' ? 'Readest' : queued.source === 'song' ? 'song' : 'queue')}{/if}
 		</span>
 		<LangBadge lang={definition.lang} />
 	</div>
 	{#if !definition.functionWord}<WordImage prompt={example?.image_prompt} />{/if}
 	<div class="flex items-center gap-2">
-		<h2 class="text-3xl font-semibold tracking-tight">{definition.word}</h2>
+		<h2 class="text-3xl font-semibold tracking-tight sm:text-4xl">{definition.word}</h2>
 		<Speak lang={definition.lang} text={definition.word} />
-		{#if example?.part_of_speech}<span class="font-mono text-xs text-faint">{example.part_of_speech}</span>{/if}
+		{#if example?.part_of_speech}<span class="text-sm text-faint">{example.part_of_speech}</span>{/if}
 	</div>
 	{#if mono || !bridge}
-		<p class="text-lg text-accent-ink">{definition.definition[definition.lang]}</p>
+		<p class="text-xl leading-snug font-medium">{definition.definition[definition.lang]}</p>
 		{#if bridge}<p class="text-sm text-faint">≈ {definition.translation[native]}</p>{/if}
 	{:else}
-		<p class="text-lg text-accent-ink">{definition.translation[native]}</p>
+		<p class="text-xl leading-snug font-medium">{definition.translation[native]}</p>
 		<p class="text-muted">{definition.definition[native]}</p>
 	{/if}
 	{#if backupLang}
 		{#if showBackup}
-			<div class="rounded-md border border-line-soft bg-sunken/70 px-3 py-2 text-sm">
+			<div class="rounded-xl bg-sunken px-4 py-3 text-sm">
 				<p class="font-medium text-ink">
 					<span class="mr-1.5 text-xs">{LANG_FLAG[backupLang]}</span>{definition.translation[backupLang]}
 				</p>
@@ -131,7 +131,7 @@
 		{:else}
 			<button
 				type="button"
-				class="cursor-pointer rounded border border-line bg-sunken px-2 py-0.5 font-mono text-[11px] text-faint hover:border-accent hover:text-ink"
+				class="btn-quiet -ml-2.5"
 				onclick={() => (showBackup = true)}
 			>
 				{LANG_FLAG[backupLang]} Show in {backupLang.toUpperCase()}
@@ -140,8 +140,8 @@
 	{/if}
 
 	{#if queued?.contextSentence}
-		<div class="space-y-1 rounded-md border border-accent-line bg-accent-soft/50 p-3">
-			<p class="font-mono text-[10px] tracking-wider text-accent-ink uppercase">{queued.bookTitle ? `From ${queued.bookTitle}` : 'From your reading'}</p>
+		<div class="space-y-1 rounded-xl bg-accent-soft p-4">
+			<p class="text-xs font-medium text-accent-ink">{queued.bookTitle ? `From ${queued.bookTitle}` : 'From your reading'}</p>
 			<div class="flex items-start gap-2">
 				<p class="flex-1 text-sm">{queued.contextSentence}</p>
 				<Speak lang={definition.lang} text={queued.contextSentence} label="Play book sentence" />
@@ -153,36 +153,36 @@
 		{#if chunks}
 			<ul class="space-y-2">
 				{#each chunks.chunks as c (c.text)}
-					<li class="rounded-md border border-line-soft bg-sunken p-3">
+					<li class="rounded-xl bg-sunken p-4">
 						<div class="flex items-start gap-2">
 							<p class="flex-1">{c.text}</p>
 							<Speak lang={definition.lang} text={c.text} label="Play phrase" />
 						</div>
-						{#if c.translation}<p class="text-sm text-faint">{c.translation}</p>{/if}
+						{#if c.translation}<p class="text-sm text-muted">{c.translation}</p>{/if}
 					</li>
 				{/each}
 			</ul>
-			{#if chunks.source === 'examples'}<p class="font-mono text-[11px] text-faint" title={chunks.aiError}>phrases from examples (AI unavailable)</p>{/if}
+			{#if chunks.source === 'examples'}<p class="text-xs text-faint" title={chunks.aiError}>phrases from examples (AI unavailable)</p>{/if}
 		{:else if chunksError}
-			<p class="rounded-md border border-bad/40 bg-bad-soft px-3 py-2 text-sm text-bad">Could not load phrases: {chunksError}</p>
+			<p class="rounded-xl bg-bad-soft px-4 py-3 text-sm text-bad">Could not load phrases: {chunksError}</p>
 		{:else}
-			<div class="h-24 animate-pulse rounded-md bg-sunken"></div>
+			<div class="h-24 animate-pulse rounded-xl bg-sunken"></div>
 		{/if}
 	{:else if example}
-		<div class="space-y-1 rounded-md border border-line-soft bg-sunken p-3">
+		<div class="space-y-1 rounded-xl bg-sunken p-4">
 			<div class="flex items-start gap-2">
 				<p class="flex-1">{example[definition.lang]}</p>
 				<Speak lang={definition.lang} text={example[definition.lang]} label="Play example" />
 			</div>
-			{#if bridge}<p class="text-sm text-faint">{example[native]}</p>{/if}
+			{#if bridge}<p class="text-sm text-muted">{example[native]}</p>{/if}
 		</div>
 	{/if}
 	<div class="flex gap-2 pt-2">
-		<button class="btn-primary flex-1" onclick={() => done(false)} disabled={busy}>Got it <Kbd k="⏎" /></button>
-		<button class="btn flex-1" onclick={() => done(true)} disabled={busy}>Already know it <Kbd k="2" /></button>
+		<button class="btn-primary h-12 flex-1 rounded-xl text-sm" onclick={() => done(false)} disabled={busy}>Got it <Kbd k="⏎" /></button>
+		<button class="btn h-12 flex-1 rounded-xl text-sm" onclick={() => done(true)} disabled={busy}>Already know it <Kbd k="2" /></button>
 	</div>
 	<div class="flex justify-end">
-		<button class="text-[11px] text-faint hover:text-bad" onclick={() => { stopSpeaking(); reportOpen = true; }}>report a problem</button>
+		<button class="btn-quiet h-8 text-xs" onclick={() => { stopSpeaking(); reportOpen = true; }}>Report a problem</button>
 	</div>
 	{#if reportOpen}
 		<ReportDialog

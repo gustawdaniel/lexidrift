@@ -330,3 +330,63 @@ describe('answers without a connection', () => {
 		expect(waiting()).toHaveLength(1);
 	});
 });
+
+describe('daily limit', () => {
+	it('"review more" asks for extra words, keeps the choice after a restart and forgets it the next day', async () => {
+		const l = await started();
+		await l.reviewMore(20);
+		expect(calls('/v2/session?').at(-1)![0]).toContain('extra=20');
+		const again = await started();
+		await again.fetchMore();
+		expect(calls('/v2/session?').at(-1)![0]).toContain('extra=20');
+		vi.setSystemTime(new Date(2026, 11, 24, 9, 0));
+		const nextDay = await started();
+		await nextDay.fetchMore();
+		expect(calls('/v2/session?').at(-1)![0]).toContain('extra=0');
+	});
+});
+
+describe('mixed-up pairs', () => {
+	const pair = { lang: 'es', words: ['para', 'por'], mistakes: 2 };
+	const lesson = { lang: 'es', words: ['para', 'por'], rule: 'r', items: [{ gapped: '___ ti', answer: 'para', translation: 't' }] };
+	async function afterMistake(exercise: () => Promise<unknown>) {
+		server.items = [item('por'), item('casa')];
+		const l = await started();
+		const base = api.getMockImplementation()!;
+		api.mockImplementation(async (path: string, init?: object) => {
+			if (path === '/v2/exercise/contrast') return exercise();
+			if (path === '/v2/exercise/contrast/done') return { ok: true };
+			const res = await base(path, init);
+			return path === '/v2/review' ? { ...res, contrast: pair } : res;
+		});
+		await l.answer(l.queue[0], reply(false));
+		return l;
+	}
+
+	it('the lesson never interrupts the card on screen, it comes after the next answer', async () => {
+		const l = await afterMistake(async () => lesson);
+		await vi.waitFor(() => expect(calls('/v2/exercise/contrast')).toHaveLength(1));
+		await idle(l);
+		expect(l.lesson).toBeNull();
+		await l.answer(l.queue[0], reply(true));
+		expect(l.lesson).toEqual(lesson);
+		const before = words(l);
+		await l.finishLesson(3, 4);
+		expect(l.lesson).toBeNull();
+		expect(words(l)).toEqual(before);
+		expect(api).toHaveBeenLastCalledWith('/v2/exercise/contrast/done', { method: 'POST', body: { lang: 'es', words: ['para', 'por'], correct: 3, total: 4 } });
+	});
+
+	it('a failed lesson does not stop the session', async () => {
+		const warn = vi.spyOn(console, 'warn').mockImplementation(() => undefined);
+		const l = await afterMistake(async () => {
+			throw new Error('AI down');
+		});
+		await vi.waitFor(() => expect(warn).toHaveBeenCalled());
+		await idle(l);
+		await l.answer(l.queue[0], reply(true));
+		expect(l.lesson).toBeNull();
+		expect(l.error).toBeNull();
+		warn.mockRestore();
+	});
+});

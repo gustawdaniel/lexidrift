@@ -2,4 +2,4 @@
 	let { k }: { k: string } = $props();
 </script>
 
-<kbd class="ml-1 hidden rounded border border-line px-1 text-faint sm:inline">{k}</kbd>
+<kbd class="ml-0.5 hidden rounded px-1 text-current opacity-60 pointer-fine:sm:inline">{k}</kbd>

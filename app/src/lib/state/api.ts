@@ -260,7 +260,8 @@ export interface SessionResponse {
 	nativeLanguage: Lang;
 	learningLanguages: Lang[];
 	items: SessionItem[];
-	stats: { dueTotal: number; newLeft: Record<string, number> };
+	// dueTotal = zostało na dziś w ramach dziennego limitu; postponed = zaległe odłożone na kolejne dni
+	stats: { dueTotal: number; postponed?: number; newPaused?: boolean; newLeft: Record<string, number> };
 	today: { answers: number; correct: number; newWords: number; finished: number; minutes: number };
 	latency: Record<string, number>;
 	// karty z naszej kolejki zrobione już na innym urządzeniu (starsze API ich nie zwraca)
@@ -269,7 +270,7 @@ export interface SessionResponse {
 
 export interface SessionSync {
 	staleIds: string[];
-	stats: { dueTotal: number };
+	stats: { dueTotal: number; postponed?: number };
 	today: SessionResponse['today'];
 }
 
@@ -283,11 +284,26 @@ export interface Me {
 	explainVia: Partial<Record<Lang, Lang>>;
 	newPerDay: number;
 	newPerDayByLang?: Partial<Record<Lang, number>>;
+	maxReviewsPerDay?: number; // wszystkie języki razem
 	// wieczorne przypomnienie (Web Push); available = serwer ma klucze VAPID
 	reminder?: { enabled: boolean; time: string; available: boolean };
 }
 
+// mylona para słów i lekcja, która pokazuje je obok siebie
+export interface MixedUp {
+	lang: Lang;
+	words: [string, string];
+	mistakes: number;
+}
+export interface ContrastLesson {
+	lang: Lang;
+	words: [string, string];
+	rule: string;
+	items: { gapped: string; answer: string; translation: string }[];
+}
+
 export interface ReviewResult {
+	contrast?: MixedUp; // ta odpowiedź to kolejna pomyłka w tej samej parze
 	score: number | null;
 	rating: number;
 	committed: boolean;
