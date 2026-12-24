@@ -288,6 +288,7 @@ export interface Me {
 	activeGoalByLang?: Partial<Record<Lang, number>>; // tyle najczęstszych słów chcę sam używać
 	maxReviewsPerDay?: number; // wszystkie języki razem
 	interests?: string[]; // tematy, o których mogą być zdania
+	tone?: string; // ton tych zdań, np. absurdalny humor
 	// wieczorne przypomnienie (Web Push); available = serwer ma klucze VAPID
 	reminder?: { enabled: boolean; time: string; available: boolean };
 }

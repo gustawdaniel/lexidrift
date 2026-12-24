@@ -15,6 +15,7 @@
 	let maxReviews = $state(60);
 	let activeGoal = $state<Partial<Record<Lang, number>>>({});
 	let interests = $state<string[]>([]);
+	let tone = $state('');
 	let explainVia = $state<Partial<Record<Lang, Lang>>>({});
 	let saving = $state(false);
 	let message = $state<{ ok: boolean; text: string } | null>(null);
@@ -29,6 +30,7 @@
 		maxReviews = me.maxReviewsPerDay ?? 60;
 		activeGoal = { ...me.activeGoalByLang };
 		interests = [...(me.interests ?? [])];
+		tone = me.tone ?? '';
 		explainVia = { ...me.explainVia };
 	});
 
@@ -56,6 +58,7 @@
 					maxReviewsPerDay: Math.max(10, Math.min(1000, Math.round(maxReviews) || 60)),
 					activeGoalByLang: Object.fromEntries(learning.map((l) => [l, Math.max(0, Math.min(20_000, Math.round(activeGoal[l] ?? DEFAULT_GOAL)))])),
 					interests: $state.snapshot(interests),
+					tone: tone.trim(),
 					explainVia: Object.fromEntries(learning.map((l) => [l, explainVia[l] ?? native]))
 				}
 			});
@@ -142,7 +145,7 @@
 		<p class="mt-2 text-[13px] text-muted">Words closest to being forgotten come first; the rest moves to the next days. You can always ask for more after a session.</p>
 	</div>
 
-	<TopicPicker bind:topics={interests} />
+	<TopicPicker bind:topics={interests} bind:tone />
 
 	<div>
 		<p class="label-caps mb-2">My language</p>

@@ -2,7 +2,7 @@
 	// Tematy, o których mogą być zdania. Zdanie codzienne zostaje, gdy temat nie pasuje do słowa.
 	const MAX = 8;
 	const IDEAS = ['football', 'cooking', 'travel', 'programming', 'science', 'music', 'films', 'running'];
-	let { topics = $bindable() }: { topics: string[] } = $props();
+	let { topics = $bindable(), tone = $bindable() }: { topics: string[]; tone: string } = $props();
 	let typed = $state('');
 
 	const same = (a: string, b: string) => a.trim().toLowerCase() === b.trim().toLowerCase();
@@ -47,7 +47,11 @@
 			</div>
 		{/if}
 	{/if}
+	{#if topics.length}
+		<label class="mt-4 mb-1.5 block text-[13px] text-muted" for="tone">Tone of these sentences</label>
+		<input id="tone" class="field max-w-sm" maxlength="120" placeholder="For example: dry, absurd humour" bind:value={tone} />
+	{/if}
 	<p class="mt-2 max-w-prose text-[13px] text-muted">
-		About half of the new sentences will be set in these topics, when the word fits. The rest stay everyday, so you learn the word and not one context. Topics are sent to the AI that writes the sentences, so leave out anything private.
+		About half of the new sentences will be set in these topics, when the word fits. The rest stay everyday, so you learn the word and not one context. Topics and tone are sent to the AI that writes the sentences, so leave out anything private.
 	</p>
 </div>

@@ -45,6 +45,7 @@ Filtry języka i okresu działają na wszystkie liczby w `Progress`, bo wszystki
 
 * **Nowe zdanie przy każdym powrocie.** Słowo wraca najpierw w zdaniu, którego jeszcze nie widziałeś, potem w widzianym najdawniej. Gdy zostaje najwyżej jedno nowe, następne powstaje w tle (do 12 na słowo, do 80 dziennie na osobę). Kod: `api/src/v2/sentences.ts`.
 * **Tematy** (`Settings › Topics I like`): około połowy nowych zdań jest z Twoich tematów, o ile słowo do nich pasuje. Gdy nie pasuje albo zdanie nie przejdzie kontroli, powstaje codzienne. Zdania mają te same kontrole co zwykłe, a dodatkowo najwyżej jedno rzadkie słowo poza ćwiczonym i tematem.
+* **Ton** (np. absurdalny humor) dotyczy tylko zdań z tematów. Kontrola ocenia wtedy sam język, nie prawdopodobieństwo treści. Podtekst tak, dosłowność nie; bez prawdziwych osób.
 * **Własne teksty.** Poprawione zdania, w których użyłeś zadanego słowa, wracają jako zdania z luką.
 * Zdania z tematów i tekstów mają `userId` i widzi je tylko ich autor. Usunięcie tematu przestaje je pokazywać.
 * **Stopnie słowa** (`api/src/v2/ladder.ts`): rozumiane → podane na pytanie → podane w nowym zdaniu → użyte we własnym tekście. Liczy się pierwsza odpowiedź dnia, późniejszego niż poznanie słowa, bez podpowiedzi. Treść pytań zapisujemy od 2026-12-24; o wcześniejszych nie zgadujemy, czy zdanie było nowe.

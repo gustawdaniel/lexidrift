@@ -77,7 +77,7 @@ export function tooHard(text: string, allowed: string[], isCommon: (w: string) =
 
 export interface GrowParams {
     definitionId: ObjectId; word: string; lang: string; nativeLang: string; meaning: string; kind: Kind; uid: ObjectId;
-    interests: string[]; known: KnownWord; words: {word: string; rank: number}[]; log: Pick<FastifyBaseLogger, 'warn'>;
+    interests: string[]; tone: string; known: KnownWord; words: {word: string; rank: number}[]; log: Pick<FastifyBaseLogger, 'warn'>;
 }
 const busy = new Set<string>();
 const failedAt = new Map<string, number>();
@@ -101,10 +101,10 @@ export async function growSentences(database: Db, p: GrowParams, random = Math.r
         const make = async (topic?: string): Promise<{exercise: object; count: number} | null> => {
             const fine = (text: string, answer: string) => !known.has(normalize(text)) && !(rated && tooHard(text, [p.word, answer, topic ?? ''], (w) => common.has(normalize(w))));
             if (p.kind === 'cloze') {
-                const ex = await generateCloze(p.word, p.lang, p.nativeLang, p.meaning, p.known, {topic, avoid});
+                const ex = await generateCloze(p.word, p.lang, p.nativeLang, p.meaning, p.known, {topic, tone: p.tone, avoid});
                 return fine(ex.sentence.replace('___', ex.answer), ex.answer) ? {exercise: ex, count: 1} : null;
             }
-            const chunks = (await generateChunks(p.word, p.lang, p.nativeLang, p.known, {topic, avoid})).filter((c) => fine(c.text, c.answer)).slice(0, MAX_SENTENCES - pool.length);
+            const chunks = (await generateChunks(p.word, p.lang, p.nativeLang, p.known, {topic, tone: p.tone, avoid})).filter((c) => fine(c.text, c.answer)).slice(0, MAX_SENTENCES - pool.length);
             return chunks.length ? {exercise: {chunks}, count: chunks.length} : null;
         };
         const topic = p.interests.length && random() < 0.5 ? p.interests[Math.floor(random() * p.interests.length)] : undefined;

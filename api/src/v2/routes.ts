@@ -57,6 +57,7 @@ interface UserDoc {
     maxReviewsPerDay?: number;
     activeGoalByLang?: Partial<Record<Lang, number>>; // tyle najczęstszych słów chcę sam używać
     interests?: string[]; // tematy, o których mogą być zdania
+    tone?: string; // ton tych zdań, np. absurdalny humor
     reminder?: Reminder;
 }
 
@@ -124,6 +125,7 @@ function settingsOf(user: UserDoc) {
         maxReviewsPerDay: user.maxReviewsPerDay ?? DEFAULT_MAX_REVIEWS,
         activeGoalByLang: Object.fromEntries(learning.map((l) => [l, user.activeGoalByLang?.[l] ?? DEFAULT_ACTIVE_GOAL])) as Record<Lang, number>,
         interests: user.interests ?? [],
+        tone: user.tone ?? '',
         newPerDayByLang: Object.fromEntries(learning.map((l) => [l, user.newPerDayByLang?.[l] ?? fallbackNew])) as Record<Lang, number>,
     };
 }
@@ -438,6 +440,7 @@ const settingsBody = z.object({
     maxReviewsPerDay: z.number().int().min(10).max(1000).optional(),
     activeGoalByLang: z.partialRecord(langSchema, z.number().int().min(0).max(20_000)).optional(),
     interests: z.array(z.string().trim().min(2).max(40)).max(MAX_INTERESTS).optional(),
+    tone: z.string().trim().max(120).optional(),
 });
 
 async function putSettings(req: FastifyRequest) {
@@ -455,6 +458,7 @@ async function putSettings(req: FastifyRequest) {
     if (body.maxReviewsPerDay !== undefined) set.maxReviewsPerDay = body.maxReviewsPerDay;
     if (body.activeGoalByLang) set.activeGoalByLang = body.activeGoalByLang;
     if (body.explainVia) set.explainVia = body.explainVia;
+    if (body.tone !== undefined) set.tone = body.tone;
     if (body.interests) set.interests = body.interests.filter((t, i, all) => all.findIndex((x) => normalize(x) === normalize(t)) === i);
     await database.collection('users').updateOne({_id: uid}, {$set: set});
     return getMe(req);
@@ -928,9 +932,9 @@ function knownWord(database: Db) {
 }
 
 // true/false = wynik kontroli gramatyki jednego ćwiczenia; null = AI niedostępne (nie ruszamy cache)
-async function verifyCached(lang: string, items: {gapped: string; answer: string; translation: string}[]): Promise<boolean | null> {
+async function verifyCached(lang: string, items: {gapped: string; answer: string; translation: string}[], playful = false): Promise<boolean | null> {
     try {
-        const [ok] = await verifyGapped(lang, items);
+        const [ok] = await verifyGapped(lang, items, playful);
         return ok;
     } catch {
         return null;
@@ -968,7 +972,7 @@ async function nextSentences(req: FastifyRequest, definition: DefinitionDoc, kin
         const words = await wordList(database, definition.lang);
         void growSentences(database, {
             ...where, word: definition.word, lang: definition.lang, meaning: definition.translation[nativeLang] ?? definition.definition.en,
-            interests: settings.interests, known: knownWord(database), words, log: req.log,
+            interests: settings.interests, tone: settings.tone, known: knownWord(database), words, log: req.log,
         }).catch((err) => reportApiError(req, err));
     }
     return ordered;
@@ -1063,11 +1067,11 @@ const JUDGE_VERSION = 4;
 // Do 2026-12-23 sędzia usunął tak 9 zadań i wszystkie wyglądały na poprawne ("by the time", "Письмо для вас").
 async function confirmBroken(database: Db, uid: ObjectId, definition: DefinitionDoc, exercise: {kind: 'chunk' | 'cloze'; text: string}): Promise<boolean> {
     const docs = await database.collection('ai_exercises').find({definitionId: definition._id, kind: exercise.kind === 'chunk' ? 'chunks' : 'cloze', ...visibleTo(uid)}).toArray();
-    const found = docs.flatMap((d): {gapped: string; answer: string; translation: string}[] => (exercise.kind === 'chunk'
+    const found = docs.flatMap((d): {gapped: string; answer: string; translation: string; playful?: boolean}[] => (exercise.kind === 'chunk'
         ? (d.exercise.chunks as Chunk[]).filter((c) => c.text === exercise.text)
-        : d.exercise.sentence === exercise.text ? [{gapped: d.exercise.sentence, answer: d.exercise.answer, translation: d.exercise.translation}] : []))[0];
+        : d.exercise.sentence === exercise.text ? [{gapped: d.exercise.sentence, answer: d.exercise.answer, translation: d.exercise.translation}] : []).map((x) => ({...x, playful: d.source === 'interest'})))[0];
     if (!found) return true; // zdanie spoza cache (przykład ze słownika): nie ma czego usuwać, odpowiedzi nie liczymy
-    return (await verifyCached(definition.lang, [found])) === false;
+    return (await verifyCached(definition.lang, [found], found.playful)) === false;
 }
 
 async function postCheck(req: FastifyRequest) {

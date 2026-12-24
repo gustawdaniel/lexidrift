@@ -392,13 +392,18 @@ describe('sentences', () => {
     type Ex = {sentence: string; answer: string; translation: string; source: string; topic: string | null};
     const cached = (sentence: string, extra: object = {}) => ({definitionId: defs.get('casa')!, nativeLang: 'en', kind: 'cloze', verified: true, exercise: {sentence, answer: 'casa', translation: 'x', hint: ''}, createdAt: new Date(), ...extra});
 
+    const checks: boolean[] = [];
     // model: zdanie zależy od tego, czy w poleceniu jest temat
     function model(onTopic: object, everyday: object) {
         const prompts: string[] = [];
+        checks.length = 0;
         config.OPENAI_API_KEY = 'test';
         vi.stubGlobal('fetch', async (_url: string, init: {body: string}) => {
             const {messages} = JSON.parse(init.body);
-            if (messages[0].content.includes('proofreader')) return aiReply({results: [{i: 0, ok: true}]});
+            if (messages[0].content.includes('proofreader')) {
+                checks.push(messages[1].content.includes('absurd or cheeky on purpose'));
+                return aiReply({results: [{i: 0, ok: true}]});
+            }
             prompts.push(messages[1].content);
             return aiReply(messages[1].content.includes('interested in this topic') ? onTopic : everyday);
         });
@@ -433,10 +438,13 @@ describe('sentences', () => {
         await db.collection('ai_exercises').insertOne(cached('Mi ___ es grande.'));
         const prompts = model({sentence: 'El perro juega en casa.', answer: 'casa', translation: 'The dog plays at home.', hint: 'h', lemma: 'casa'}, {});
         const a = await learner(['ajedrez']);
+        await a.app.inject({method: 'PUT', url: '/v2/settings', headers: a.auth, payload: {tone: ' absurd humour '}});
         await a.answer(await a.next());
         await vi.waitFor(async () => expect(await stored('interest')).toBeTruthy());
         vi.spyOn(Math, 'random').mockRestore();
         expect(prompts[0]).toContain('"ajedrez"');
+        expect(prompts[0]).toContain('"absurd humour"');
+        expect(checks).toEqual([true]); // kontrola ocenia język, nie prawdopodobieństwo treści
         expect(prompts[0]).toContain('Mi casa es grande.'); // znane zdania, żeby nie powstało podobne
         expect(await a.next()).toMatchObject({sentence: 'El perro juega en ___.', source: 'interest', topic: 'ajedrez'});
 
@@ -463,6 +471,7 @@ describe('sentences', () => {
         await vi.waitFor(async () => expect(await db.collection('ai_exercises').countDocuments({kind: 'cloze'})).toBe(2));
         vi.spyOn(Math, 'random').mockRestore();
         const made = await db.collection('ai_exercises').findOne({'exercise.sentence': 'El perro duerme en ___.'});
+        expect(checks).toEqual([false]);
         expect(made).toMatchObject({source: 'everyday'});
         expect(made).not.toHaveProperty('userId');
     });

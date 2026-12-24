@@ -35,11 +35,11 @@ export const TOPICS = [
 
 // Zadania o tym, co ucznia interesuje; temat jest jego własnym tekstem
 export const topicsAbout = (interest: string): string[] => [
-    `What do you like most about ${interest}?`,
-    `Explain ${interest} to someone who has never heard of it.`,
-    `Describe your last experience with ${interest}.`,
-    `What would you change about ${interest}, and why?`,
-    `How did ${interest} become a part of your life?`,
+    `What do you find interesting about ${interest}?`,
+    `Explain ${interest} to someone from another planet.`,
+    `Tell a short story about ${interest}. It does not have to be true.`,
+    `Write a short dialogue about ${interest}.`,
+    `What do most people get wrong about ${interest}?`,
 ];
 
 export interface WritingDoc {
