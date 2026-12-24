@@ -148,6 +148,7 @@
 	let undoText = $state<string | null>(null);
 	// tekst notatki, od którego zaczęliśmy edycję (albo ostatnio zapisany szkic) — żeby nie zapisywać dwa razy tego samego
 	let base: string | null = null;
+	let opened: string | null = null; // treść z chwili otwarcia: do niej wraca Cancel
 
 	let ta = $state<HTMLTextAreaElement>();
 	let editBtn = $state<HTMLButtonElement>();
@@ -165,7 +166,7 @@
 	}
 
 	function openEditor() {
-		base = noteText;
+		base = opened = noteText;
 		draft = noteText ?? '';
 		undoText = null;
 		editing = true;
@@ -192,6 +193,7 @@
 	}
 
 	function cancelEditor() {
+		if (base !== opened) onsave((base = opened)); // szkic zapisał się przy schowaniu karty, a użytkownik go odrzuca
 		editing = false;
 		draft = '';
 		void focusAfterClose(base !== null || noteText !== null);
@@ -350,9 +352,9 @@
 			<ul class="space-y-1">
 				{#each shown as m, i (i)}
 					<li class="flex flex-wrap items-baseline gap-x-1.5 gap-y-0.5 rounded-lg bg-sunken px-2.5 py-1.5 text-[13px]">
-						<span class="min-w-0 font-medium text-ink [overflow-wrap:anywhere]" lang={m.mode === 'recognize' ? undefined : lang}>{m.answer}</span>
+						<span class="min-w-0 font-medium text-bad [overflow-wrap:anywhere]" lang={m.mode === 'recognize' ? undefined : lang}>{m.answer}</span>
 						{#if showsExpected(m)}
-							<span class="min-w-0 text-muted [overflow-wrap:anywhere]">→ <span class="font-medium text-bad" lang={m.mode === 'recognize' ? undefined : lang}>{m.expected?.trim()}</span></span>
+							<span class="min-w-0 text-muted [overflow-wrap:anywhere]">→ <span class="font-medium text-ink" lang={m.mode === 'recognize' ? undefined : lang}>{m.expected?.trim()}</span></span>
 						{/if}
 						<span class="ml-auto shrink-0 text-xs text-faint">{mistakeMeta(m)}</span>
 					</li>
