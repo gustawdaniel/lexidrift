@@ -80,14 +80,36 @@ export async function mergeCaseDuplicateCards(db: Db, {apply, backup}: {
     // Odpowiedzi na stare definicje kart już zarchiwizowanych, których oryginalnej karty już nie ma (przerwanie między
     // usunięciem karty a powtórzeniem przenoszenia odpowiedzi). Karta znów żywa → archiwum nieaktualne, pomijamy.
     const leftoverEntries = async () => {
+        const archived = await archive.find({}).toArray();
+        // dokąd przeniesiono definicję w kolejnych scaleniach (łańcuch es → Es → ES)
+        const byDef = new Map<string, ObjectId>();
+        for (const e of archived) {
+            const key = `${e.userId}:${e.definitionId}`;
+            if (!byDef.has(key) && e.mergedIntoDefinitionId) byDef.set(key, e.mergedIntoDefinitionId as ObjectId);
+        }
         const out: {archive: Card; keep: Card}[] = [];
-        for (const entry of await archive.find({}).toArray()) {
+        for (const entry of archived) {
+            const userId = entry.userId as ObjectId;
             const originalId = entry._id as ObjectId;
-            if (await cards.countDocuments({_id: originalId})) continue;
-            const keep = await cards.findOne({_id: entry.mergedInto as ObjectId, lang: LANG});
-            if (!keep || String(entry.definitionId) === String(keep.definitionId)) continue;
+            const fromDefinitionId = entry.definitionId as ObjectId;
+            // karta z tą samą definicją (także nowa, utworzona przez saveReview po scaleniu) → odpowiedzi należą do żywej karty
+            if (await cards.countDocuments({userId, definitionId: fromDefinitionId})) continue;
+            if (await cards.countDocuments({_id: originalId})) continue; // na wypadek karty o tej samej _id z inną definicją
+            // cel musi istnieć jako żywa karta; jeśli i on został później scalony, idziemy za łańcuchem archiwum
+            let targetDef = entry.mergedIntoDefinitionId as ObjectId | undefined;
+            if (!targetDef) continue;
+            const seen = new Set<string>([String(fromDefinitionId)]);
+            let keep = await cards.findOne({userId, definitionId: targetDef, lang: LANG});
+            while (!keep) {
+                const chainKey: string = String(userId) + ':' + String(targetDef);
+                if (seen.has(chainKey) || !byDef.has(chainKey)) break;
+                seen.add(chainKey);
+                targetDef = byDef.get(chainKey)!;
+                keep = await cards.findOne({userId, definitionId: targetDef, lang: LANG});
+            }
+            if (!keep || String(fromDefinitionId) === String(keep.definitionId)) continue;
             // wpis w archiwum bez pozostawionych odpowiedzi nie wymaga już niczego
-            if (!await reviews.countDocuments({userId: entry.userId, definitionId: entry.definitionId})) continue;
+            if (!await reviews.countDocuments({userId, definitionId: fromDefinitionId})) continue;
             out.push({archive: entry as unknown as Card, keep});
         }
         return out;
@@ -138,7 +160,8 @@ export async function mergeCaseDuplicateCards(db: Db, {apply, backup}: {
 
     // Dokończenie przenoszenia odpowiedzi dla archiwalnych kart, których już nie ma (także po tej turze)
     for (const {archive: entry, keep} of await leftoverEntries()) {
-        if (await cards.countDocuments({_id: entry._id})) continue; // karta znów żywa
+        // przenosimy tylko, jeśli nadal nie ma żywej karty ze starą definicją (mógł ją odtworzyć saveReview)
+        if (await cards.countDocuments({userId: entry.userId, definitionId: entry.definitionId})) continue;
         const moved = await moveReviews(entry.userId, entry.definitionId, keep.definitionId, keep.word);
         summary.movedReviews += moved.modifiedCount;
     }

@@ -1615,5 +1615,56 @@ describe('case duplicates', () => {
             await mergeCaseDuplicateCards(db, {apply: true, backup: () => {}});
             expect(await db.collection('srs_reviews').countDocuments({userId: a, definitionId: de.get('es')})).toBe(1);
         });
+
+        it('does not sweep reviews of a new live card created for the archived definition', async () => {
+            const {a} = await scenario();
+            await mergeCaseDuplicateCards(db, {apply: true, backup: () => {}});
+            const liveId = new ObjectId();
+            await db.collection('srs_cards').insertOne({
+                ...card(a, 'de', de, 'es'), _id: liveId, word: 'Es', stability: 5, reps: 2,
+            });
+            const liveReview = await db.collection('srs_reviews').insertOne(review(a, de, 'es', 'de', {word: 'Es'}));
+            const backup = vi.fn();
+            const summary = await mergeCaseDuplicateCards(db, {apply: true, backup});
+            expect(summary.movedReviews).toBe(0);
+            expect(backup).not.toHaveBeenCalled();
+            expect(await db.collection('srs_cards').findOne({_id: liveId})).toMatchObject({word: 'Es', definitionId: de.get('es')});
+            expect(await db.collection('srs_reviews').findOne({_id: liveReview.insertedId}))
+                .toMatchObject({definitionId: de.get('es'), word: 'Es'});
+        });
+
+        it('follows a chain of merges to the live card and backs up the swept reviews', async () => {
+            const {a} = await scenario();
+            await mergeCaseDuplicateCards(db, {apply: true, backup: () => {}}); // es → Es
+            const upper = await seed('de', [{word: 'ES', rank: 0, pos: ['noun']}]);
+            await db.collection('srs_cards').insertOne({
+                ...card(a, 'de', upper, 'ES'), state: 2, stability: 30, reps: 8, rank: 0,
+            });
+            await mergeCaseDuplicateCards(db, {apply: true, backup: () => {}}); // Es → ES
+            const orphan = await db.collection('srs_reviews').insertOne(review(a, de, 'es'));
+
+            const backup = vi.fn();
+            const summary = await mergeCaseDuplicateCards(db, {apply: true, backup});
+            expect(summary.movedReviews).toBe(1);
+            expect(backup).toHaveBeenCalledTimes(1);
+            const saved = backup.mock.calls[0][0];
+            expect(saved.reviews.map((r: {_id: ObjectId}) => String(r._id))).toContain(String(orphan.insertedId));
+            expect(await db.collection('srs_reviews').findOne({_id: orphan.insertedId})).toMatchObject({
+                definitionId: upper.get('ES'), word: 'ES', mergedFrom: {definitionId: de.get('es'), word: 'es'},
+            });
+        });
+
+        it('dry run does not sweep leftover reviews', async () => {
+            const {a} = await scenario();
+            await mergeCaseDuplicateCards(db, {apply: true, backup: () => {}});
+            const orphan = await db.collection('srs_reviews').insertOne(review(a, de, 'es'));
+            const before = await snapshot();
+            const backup = vi.fn();
+            const summary = await mergeCaseDuplicateCards(db, {apply: false, backup});
+            expect(summary.movedReviews).toBe(0);
+            expect(backup).not.toHaveBeenCalled();
+            expect(await snapshot()).toEqual(before);
+            expect(await db.collection('srs_reviews').findOne({_id: orphan.insertedId})).toMatchObject({definitionId: de.get('es')});
+        });
     });
 });
