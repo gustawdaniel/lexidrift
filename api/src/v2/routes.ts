@@ -29,6 +29,7 @@ import {LESSONS_PER_DAY, lessonsToday, pairKey, pairPlans} from './contrast';
 import {lexifyDefine} from './define';
 import {DEFAULT_MAX_REVIEWS, reviewLoad} from './load';
 import {isProperName} from './names';
+import {type CaseWord, isCaseDuplicate} from './case-duplicates';
 import {chooseWords, FIRST_REVIEW, PROBE, pKnow, posterior, summarize, type Evidence, type Posterior} from './vocab';
 import {type Chunk, type ContrastLesson, cutGap, generateContrast, validGap, generateChunks, generateCloze, assessWriting, judgeAnswer, verifyGapped, judgeMeaning, normalize, quickMatch, transcribe} from './ai';
 import {reportApiError} from '../sentry';
@@ -243,6 +244,42 @@ async function properNames(database: Db, lang: string): Promise<Set<string>> {
     return names;
 }
 
+// Formy listy frekwencyjnej różniące się tylko wielkością liter (es/Es/ES); liczone raz na wczytaną listę
+const spellingCache = new WeakMap<object, Map<string, string[]>>();
+function spellings(list: {word: string}[]): Map<string, string[]> {
+    let forms = spellingCache.get(list);
+    if (!forms) {
+        forms = new Map();
+        for (const {word} of list) {
+            const key = word.toLowerCase();
+            const group = forms.get(key);
+            if (group) group.push(word); else forms.set(key, [word]);
+        }
+        spellingCache.set(list, forms);
+    }
+    return forms;
+}
+
+// Części mowy słów, które mają więcej niż jedną pisownię (na liście albo wśród extra) — jednym zapytaniem.
+// Słowa bez definicji nie ma w wyniku: nie da się go jeszcze ocenić.
+async function spellingVariants(database: Db, lang: Lang, list: {word: string}[], extra: string[]): Promise<Map<string, CaseWord>> {
+    const forms = spellings(list);
+    const added = new Map<string, Set<string>>();
+    for (const word of extra) {
+        const key = word.toLowerCase();
+        if (!added.has(key)) added.set(key, new Set(forms.get(key)));
+        added.get(key)!.add(word);
+    }
+    const words = [
+        ...[...forms].filter(([key, group]) => group.length > 1 && !added.has(key)).flatMap(([, group]) => group),
+        ...[...added.values()].filter((group) => group.size > 1).flatMap((group) => [...group]),
+    ];
+    if (!words.length) return new Map();
+    const defs = await database.collection<DefinitionDoc>('definitions')
+        .find({lang, style: 'wordup', word: {$in: words}}, {projection: {_id: 0, word: 1, 'examples.part_of_speech': 1}}).toArray();
+    return new Map(defs.map((d) => [d.word, {word: d.word, examples: d.examples ?? []}]));
+}
+
 // Następne nowe słowa: najpierw kolejka użytkownika (np. z Readest — bez quick-checka),
 // potem model znajomości słownictwa (vocab.ts). Uczeń nie czeka na AI: bierzemy słowa z gotową definicją, a brakujące
 // powstają w tle na następne pobranie (do 2026-12-24 sesja czekała na nie do 14 s). Czekamy tylko, gdy nie ma żadnego gotowego.
@@ -254,7 +291,8 @@ async function nextNewDefinitions(database: Db, uid: ObjectId, lang: Lang, count
     const startedLower = new Set(cardDocs.map((c) => c.word.toLowerCase()));
     if (excludedIds.length) {
         const ids = excludedIds.filter((id) => ObjectId.isValid(id)).map((id) => new ObjectId(id));
-        for (const d of await database.collection<DefinitionDoc>('definitions').find({_id: {$in: ids}}, {projection: {word: 1}}).toArray()) {
+        for (const d of await database.collection<DefinitionDoc>('definitions').find({_id: {$in: ids}}, {projection: {word: 1, lang: 1}}).toArray()) {
+            if (lang === 'de' && d.lang !== 'de') continue; // kolejka na urządzeniu miesza języki: hiszpańskie "es" to nie niemieckie
             started.add(d.word);
             startedLower.add(d.word.toLowerCase());
         }
@@ -274,16 +312,33 @@ async function nextNewDefinitions(database: Db, uid: ObjectId, lang: Lang, count
         .sort({addedAt: 1})
         .limit(count * 3)
         .toArray();
+
+    // Niemiecki: "Es" po "es" to ta sama karta, ale "Essen" po "essen" już nie — rozstrzyga część mowy (case-duplicates.ts)
+    const german = lang === 'de';
+    const variants = german ? await spellingVariants(database, lang, list, [...started, ...queuedRows.map((q) => q.word)]) : new Map<string, CaseWord>();
+    const taken = new Map<string, CaseWord[]>(); // pisownia małymi literami → formy zaczęte albo wybrane w tym wywołaniu
+    const take = (w: CaseWord) => {
+        const key = w.word.toLowerCase();
+        taken.set(key, [...(taken.get(key) ?? []), w]);
+    };
+    const isTaken = (w: CaseWord) => german && (taken.get(w.word.toLowerCase()) ?? []).some((t) => isCaseDuplicate(lang, t, w));
+    for (const word of started) {
+        const known = variants.get(word);
+        if (known) take(known);
+    }
+
     for (const q of queuedRows) {
         if (result.length >= count) break;
-        if (started.has(q.word) || startedLower.has(q.word.toLowerCase())) continue;
+        if (started.has(q.word) || (!german && startedLower.has(q.word.toLowerCase()))) continue;
         const def = await findDefinition(q.word);
         if (!def) {
             prepare(q.word);
             continue;
         }
+        if (isTaken(def)) continue;
         started.add(def.word);
         startedLower.add(def.word.toLowerCase());
+        take(def);
         result.push({
             def,
             probe: false,
@@ -300,7 +355,18 @@ async function nextNewDefinitions(database: Db, uid: ObjectId, lang: Lang, count
     // 2. Resztę slotów dopełnia model (vocab.ts) z listy frekwencyjnej 50k
     const wordAt = new Map(list.map((w) => [w.rank, w.word]));
     const names = await properNames(database, lang);
-    const candidates = list.filter((w) => !started.has(w.word) && !names.has(w.word)).map((w) => w.rank);
+    // druga pisownia tego samego słowa odpada przed losowaniem, żeby nie zajmowała slotu; z listy zostaje częstsza
+    const listed = new Map<string, CaseWord[]>();
+    const isSecondSpelling = (word: string) => {
+        const w = variants.get(word);
+        if (!w) return false;
+        const key = word.toLowerCase();
+        const before = listed.get(key) ?? [];
+        if (isTaken(w) || before.some((b) => isCaseDuplicate(lang, b, w))) return true;
+        listed.set(key, [...before, w]);
+        return false;
+    };
+    const candidates = list.filter((w) => !started.has(w.word) && !names.has(w.word) && !isSecondSpelling(w.word)).map((w) => w.rank);
     const evidence = await vocabEvidence(database, uid, lang);
     const post = posterior(evidence);
     // oblane sprawdzenie = obserwacja "nie znasz" dla tego słowa (P ≈ b), zostaje w puli i czeka na swoją kolej
@@ -320,7 +386,8 @@ async function nextNewDefinitions(database: Db, uid: ObjectId, lang: Lang, count
             missing.push({word, probe: pick.probe});
         } else if (isProperName(def)) { // definicja świeższa niż lista nazw
             names.add(def.word);
-        } else if (result.length < count) {
+        } else if (result.length < count && !isTaken(def)) { // ponownie: definicja mogła powstać po zapytaniu o pisownie
+            take(def);
             result.push({def, probe: pick.probe});
         }
     }
@@ -330,7 +397,10 @@ async function nextNewDefinitions(database: Db, uid: ObjectId, lang: Lang, count
         budget.lexifyCalls--;
         const def = (await lexifyDefine(word, lang)) ? await findDefinition(word) : null;
         if (def && isProperName(def)) names.add(def.word);
-        else if (def) result.push({def, probe});
+        else if (def && !isTaken(def)) {
+            take(def);
+            result.push({def, probe});
+        }
     }
     for (const {word} of missing) prepare(word);
     return result;
