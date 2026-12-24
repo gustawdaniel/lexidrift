@@ -3,6 +3,8 @@ import jwt from 'jsonwebtoken';
 import {ObjectId, type Db} from 'mongodb';
 import {config} from '../src/config';
 import {closeDb} from '../src/db';
+import {findConfusions} from '../src/v2/contrast';
+import {reminderCounts} from '../src/v2/reminders';
 import {lexifyDefine, resetDefineForTests} from '../src/v2/define';
 import {LANG, WORDS, noonOffset, resetDb, seedUser, seedWordsAndDefinitions, testApp} from './helpers';
 
@@ -200,6 +202,148 @@ describe('session queue', () => {
         const other = await db.collection('users').insertOne({email: 'other@example.com', learningLanguages: [LANG], createdAt: new Date()});
         await db.collection('srs_cards').updateMany({}, {$set: {userId: other.insertedId}});
         expect((await sync({ids})).json().staleIds).toEqual([]);
+    });
+});
+
+describe('daily review limit', () => {
+    const DAY = 86_400_000;
+    async function backlog(extra: Record<string, unknown> = {}) {
+        const app = await testApp();
+        const {id, auth} = await seedUser(db, {newPerDay: 0, maxReviewsPerDay: 3, ...extra});
+        await db.collection('srs_cards').insertMany([...defs].map(([word, definitionId], i) => ({
+            userId: id, definitionId, lang: LANG, word, rank: i + 1, state: 2, stability: i + 1, difficulty: 5, reps: 2, lapses: 0, learning_steps: 0, scheduled_days: 1,
+            due: new Date(Date.now() - DAY), last_review: new Date(Date.now() - 5 * DAY), createdAt: new Date(Date.now() - 9 * DAY), updatedAt: new Date(),
+        })));
+        const headers = {...auth, 'x-tz-offset': String(noonOffset())};
+        const get = async (query = '') => (await app.inject({method: 'GET', url: `/v2/session?limit=20${query}`, headers})).json();
+        const answer = (word: string) => app.inject({method: 'POST', url: '/v2/review', headers, payload: {definitionId: defs.get(word)!.toHexString(), mode: 'recognize', correct: true, timeTakenMs: 2000}});
+        return {id, app, headers, get, answer};
+    }
+
+    it('gives the words closest to being forgotten and postpones the rest', async () => {
+        const {get} = await backlog();
+        const res = await get();
+        expect(res.items.map((i: {definition: {word: string}}) => i.definition.word).sort()).toEqual(['casa', 'perro', 'que']); // najniższa stabilność
+        expect(res.stats).toMatchObject({dueTotal: 3, postponed: 2});
+    });
+
+    it('counts cards already in the queue and reviews done today, on every device', async () => {
+        const {get, answer, app, headers} = await backlog();
+        const queued = defs.get('que')!.toHexString();
+        expect((await get(`&exclude=${queued}`)).items).toHaveLength(2);
+        await answer('que');
+        const res = await get();
+        expect(res.items).toHaveLength(2);
+        expect(res.stats).toMatchObject({dueTotal: 2, postponed: 2});
+        await answer('casa');
+        await answer('perro');
+        expect((await get()).items).toHaveLength(0);
+        const sync = await app.inject({method: 'POST', url: '/v2/session/sync', headers, payload: {ids: []}});
+        expect(sync.json().stats).toEqual({dueTotal: 0, postponed: 2});
+    });
+
+    it('"review more" raises only today\'s limit; the evening reminder does not ask for postponed words', async () => {
+        const {id, get, answer} = await backlog();
+        for (const word of ['que', 'casa', 'perro']) await answer(word);
+        expect((await get('&extra=1')).items).toHaveLength(1);
+        const user = (await db.collection('users').findOne({_id: id})) as unknown as Parameters<typeof reminderCounts>[1];
+        expect((await reminderCounts(db, user, new Date(), noonOffset())).due).toBe(0);
+    });
+
+    it('learning a new word does not use up a review', async () => {
+        const {id, get, answer} = await backlog();
+        await db.collection('srs_cards').deleteOne({userId: id, word: 'libro'});
+        await answer('libro');
+        expect((await get()).stats.dueTotal).toBe(3);
+    });
+
+    it('defaults to 60 and is saved in settings', async () => {
+        const {app, headers} = await backlog({maxReviewsPerDay: undefined});
+        expect((await app.inject({method: 'GET', url: '/v2/me', headers})).json().maxReviewsPerDay).toBe(60);
+        const saved = await app.inject({method: 'PUT', url: '/v2/settings', headers, payload: {maxReviewsPerDay: 25}});
+        expect(saved.json().maxReviewsPerDay).toBe(25);
+        expect((await app.inject({method: 'PUT', url: '/v2/settings', headers, payload: {maxReviewsPerDay: 0}})).statusCode).toBe(400);
+    });
+});
+
+describe('mixed-up pairs', () => {
+    async function setup() {
+        const app = await testApp();
+        const {id, auth} = await seedUser(db);
+        const wrong = async (answer: string, word = 'casa') => (await app.inject({method: 'POST', url: '/v2/review', headers: auth,
+            payload: {definitionId: defs.get(word)!.toHexString(), mode: 'cloze', correct: false, commit: false, answer, expected: word}})).json();
+        const pairs = async () => (await app.inject({method: 'GET', url: '/v2/contrasts', headers: auth})).json().pairs;
+        const post = (path: string, payload: object) => app.inject({method: 'POST', url: `/v2/exercise/contrast${path}`, headers: auth, payload});
+        return {id, wrong, pairs, post};
+    }
+
+    it('the second mistake between the same two words, in either direction, asks for a lesson; typos never do', async () => {
+        const {wrong, pairs} = await setup();
+        expect((await wrong('perro')).contrast).toBeUndefined();
+        expect((await wrong('casa', 'perro')).contrast).toEqual({lang: LANG, words: ['casa', 'perro'], mistakes: 2});
+        await wrong('caza');
+        await wrong('caza');
+        expect(await pairs()).toHaveLength(1);
+    });
+
+    it('after the lesson the pair comes back only after two new mistakes', async () => {
+        const {wrong, pairs, post} = await setup();
+        await wrong('perro');
+        await wrong('perro');
+        await post('/done', {lang: LANG, words: ['perro', 'casa'], correct: 3, total: 4});
+        expect(await pairs()).toEqual([]);
+        expect((await wrong('perro')).contrast).toBeUndefined();
+        expect((await wrong('perro')).contrast).toBeDefined();
+    });
+
+    it('interrupts at most 3 times a day; the pair still waits in the list', async () => {
+        const {id, wrong, pairs} = await setup();
+        await db.collection('contrast_lessons').insertMany(['a|b', 'c|d', 'e|f'].map((pair) => ({userId: id, lang: LANG, pair, at: new Date()})));
+        await wrong('perro');
+        expect((await wrong('perro')).contrast).toBeUndefined();
+        expect(await pairs()).toHaveLength(1);
+    });
+
+    it('keeps the real spelling (für, not fur) and keeps мой apart from мои', () => {
+        const forms: Record<string, string> = {fur: 'für', für: 'für', mit: 'mit', мой: 'мой', мои: 'мои'};
+        const at = new Date();
+        const find = (expected: string, answer: string) => findConfusions([1, 2].map(() => ({lang: 'de', word: expected, expected, answer, reviewedAt: at})), [], (_l, w) => forms[w] ?? null).map((c) => c.words);
+        expect(find('für', 'mit')).toEqual([['für', 'mit']]);
+        expect(find('fur', 'mit')).toEqual([['für', 'mit']]);
+        expect(find('мой', 'мои')).toEqual([]);
+    });
+
+    it('the lesson keeps only sentences where the other word is impossible, and is generated once', async () => {
+        const {wrong, post} = await setup();
+        await wrong('perro');
+        await wrong('perro');
+        const sentences = [['Mi casa es azul.', 'casa'], ['El perro come.', 'perro'], ['La casa es vieja.', 'casa'], ['Veo un perro.', 'perro'], ['Me gusta mi casa.', 'casa']];
+        let generated = 0;
+        config.OPENAI_API_KEY = 'test';
+        vi.stubGlobal('fetch', async (_url: string, init: {body: string}) => {
+            const [system, user] = JSON.parse(init.body).messages.map((m: {content: string}) => m.content);
+            let content: object;
+            if (system.includes('proofreader')) {
+                const lines = user.split('\n').filter((l: string) => /^\d+\. "/.test(l));
+                // "gusta mi ___" pasuje z oboma słowami → zdanie odpada
+                content = {results: lines.map((l: string, i: number) => ({i, ok: l.includes('gusta') || sentences.some(([s, w]) => l.includes(`"${s.replace(w, '___')}" — answer: "${w}"`))}))};
+            } else {
+                generated++;
+                content = {rule: 'casa = house, perro = dog', items: sentences.map(([sentence, answer]) => ({sentence, answer, translation: 't'}))};
+            }
+            return new Response(JSON.stringify({choices: [{message: {content: JSON.stringify(content)}}]}));
+        });
+        try {
+            const lesson = (await post('', {lang: LANG, words: ['casa', 'perro']})).json();
+            expect(lesson.items.map((i: {answer: string}) => i.answer)).toEqual(['casa', 'perro', 'casa', 'perro']);
+            expect(JSON.stringify(lesson.items)).not.toContain('gusta');
+            await post('', {lang: LANG, words: ['perro', 'casa']});
+            expect(generated).toBe(1);
+            expect((await post('', {lang: LANG, words: ['agua', 'libro']})).statusCode).toBe(404); // nie jego para
+        } finally {
+            config.OPENAI_API_KEY = '';
+            vi.unstubAllGlobals();
+        }
     });
 });
 

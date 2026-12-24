@@ -326,6 +326,53 @@ Return JSON: {"results": [{"i": <index>, "ok": true|false, "sure": true|false, "
     return items.map((_, i) => byIndex.get(i) ?? {ok: false, sure: false});
 }
 
+export interface ContrastItem {
+    gapped: string;
+    answer: string;
+    translation: string;
+}
+export interface ContrastLesson {
+    rule: string; // kiedy które słowo, w języku objaśnień
+    items: ContrastItem[];
+}
+
+const CONTRAST_ITEMS = 4;
+
+// Lekcja dla mylonej pary. Zdanie zostaje tylko wtedy, gdy kontrola potwierdzi, że właściwe słowo pasuje, a drugie nie —
+// inaczej uczylibyśmy rozróżnienia, którego w tym zdaniu nie ma.
+export async function generateContrast(words: [string, string], lang: string, nativeLang: string): Promise<ContrastLesson> {
+    const kept: ContrastItem[] = [];
+    let rule = '';
+    const enough = () => words.every((w) => kept.filter((i) => normalize(i.answer) === normalize(w)).length >= 1) && kept.length >= 3;
+    for (let attempt = 0; attempt < 2 && !enough(); attempt++) {
+        const res = await chatJson<{rule?: string; items?: {sentence?: string; answer?: string; translation?: string}[]}>(
+            'You are an experienced language teacher who explains differences simply. Reply with JSON only.',
+            `A learner of ${langName(lang)} keeps mixing up "${words[0]}" and "${words[1]}".
+"rule": in ${langName(nativeLang)}, at most 2 short sentences (max 35 words): when to use each word, as a practical test the learner can apply. No grammar jargon without a plain explanation.
+"items": 6 short everyday ${langName(lang)} sentences (max 9 words), 3 with "${words[0]}" and 3 with "${words[1]}", mixed order. In every sentence exactly one of the two words is possible: putting the other one there must be a grammar mistake or contradict the translation. Use the exact forms "${words[0]}" and "${words[1]}" (capitalised at the start of a sentence), only one of them once per sentence.
+Return JSON: {"rule": "...", "items": [{"sentence": "<full sentence>", "answer": "<the word used>", "translation": "<${translationTask(lang, nativeLang, 'the sentence')}>"}]}.`,
+            {model: config.CHECK_MODEL},
+        );
+        const items = (res.items ?? []).flatMap((it): ContrastItem[] => {
+            const word = words.find((w) => normalize(w) === normalize(it.answer ?? ''));
+            const gap = word && it.sentence && it.translation ? cutGap(it.sentence, [it.answer!]) : null;
+            return gap && normalize(gap.answer) === normalize(word!) ? [{...gap, translation: it.translation!}] : [];
+        });
+        const other = (it: ContrastItem) => words.find((w) => normalize(w) !== normalize(it.answer))!;
+        const [right, wrong] = await Promise.all([
+            verifyGapped(lang, items),
+            verifyGapped(lang, items.map((it) => ({...it, answer: other(it)}))),
+        ]);
+        kept.push(...items.filter((it, i) => right[i] && !wrong[i] && !kept.some((k) => k.gapped === it.gapped)));
+        rule ||= res.rule?.trim() ?? '';
+    }
+    if (!rule || !enough()) throw new Error(`AI produced no usable contrast for "${words.join('/')}"`);
+    // na przemian, żeby zgadywanie jednym słowem nie działało
+    const [first, second] = words.map((w) => kept.filter((i) => normalize(i.answer) === normalize(w)));
+    const mixed = first.flatMap((it, i) => [it, second[i]]).concat(second.slice(first.length)).filter(Boolean);
+    return {rule, items: mixed.slice(0, CONTRAST_ITEMS)};
+}
+
 const SPEECH_LANG: Record<string, string> = {en: 'en', de: 'de', es: 'es', pl: 'pl', ru: 'ru'};
 
 // Mowa → tekst (gdy przeglądarka nie ma wbudowanego rozpoznawania mowy).

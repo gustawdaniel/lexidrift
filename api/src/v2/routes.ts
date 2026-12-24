@@ -25,10 +25,12 @@ import {
 import {buildLearningDiagnostic, renderTutorPrompt} from './tutor';
 import {type ApiTokenDoc, createApiToken, ensureApiTokenIndexes} from './mcp';
 import {S3Adapter} from '../helpers/storage/s3';
+import {confusionsOf, LESSONS_PER_DAY, lessonsToday, pairKey} from './contrast';
 import {lexifyDefine} from './define';
+import {DEFAULT_MAX_REVIEWS, reviewLoad} from './load';
 import {isProperName} from './names';
 import {chooseWords, FIRST_REVIEW, PROBE, pKnow, posterior, summarize, type Evidence, type Posterior} from './vocab';
-import {type Chunk, cutGap, validGap, generateChunks, generateCloze, judgeAnswer, verifyGapped, judgeMeaning, normalize, quickMatch, transcribe} from './ai';
+import {type Chunk, type ContrastLesson, cutGap, generateContrast, validGap, generateChunks, generateCloze, judgeAnswer, verifyGapped, judgeMeaning, normalize, quickMatch, transcribe} from './ai';
 import {reportApiError} from '../sentry';
 
 const PROTECTED: RouteShorthandOptions = {config: {isProtected: true}};
@@ -49,6 +51,7 @@ interface UserDoc {
     explainVia?: Partial<Record<Lang, Lang>>;
     newPerDay?: number;
     newPerDayByLang?: Partial<Record<Lang, number>>;
+    maxReviewsPerDay?: number;
     reminder?: Reminder;
 }
 
@@ -75,6 +78,7 @@ async function db(): Promise<Db> {
         await database.collection('srs_reviews').createIndex({userId: 1, clientEventId: 1}, {unique: true, partialFilterExpression: {clientEventId: {$type: 'string'}}});
         await database.collection('ai_exercises').createIndex({definitionId: 1, nativeLang: 1, kind: 1});
         await database.collection('ai_exercises').createIndex({definitionId: 1, kind: 1, answer: 1});
+        await database.collection('contrast_lessons').createIndex({userId: 1, at: -1});
         await ensureQueueIndexes(database);
         await ensureSongIndexes(database);
         await ensureListenIndexes(database);
@@ -109,6 +113,7 @@ function settingsOf(user: UserDoc) {
         // przez jaki język objaśniamy każdy język nauki; ten sam język = jednojęzycznie
         explainVia: Object.fromEntries(learning.map((l) => [l, user.explainVia?.[l] ?? user.language ?? 'en'])) as Record<Lang, Lang>,
         newPerDay: fallbackNew,
+        maxReviewsPerDay: user.maxReviewsPerDay ?? DEFAULT_MAX_REVIEWS,
         newPerDayByLang: Object.fromEntries(learning.map((l) => [l, user.newPerDayByLang?.[l] ?? fallbackNew])) as Record<Lang, number>,
     };
 }
@@ -420,6 +425,7 @@ const settingsBody = z.object({
     explainVia: z.partialRecord(langSchema, langSchema).optional(),
     newPerDay: z.number().int().min(0).max(100).optional(),
     newPerDayByLang: z.partialRecord(langSchema, z.number().int().min(0).max(100)).optional(),
+    maxReviewsPerDay: z.number().int().min(10).max(1000).optional(),
 });
 
 async function putSettings(req: FastifyRequest) {
@@ -434,6 +440,7 @@ async function putSettings(req: FastifyRequest) {
     }
     if (body.newPerDay !== undefined) set.newPerDay = body.newPerDay;
     if (body.newPerDayByLang) set.newPerDayByLang = body.newPerDayByLang;
+    if (body.maxReviewsPerDay !== undefined) set.maxReviewsPerDay = body.maxReviewsPerDay;
     if (body.explainVia) set.explainVia = body.explainVia;
     await database.collection('users').updateOne({_id: uid}, {$set: set});
     return getMe(req);
@@ -447,6 +454,8 @@ const sessionQuery = z.object({
     pending: z.string().max(200).default(''),
     // opcjonalne skupienie na jednym języku bez zmiany ustawień konta
     lang: langSchema.optional(),
+    // powtórki ponad dzienny limit, o które uczeń poprosił dzisiaj
+    extra: z.coerce.number().int().min(0).max(1000).default(0),
 });
 
 type SessionItem = {
@@ -476,28 +485,28 @@ async function staleCardIds(database: Db, uid: ObjectId, ids: string[], dueBy: D
     return rows.map((r) => r.definitionId.toHexString());
 }
 
-const sessionSyncBody = z.object({ids: z.array(z.string().max(64)).max(500), lang: langSchema.optional()});
+const sessionSyncBody = z.object({ids: z.array(z.string().max(64)).max(500), lang: langSchema.optional(), extra: z.number().int().min(0).max(1000).default(0)});
 
 // Lekkie uzgodnienie kolejki po powrocie do aplikacji: bez dobierania nowych kart i bez wywołań AI/lexify
 async function postSessionSync(req: FastifyRequest) {
-    const {ids, lang: focusLang} = sessionSyncBody.parse(req.body);
+    const {ids, lang: focusLang, extra} = sessionSyncBody.parse(req.body);
     const database = await db();
     const uid = userId(req);
-    const {learningLanguages} = settingsOf(await loadUser(database, uid));
+    const {learningLanguages, maxReviewsPerDay} = settingsOf(await loadUser(database, uid));
     const activeLangs = focusLang && learningLanguages.includes(focusLang) ? [focusLang] : learningLanguages;
     const now = new Date();
     const tz = tzOf(req);
     const dueBy = endOfDay(now, tz);
-    const [staleIds, dueTotal, today] = await Promise.all([
+    const [staleIds, load, today] = await Promise.all([
         staleCardIds(database, uid, ids, dueBy),
-        database.collection<CardDoc>('srs_cards').countDocuments({userId: uid, lang: {$in: activeLangs}, due: {$lt: dueBy}}),
+        reviewLoad(database, uid, {langs: activeLangs, dayStart: startOfDay(now, tz), dayEnd: dueBy, max: maxReviewsPerDay, extra}),
         todayCounters(database, uid, startOfDay(now, tz)),
     ]);
-    return {staleIds, stats: {dueTotal}, today};
+    return {staleIds, stats: {dueTotal: load.left, postponed: load.postponed}, today};
 }
 
 async function getSession(req: FastifyRequest) {
-    const {limit, exclude, pending, lang: focusLang} = sessionQuery.parse(req.query);
+    const {limit, exclude, pending, lang: focusLang, extra} = sessionQuery.parse(req.query);
     const excluded = exclude.split(',').filter(Boolean);
     const pendingNew = parsePending(pending);
     const database = await db();
@@ -509,7 +518,7 @@ async function getSession(req: FastifyRequest) {
         const sync = syncReadestForUser(database, uid, user.email).catch((e) => req.log.warn({err: e}, 'readest sync failed'));
         await Promise.race([sync, new Promise((resolve) => setTimeout(resolve, 1000))]);
     }
-    const {learningLanguages, nativeLanguage, newPerDay, newPerDayByLang, explainVia} = settingsOf(user);
+    const {learningLanguages, nativeLanguage, newPerDay, newPerDayByLang, explainVia, maxReviewsPerDay} = settingsOf(user);
     const activeLangs = focusLang && learningLanguages.includes(focusLang) ? [focusLang] : learningLanguages;
     const mature = await maturePerLang(database, uid);
     const now = new Date();
@@ -518,17 +527,20 @@ async function getSession(req: FastifyRequest) {
     const cards = database.collection<CardDoc>('srs_cards');
 
     // zaległe (wszystko z dzisiejszą datą); najpierw te najbliższe zapomnienia (najniższe R wg FSRS)
-    const dueQuery = {userId: uid, lang: {$in: activeLangs}, due: {$lt: dueBy}, definitionId: {$nin: excluded.filter((id) => ObjectId.isValid(id)).map((id) => new ObjectId(id))}};
-    const dueCandidates = await cards.find(dueQuery).sort({due: 1}).limit(limit * 3).toArray();
+    const today = startOfDay(now, tz);
+    const load = await reviewLoad(database, uid, {langs: activeLangs, dayStart: today, dayEnd: dueBy, max: maxReviewsPerDay, extra});
+    const excludedIds = new Set(excluded);
+    const allDue = await cards.find({userId: uid, lang: {$in: activeLangs}, due: {$lt: dueBy}}).toArray();
+    const dueCandidates = allDue.filter((c) => !excludedIds.has(c.definitionId.toHexString()));
+    // powtórki czekające już w kolejce na urządzeniu też mieszczą się w limicie
+    const reviewSlots = Math.max(0, load.left - (allDue.length - dueCandidates.length));
     const dueCards = dueCandidates
         .map((c) => ({c, r: retrievability(c, now)}))
         .sort((a, b) => a.r - b.r)
-        .slice(0, limit);
-    const dueTotal = await cards.countDocuments({userId: uid, lang: {$in: activeLangs}, due: {$lt: dueBy}});
+        .slice(0, Math.min(limit, reviewSlots));
 
-    // nowych mniej, gdy zaległości rosną
-    const throttle = dueTotal > 100 ? 0 : dueTotal > 50 ? 0.5 : 1;
-    const today = startOfDay(now, tz);
+    // nowych mniej, gdy zaległości rosną (liczą się wszystkie, także odłożone przez limit)
+    const throttle = load.waiting > 100 ? 0 : load.waiting > 50 ? 0.5 : 1;
     const budget = {lexifyCalls: MAX_LEXIFY_CALLS_PER_SESSION};
     const newLeft: Record<string, number> = {};
     const freshDefs: {def: DefinitionDoc; probe: boolean; queued?: QueuedMeta}[] = [];
@@ -568,7 +580,7 @@ async function getSession(req: FastifyRequest) {
     return {
         nativeLanguage, learningLanguages, explainVia,
         items: interleave<SessionItem>(reviewItems, newItems).slice(0, limit),
-        stats: {dueTotal, newLeft},
+        stats: {dueTotal: load.left, postponed: load.postponed, newPaused: throttle === 0, newLeft},
         staleIds: await staleCardIds(database, uid, excluded, dueBy),
         today: await todayCounters(database, uid, today),
         latency: await medianLatencies(database, uid),
@@ -860,7 +872,13 @@ async function saveReview(uid: ObjectId, body: z.infer<typeof reviewBody>) {
         ...(body.clientEventId ? {clientEventId: body.clientEventId, delayed: body.delayed ?? false} : {}),
     });
 
-    return reviewResult(score, rating, body.commit && body.event === 'answer', card);
+    const result = reviewResult(score, rating, body.commit && body.event === 'answer', card);
+    if (body.event !== 'answer' || body.correct !== false || !body.answer || !['chunk', 'cloze', 'produce'].includes(body.mode)) return result;
+    if ((await lessonsToday(database, uid)) >= LESSONS_PER_DAY) return result;
+    // ta odpowiedź mogła domknąć myloną parę: aplikacja pokaże wtedy oba słowa obok siebie
+    const pair = pairKey(body.expected || definition.word, body.answer);
+    const contrast = (await confusionsOf(database, uid, [definition.lang])).find((c) => pairKey(...c.words) === pair);
+    return contrast ? {...result, contrast} : result;
 }
 
 function clozeFromExamples(definition: DefinitionDoc, nativeLang: Lang) {
@@ -1087,6 +1105,43 @@ async function postCheck(req: FastifyRequest) {
         req.log.warn(error);
         return {correct: false, feedback: '', correctForm: body.expected, by: 'fallback', aiError: (error as Error).message};
     }
+}
+
+// ---- mylone pary słów ----
+const contrastBody = z.object({lang: langSchema, words: z.tuple([z.string().min(1).max(40), z.string().min(1).max(40)])});
+
+// Mylone pary, które czekają na lekcję (co najmniej 2 pomyłki od ostatniej)
+async function getContrasts(req: FastifyRequest) {
+    const database = await db();
+    const uid = userId(req);
+    const {learningLanguages} = settingsOf(await loadUser(database, uid));
+    return {pairs: (await confusionsOf(database, uid, learningLanguages)).slice(0, 20)};
+}
+
+async function postContrast(req: FastifyRequest) {
+    const {lang, words} = contrastBody.parse(req.body);
+    const database = await db();
+    const uid = userId(req);
+    const {explainVia, nativeLanguage} = settingsOf(await loadUser(database, uid));
+    // tylko pary z własnych pomyłek: dowolne słowa byłyby darmowym dostępem do modelu
+    const own = await confusionsOf(database, uid, [lang]);
+    if (!own.some((c) => pairKey(...c.words) === pairKey(...words))) throw Object.assign(new Error('No such mixed-up pair'), {statusCode: 404});
+    const key = {kind: 'contrast', lang, nativeLang: explainVia[lang] ?? nativeLanguage, pair: pairKey(...words)};
+    const cache = database.collection('ai_exercises');
+    const cached = await cache.findOne(key);
+    if (cached) return {lang, words, ...(cached.exercise as ContrastLesson)};
+    const exercise = await generateContrast(words, lang, key.nativeLang);
+    await cache.insertOne({...key, exercise, model: config.CHECK_MODEL, createdAt: new Date()});
+    return {lang, words, ...exercise};
+}
+
+const contrastDoneBody = contrastBody.extend({correct: z.number().int().min(0).max(20), total: z.number().int().min(0).max(20)});
+
+// Lekcja skończona albo pominięta: para wróci dopiero po dwóch nowych pomyłkach
+async function postContrastDone(req: FastifyRequest) {
+    const {lang, words, correct, total} = contrastDoneBody.parse(req.body);
+    await (await db()).collection('contrast_lessons').insertOne({userId: userId(req), lang, pair: pairKey(...words), correct, total, at: new Date()});
+    return {ok: true};
 }
 
 // Usuwa jedno zepsute ćwiczenie z cache (zwrot z zestawu albo wariant zdania z luką)
@@ -1986,6 +2041,9 @@ export function registerV2(server: FastifyInstance) {
     server.post('/v2/review', PROTECTED, wrap(postReview));
     server.post('/v2/exercise/cloze', PROTECTED, wrap(postCloze));
     server.post('/v2/exercise/chunks', PROTECTED, wrap(postChunks));
+    server.get('/v2/contrasts', PROTECTED, wrap(getContrasts));
+    server.post('/v2/exercise/contrast', PROTECTED, wrap(postContrast));
+    server.post('/v2/exercise/contrast/done', PROTECTED, wrap(postContrastDone));
     server.post('/v2/check', PROTECTED, wrap(postCheck));
     server.post('/v2/exercise/report', PROTECTED, wrap(postReport));
     server.post('/v2/transcribe', PROTECTED, wrap(postTranscribe));

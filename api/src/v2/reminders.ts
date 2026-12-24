@@ -4,6 +4,7 @@ import webpush from 'web-push';
 import {ObjectId, type Db} from 'mongodb';
 import {config} from '../config';
 import {Sentry} from '../sentry';
+import {reviewLoad} from './load';
 
 export interface Reminder {
     enabled: boolean;
@@ -66,6 +67,7 @@ interface UserForReminder {
     learningLanguages?: string[];
     defaultLanguageToLearn?: string;
     newPerDay?: number;
+    maxReviewsPerDay?: number;
 }
 
 function startOfLocalDay(now: Date, tz: number): Date {
@@ -79,13 +81,13 @@ export async function reminderCounts(db: Db, user: UserForReminder, now: Date, t
     const dayStart = startOfLocalDay(now, tz);
     const dayEnd = new Date(dayStart.getTime() + 86_400_000);
     const cards = db.collection('srs_cards');
-    const [due, introduced, answeredToday] = await Promise.all([
-        cards.countDocuments({userId: user._id, lang: {$in: langs}, due: {$lt: dayEnd}}),
+    const [load, introduced, answeredToday] = await Promise.all([
+        reviewLoad(db, user._id, {langs, dayStart, dayEnd, max: user.maxReviewsPerDay}),
         cards.countDocuments({userId: user._id, lang: {$in: langs}, createdAt: {$gte: dayStart}}),
         db.collection('srs_reviews').countDocuments({userId: user._id, reviewedAt: {$gte: dayStart}, correct: {$in: [true, false]}}),
     ]);
     const newLeft = Math.max(0, (user.newPerDay ?? 10) * langs.length - introduced);
-    return {due, newLeft, answeredToday};
+    return {due: load.left, newLeft, answeredToday};
 }
 
 // wysyłka do wszystkich urządzeń użytkownika; martwe subskrypcje (404/410) usuwamy
