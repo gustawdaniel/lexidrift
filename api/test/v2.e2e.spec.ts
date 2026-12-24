@@ -1356,7 +1356,7 @@ describe('case duplicates', () => {
 
     const learner = (lang: string) => seedUser(db, {defaultLanguageToLearn: lang, learningLanguages: [lang], newPerDay: 20});
     const card = (userId: ObjectId, lang: string, ids: Map<string, ObjectId>, word: string, extra: Record<string, unknown> = {}) => ({
-        userId, definitionId: ids.get(word)!, lang, word, rank: (lang === 'de' ? DE : PL).find((w) => w.word === word)!.rank,
+        userId, definitionId: ids.get(word)!, lang, word, rank: (lang === 'de' ? DE : PL).find((w) => w.word === word)?.rank ?? 0,
         state: 2, stability: 3, difficulty: 5, scheduled_days: 3, learning_steps: 0, reps: 2, lapses: 0,
         last_review: new Date(Date.now() - 86_400_000), due: new Date(Date.now() + 30 * 86_400_000), createdAt: new Date(Date.now() - 86_400_000), updatedAt: new Date(),
         ...extra,
@@ -1506,6 +1506,114 @@ describe('case duplicates', () => {
             expect(await db.collection('srs_cards').countDocuments({userId: a, word: 'es'})).toBe(1); // karta znika dopiero na końcu
             await mergeCaseDuplicateCards(db, {apply: true, backup: () => {}});
             await expectMerged(a);
+        });
+
+        it('keeps both cards for real noun pairs (ehe/Ehe, paar/Paar, all/All, nichts/Nichts), merges es/Es', async () => {
+            const extra = await seed('de', [
+                {word: 'ehe', rank: 100, pos: ['conjunction']}, {word: 'Ehe', rank: 101, pos: ['noun']},
+                {word: 'paar', rank: 102, pos: ['indefinite pronoun']}, {word: 'Paar', rank: 103, pos: ['noun']},
+                {word: 'all', rank: 104, pos: ['pronoun']}, {word: 'All', rank: 105, pos: ['noun']},
+                {word: 'nichts', rank: 106, pos: ['pronoun']}, {word: 'Nichts', rank: 107, pos: ['noun']},
+            ]);
+            const ids = new Map([...de, ...extra]);
+            const {id} = await learner('de');
+            await db.collection('srs_cards').insertMany([
+                card(id, 'de', ids, 'es'), card(id, 'de', ids, 'Es'),
+                card(id, 'de', ids, 'ehe', {rank: 100}), card(id, 'de', ids, 'Ehe', {rank: 101}),
+                card(id, 'de', ids, 'paar', {rank: 102}), card(id, 'de', ids, 'Paar', {rank: 103}),
+                card(id, 'de', ids, 'all', {rank: 104}), card(id, 'de', ids, 'All', {rank: 105}),
+                card(id, 'de', ids, 'nichts', {rank: 106}), card(id, 'de', ids, 'Nichts', {rank: 107}),
+            ]);
+            const summary = await mergeCaseDuplicateCards(db, {apply: true, backup: () => {}});
+            expect(summary.merges.map((m) => [m.keep, m.merge])).toEqual([['es', 'Es']]);
+            const words = (await db.collection('srs_cards').find({userId: id, lang: 'de'}).toArray()).map((c) => c.word).sort();
+            expect(words).toEqual(sorted('es', 'ehe', 'Ehe', 'paar', 'Paar', 'all', 'All', 'nichts', 'Nichts'));
+        });
+
+        it('a review landing between moving reviews and deleting the card is moved by the repeat', async () => {
+            const {a} = await scenario();
+            const late = review(a, de, 'es');
+            let injected = false;
+            const racing: Db = new Proxy(db, {
+                get: (target, prop) => prop !== 'collection' ? Reflect.get(target, prop) : (name: string) => {
+                    const coll = target.collection(name);
+                    if (name !== 'srs_cards') return coll;
+                    return new Proxy(coll, {
+                        get: (c, p) => {
+                            if (p === 'deleteOne') return async (filter: Parameters<typeof coll.deleteOne>[0]) => {
+                                if (!injected) {
+                                    injected = true;
+                                    await db.collection('srs_reviews').insertOne(late);
+                                }
+                                return coll.deleteOne(filter);
+                            };
+                            const v = Reflect.get(c, p);
+                            return typeof v === 'function' ? v.bind(c) : v;
+                        },
+                    });
+                },
+            });
+            const summary = await mergeCaseDuplicateCards(racing, {apply: true, backup: () => {}});
+            expect(summary.movedReviews).toBe(3);
+            expect(await db.collection('srs_reviews').countDocuments({userId: a, definitionId: de.get('es')})).toBe(0);
+            expect(await db.collection('srs_reviews').countDocuments({userId: a, definitionId: de.get('Es')})).toBe(4);
+        });
+
+        it('a rerun moves a review stranded by a crash between deleting the card and repeating the move', async () => {
+            const {a} = await scenario();
+            const late = review(a, de, 'es');
+            let injected = false, moves = 0;
+            const crash: Db = new Proxy(db, {
+                get: (target, prop) => prop !== 'collection' ? Reflect.get(target, prop) : (name: string) => {
+                    const coll = target.collection(name);
+                    if (name === 'srs_reviews') {
+                        return new Proxy(coll, {
+                            get: (c, p) => {
+                                if (p === 'updateMany') return async (...args: Parameters<typeof coll.updateMany>) => {
+                                    if (++moves > 1) throw new Error('interrupted');
+                                    return coll.updateMany(...args);
+                                };
+                                const v = Reflect.get(c, p);
+                                return typeof v === 'function' ? v.bind(c) : v;
+                            },
+                        });
+                    }
+                    if (name !== 'srs_cards') return coll;
+                    return new Proxy(coll, {
+                        get: (c, p) => {
+                            if (p === 'deleteOne') return async (filter: Parameters<typeof coll.deleteOne>[0]) => {
+                                if (!injected) {
+                                    injected = true;
+                                    await db.collection('srs_reviews').insertOne(late);
+                                }
+                                return coll.deleteOne(filter);
+                            };
+                            const v = Reflect.get(c, p);
+                            return typeof v === 'function' ? v.bind(c) : v;
+                        },
+                    });
+                },
+            });
+            await expect(mergeCaseDuplicateCards(crash, {apply: true, backup: () => {}})).rejects.toThrow('interrupted');
+            expect(await db.collection('srs_cards').countDocuments({userId: a, word: 'es'})).toBe(0);
+            expect(await db.collection('srs_reviews').countDocuments({userId: a, definitionId: de.get('es')})).toBe(1); // odpowiedź utknęła
+
+            const summary = await mergeCaseDuplicateCards(db, {apply: true, backup: () => {}});
+            expect(summary.movedReviews).toBe(1);
+            expect(await db.collection('srs_reviews').countDocuments({userId: a, definitionId: de.get('es')})).toBe(0);
+            expect(await db.collection('srs_reviews').countDocuments({userId: a, definitionId: de.get('Es'), word: 'Es'})).toBe(4);
+        });
+
+        it('leaves reviews alone when an archived card is live again', async () => {
+            const {a} = await scenario();
+            await mergeCaseDuplicateCards(db, {apply: true, backup: () => {}});
+            const archived = await db.collection('srs_cards_archive').findOne({word: 'es'});
+            // ta sama karta znów żyje (np. przywrócona), ale bez definicji — skrypt nie może jej tknąć
+            await db.collection('srs_cards').insertOne({...card(a, 'de', de, 'es'), _id: archived!._id, definitionId: new ObjectId()});
+            const orphan = review(a, de, 'es');
+            await db.collection('srs_reviews').insertOne(orphan);
+            await mergeCaseDuplicateCards(db, {apply: true, backup: () => {}});
+            expect(await db.collection('srs_reviews').countDocuments({userId: a, definitionId: de.get('es')})).toBe(1);
         });
     });
 });

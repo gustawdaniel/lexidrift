@@ -75,30 +75,72 @@ export async function mergeCaseDuplicateCards(db: Db, {apply, backup}: {
     summary.merges = plan.map(({keep, duplicate}) => ({
         userId: String(keep.userId), keep: keep.word, keepId: String(keep._id), merge: duplicate.word, mergeId: String(duplicate._id),
     }));
-    if (!apply || !plan.length) return summary;
+    if (!apply) return summary;
 
-    // (a) kopia przed pierwszym zapisem
+    // Odpowiedzi na stare definicje kart już zarchiwizowanych, których oryginalnej karty już nie ma (przerwanie między
+    // usunięciem karty a powtórzeniem przenoszenia odpowiedzi). Karta znów żywa → archiwum nieaktualne, pomijamy.
+    const leftoverEntries = async () => {
+        const out: {archive: Card; keep: Card}[] = [];
+        for (const entry of await archive.find({}).toArray()) {
+            const originalId = entry._id as ObjectId;
+            if (await cards.countDocuments({_id: originalId})) continue;
+            const keep = await cards.findOne({_id: entry.mergedInto as ObjectId, lang: LANG});
+            if (!keep || String(entry.definitionId) === String(keep.definitionId)) continue;
+            // wpis w archiwum bez pozostawionych odpowiedzi nie wymaga już niczego
+            if (!await reviews.countDocuments({userId: entry.userId, definitionId: entry.definitionId})) continue;
+            out.push({archive: entry as unknown as Card, keep});
+        }
+        return out;
+    };
+    const preSweep = await leftoverEntries();
+    if (!plan.length && !preSweep.length) return summary;
+
+    // (a) kopia przed pierwszym zapisem: oryginalne karty (także z archiwum) i wszystkie odpowiedzi do przeniesienia
+    const backupCards = new Map<string, Card>();
+    for (const card of [...plan.flatMap(({keep, duplicate}) => [keep, duplicate]), ...preSweep.map((e) => e.archive)]) {
+        backupCards.set(String(card._id), card);
+    }
+    const backupFilters = [
+        ...plan.map(({duplicate: d}) => ({userId: d.userId, definitionId: d.definitionId})),
+        ...preSweep.map(({archive: a}) => ({userId: a.userId, definitionId: a.definitionId})),
+    ];
     await backup({
-        cards: [...new Set(plan.flatMap(({keep, duplicate}) => [keep, duplicate]))],
-        reviews: await reviews.find({$or: plan.map(({duplicate: d}) => ({userId: d.userId, definitionId: d.definitionId}))}).toArray(),
+        cards: [...backupCards.values()],
+        reviews: backupFilters.length ? await reviews.find({$or: backupFilters}).toArray() : [],
     });
+
+    // (c) odpowiedzi na kartę, która zostaje; pierwsze pochodzenie zostaje zapisane
+    const moveReviews = (userId: ObjectId, fromDefinitionId: ObjectId, toDefinitionId: ObjectId, toWord: string) =>
+        reviews.updateMany({userId, definitionId: fromDefinitionId}, [{$set: {
+            mergedFrom: {$ifNull: ['$mergedFrom', {definitionId: '$definitionId', word: '$word'}]},
+            definitionId: toDefinitionId,
+            word: {$literal: toWord},
+        }}]);
 
     for (const {keep, duplicate} of plan) {
         // (b) pełna karta do archiwum
         const {_id, ...original} = duplicate;
         await archive.replaceOne({_id}, {...original, mergedInto: keep._id, mergedIntoDefinitionId: keep.definitionId, archivedAt: new Date()}, {upsert: true});
         summary.archived++;
-        // (c) odpowiedzi na kartę, która zostaje; pierwsze pochodzenie zostaje zapisane
-        const moved = await reviews.updateMany({userId: duplicate.userId, definitionId: duplicate.definitionId}, [{$set: {
-            mergedFrom: {$ifNull: ['$mergedFrom', {definitionId: '$definitionId', word: '$word'}]},
-            definitionId: keep.definitionId,
-            word: {$literal: keep.word},
-        }}]);
+        const moved = await moveReviews(duplicate.userId, duplicate.definitionId, keep.definitionId, keep.word);
         summary.movedReviews += moved.modifiedCount;
         // (d) karta na końcu i tylko w stanie, który jest w archiwum (uczeń mógł w tym czasie odpowiedzieć)
         const {deletedCount} = await cards.deleteOne({_id, reps: duplicate.reps, stability: duplicate.stability});
-        if (deletedCount) summary.deleted++;
-        else summary.changedMeanwhile.push(String(_id));
+        if (deletedCount) {
+            summary.deleted++;
+            // odpowiedź, która nie zmieniła karty (commit:false), mogła dojść między (c) a (d) — przenosimy jeszcze raz
+            const late = await moveReviews(duplicate.userId, duplicate.definitionId, keep.definitionId, keep.word);
+            summary.movedReviews += late.modifiedCount;
+        } else {
+            summary.changedMeanwhile.push(String(_id));
+        }
+    }
+
+    // Dokończenie przenoszenia odpowiedzi dla archiwalnych kart, których już nie ma (także po tej turze)
+    for (const {archive: entry, keep} of await leftoverEntries()) {
+        if (await cards.countDocuments({_id: entry._id})) continue; // karta znów żywa
+        const moved = await moveReviews(entry.userId, entry.definitionId, keep.definitionId, keep.word);
+        summary.movedReviews += moved.modifiedCount;
     }
     return summary;
 }

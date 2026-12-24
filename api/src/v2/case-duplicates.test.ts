@@ -23,13 +23,24 @@ describe('isCaseDuplicate', () => {
     it('a pronoun, article or conjunction stays the same word even when the capitalised form was defined as a noun', () => {
         expect(dup(w('ich', 'pronoun'), w('Ich', 'noun'))).toBe(true);
         expect(dup(w('es', 'personal pronoun', 'pronoun / article'), w('Es', 'noun'))).toBe(true);
+        // nawias z przecinkiem to nadal jedna część mowy
+        expect(dup(w('es', 'pronoun (third person singular, neuter)'), w('Es', 'noun'))).toBe(true);
         // wystarczy jedno inne znaczenie i wyjątek nie działa
         expect(dup(w('aber', 'conjunction', 'adverb'), w('Aber', 'noun'))).toBe(false);
         expect(dup(w('ihr', 'pronoun, determiner'), w('Ihr', 'noun'))).toBe(false);
     });
 
+    it('real nouns next to a lowercase pronoun or conjunction stay apart', () => {
+        expect(dup(w('ehe', 'conjunction'), w('Ehe', 'noun'))).toBe(false);
+        expect(dup(w('paar', 'indefinite pronoun'), w('Paar', 'noun'))).toBe(false);
+        expect(dup(w('all', 'pronoun'), w('All', 'noun'))).toBe(false);
+        expect(dup(w('nichts', 'pronoun'), w('Nichts', 'noun'))).toBe(false);
+    });
+
     it('a noun next to another part of speech is a different word', () => {
         expect(dup(w('essen', 'verb'), w('Essen', 'noun'))).toBe(false);
+        expect(dup(w('essen', 'verb/noun'), w('Essen', 'noun'))).toBe(false);
+        expect(dup(w('leben', 'verb'), w('Leben', 'nominalized verb'))).toBe(false);
         expect(dup(w('dank', 'preposition'), w('Dank', 'noun'))).toBe(false);
         expect(dup(w('paar', 'determiner'), w('Paar', 'noun'))).toBe(false);
         expect(dup(w('sein', 'verb', 'pronoun'), w('Sein', 'noun'))).toBe(false);
