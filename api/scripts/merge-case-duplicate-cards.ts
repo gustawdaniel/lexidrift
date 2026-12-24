@@ -5,7 +5,6 @@
 // Przerwanie w dowolnym miejscu niczego nie gubi: karta znika na końcu, ponowne uruchomienie kończy pracę.
 // Użycie: npx tsx scripts/merge-case-duplicate-cards.ts            (na sucho: tylko lista, nic nie zapisuje)
 //         npx tsx scripts/merge-case-duplicate-cards.ts --apply    (kopia w backup/, potem zmiany)
-import 'dotenv/config';
 import {mkdirSync, writeFileSync} from 'node:fs';
 import {BSON, MongoClient, type Db, type ObjectId, type WithId} from 'mongodb';
 import {State} from 'ts-fsrs';
@@ -105,6 +104,8 @@ export async function mergeCaseDuplicateCards(db: Db, {apply, backup}: {
 }
 
 async function main() {
+    // dotenv tylko w CLI: import modułu w teście nie może nic robić ani ładować .env
+    try { require('dotenv/config'); } catch { /* brak pakietu — zmienne z otoczenia */ }
     const apply = process.argv.includes('--apply');
     const client = await MongoClient.connect(process.env.PROD_MONGO_URI!);
     try {
