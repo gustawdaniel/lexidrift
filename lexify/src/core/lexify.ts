@@ -9,7 +9,7 @@ import {checkCorrectness} from "./checkCorrectness";
 import { getLanguageVocative } from "./helpers/llm/getLanguageVocative";
 import {repairTranslations} from "./repairTranslations";
 
-function renderPrompt(selector: DefinitionSelector): string {
+export function renderPrompt(selector: DefinitionSelector): string {
     // todo: specify that image prompt should emphasise word in the example
     // The photo will be used to determine the meaning of the word by someone who is not familiar with it.
     return `using ${selector.style} style define ${getLanguageVocative(selector.lang).toLocaleLowerCase()} word "${selector.word}", next to definition and example add prompt that ilustrate example in flux model, you can give one ore more examples, respond in json, print only json, nothing more, structure:
@@ -39,10 +39,16 @@ function renderPrompt(selector: DefinitionSelector): string {
     "ru": "",
     "image_prompt": ""
   }]
-}`;
 }
 
-const definitionValidator = z.object({
+Rules:
+- Order senses by how often a native speaker meets them in everyday speech and writing. "${selector.word}" may be an inflected form (Spanish "era" is far more often "it was" than "an era"; English "can" is "be able to" before "a metal container"): the most frequent use comes first, whatever its part of speech.
+- "translation": the 1 to 3 most frequent senses, separated by ", ", most frequent first. One sense is enough when the word really has one; never add rare, archaic, technical or offensive senses, never list near-synonyms of the same sense. In the entry for the word's own language give the word itself.
+- "definition": cover the same senses in the same order, one short sentence each, plain words, max 40 words in total. Do not use the defined word inside its definition in its own language.
+- "examples": one per sense, in the same order, so the first example shows the most frequent use; "part_of_speech" is the part of speech in that example. The example in the word's own language must contain exactly "${selector.word}", not another form of it.`;
+}
+
+export const definitionValidator = z.object({
     word: z.string(),
     translation: z.object({
         en: z.string(),
