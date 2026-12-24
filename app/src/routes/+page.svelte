@@ -59,25 +59,33 @@
 
 <!-- jedna kolumna: na ekranie nauki liczy się tylko karta -->
 <div class="mx-auto max-w-2xl">
-<!-- nad kartą tylko jeden wąski pasek postępu (albo drill), żeby karta mieściła się nad klawiaturą -->
-{#if learn.practiceCount > 0}
-	{@const dp = learn.practiceProgress}
-	<div class="mb-3 flex items-center gap-3 text-[13px] text-muted tabular-nums" title="Drill does not change today's word count or schedule">
-		<span class="font-medium text-ink">{learn.practiceScope === 'leeches' ? 'Hard words' : 'Drill'}</span>
-		<div class="h-1.5 flex-1 overflow-hidden rounded-full bg-line">
-			<div class="h-full rounded-full bg-accent transition-[width] duration-200" style="width:{dp.ratio * 100}%"></div>
+<!-- nad kartą jeden wąski wiersz: słowa (albo drill) i czas w równych kolumnach; czas widać zawsze -->
+{#snippet meter(name: string, value: string, ratio: number, fill: string, hint: string)}
+	<div title={hint}>
+		<div class="mb-1.5 flex items-baseline justify-between gap-2">
+			<span>{name}</span>
+			<span class="font-medium {ratio >= 1 ? 'text-ok' : 'text-ink'}">{value}</span>
 		</div>
-		<span>{dp.done} / {dp.total}</span>
-		<button type="button" class="btn-quiet h-8" onclick={() => learn.exitPractice()}>Exit</button>
+		<div class="h-1 overflow-hidden rounded-full bg-line" role="progressbar" aria-label={name} aria-valuemin="0" aria-valuemax="100" aria-valuenow={Math.round(ratio * 100)}>
+			<div class="h-full rounded-full transition-[width] duration-300 {ratio >= 1 ? 'bg-ok' : fill}" style="width:{ratio * 100}%"></div>
+		</div>
 	</div>
-{:else if learn.today.answers || learn.progress.total}
-	{@const pr = learn.progress}
-	<div class="mb-3 flex items-center gap-3 text-[13px] text-muted tabular-nums">
-		<div class="h-1.5 flex-1 overflow-hidden rounded-full bg-line" role="progressbar" aria-label="Words done today" aria-valuemin="0" aria-valuemax={pr.total} aria-valuenow={pr.done}>
-			<div class="h-full rounded-full transition-[width] duration-200 {pr.ratio >= 1 ? 'bg-ok' : 'bg-accent'}" style="width:{pr.ratio * 100}%"></div>
+{/snippet}
+{#if learn.practiceCount > 0 || learn.today.answers || learn.progress.total}
+	{@const drill = learn.practiceCount > 0}
+	{@const pr = drill ? learn.practiceProgress : learn.progress}
+	<div class="mb-4 flex items-center gap-4 text-[13px] text-muted tabular-nums">
+		<div class="grid min-w-0 flex-1 grid-cols-2 gap-4 sm:gap-6">
+			{@render meter(
+				drill ? (learn.practiceScope === 'leeches' ? 'Hard words' : 'Drill') : 'Words',
+				`${pr.done} / ${pr.total}`,
+				pr.ratio,
+				'bg-accent',
+				drill ? "Drill does not change today's word count or schedule" : 'Reviews and new words for today'
+			)}
+			{@render meter('Time', `${Math.round(learn.today.minutes)} / ${prefs.dailyMinutes} min`, Math.min(1, learn.today.minutes / Math.max(1, prefs.dailyMinutes)), 'bg-test', 'Minutes of answering and your daily goal (Settings)')}
 		</div>
-		<span title="Reviews and new words for today">{pr.done} / {pr.total}</span>
-		<span class={learn.today.minutes >= prefs.dailyMinutes ? 'text-ok' : ''} title="Minutes of answering and your daily goal (Settings)">{Math.round(learn.today.minutes)} / {prefs.dailyMinutes} min</span>
+		{#if drill}<button type="button" class="btn-quiet h-8" onclick={() => learn.exitPractice()}>Exit</button>{/if}
 	</div>
 {/if}
 {#if learn.waitingToSync}
@@ -100,7 +108,7 @@
 		<button class="btn mt-3" onclick={() => learn.fetchMore()}>Try again</button>
 	</div>
 {:else if learn.lesson}
-	<div class="card p-4 sm:p-7">
+	<div class="card card-lang p-5 sm:p-8" style="--lc:var(--l-{learn.lesson.lang})">
 		{#key learn.lesson}
 			<ContrastCard lesson={learn.lesson} onfinish={(correct, total) => learn.finishLesson(correct, total)} />
 		{/key}
@@ -111,7 +119,7 @@
 			Quick check: do you already know this word?
 		</p>
 	{/if}
-	<div class="card p-4 sm:p-7">
+	<div class="card card-lang p-5 sm:p-8" style="--lc:var(--l-{entry.item.lang})">
 		{#key entry.key + ':' + entry.attempts + ':' + entry.mode}
 			{#if entry.mode === 'learn'}
 				<LearnCard definition={entry.item.definition} via={viaOf(entry)} mono={entry.item.explain?.mono ?? false} queued={entry.item.queued} onlearned={(known) => learned(entry, known)} />
@@ -190,7 +198,7 @@
 				title={learn.focusLang === l ? 'Show all languages' : `Only ${LANG_NAME[l]}`}
 				onclick={() => learn.setFocusLang(l)}
 			>
-				<LangBadge lang={l} label={false} />
+				<LangBadge lang={l} />
 			</button>
 		{/each}
 		<span class="ml-auto flex items-center">

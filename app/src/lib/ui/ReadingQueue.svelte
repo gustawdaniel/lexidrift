@@ -128,7 +128,7 @@
 		<ul class="divide-y divide-line-soft rounded-lg border border-line bg-panel">
 			{#each items as item (item.id)}
 				<li class="flex items-start gap-2.5 px-3 py-2 text-sm">
-					<LangBadge lang={item.lang} label={false} />
+					<LangBadge lang={item.lang} />
 					<div class="min-w-0 flex-1">
 						<div class="flex flex-wrap items-baseline gap-2">
 							<span class="font-medium">{item.word}</span>

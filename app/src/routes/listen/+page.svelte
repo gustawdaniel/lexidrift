@@ -352,7 +352,7 @@
 							onclick={() => seekTo(e.start, true)}
 						>
 							<span class="mt-0.5 w-10 shrink-0 text-xs text-faint">{fmt(e.start)}</span>
-							<LangBadge lang={e.item.wordLang as Lang} label={false} />
+							<LangBadge lang={e.item.wordLang as Lang} />
 							<div class="min-w-0 flex-1">
 								<div class="flex flex-wrap items-baseline gap-x-2">
 									<span class="text-sm font-medium">{e.item.word}</span>
@@ -413,7 +413,7 @@
 							<div class="flex flex-wrap items-center gap-1.5">
 								<span class="font-medium text-sm">{track.title}</span>
 								{#each track.langs as lang (lang)}
-									<LangBadge {lang} label={false} />
+									<LangBadge {lang} />
 								{/each}
 							</div>
 							<p class="mt-0.5 text-xs text-faint">

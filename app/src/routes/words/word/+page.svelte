@@ -163,7 +163,7 @@
 			<div>
 				<a href="/words" class="text-[13px] text-muted hover:text-ink">All words</a>
 				<h1 class="mt-1 text-2xl font-semibold">
-					<LangBadge lang={lang as Lang} label={false} /> {word}
+					<LangBadge lang={lang as Lang} /> {word}
 					<a href={wordUrl(lang, word)} target="_blank" rel="noopener noreferrer" class="ml-1 align-middle text-sm font-normal text-faint hover:text-accent" title="Open definition on lexidrift.com">definition ↗</a>
 				</h1>
 				<p class="text-xs text-faint">rank {rank ?? '—'} in spoken {lang} · first seen {answers.length ? dateFmt(answers[0].t) : '—'}</p>
@@ -229,7 +229,7 @@
 						<tbody>
 							{#each confusions as c (c.word + c.lang)}
 								<tr>
-									<td><a class="hover:text-accent hover:underline" href={statsWordUrl(c.lang, c.word)}><LangBadge lang={c.lang as Lang} label={false} /> {c.word}</a></td>
+									<td><a class="hover:text-accent hover:underline" href={statsWordUrl(c.lang, c.word)}><LangBadge lang={c.lang as Lang} /> {c.word}</a></td>
 									<td>{c.out || ''}</td>
 									<td>{c.inn || ''}</td>
 								</tr>

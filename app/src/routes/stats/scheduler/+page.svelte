@@ -253,7 +253,7 @@
 					<table class="data-table">
 						<tbody>
 							{#each beatOdds as a, i (i)}
-								<tr><td><a href={statsWordUrl(a.lang, a.word)} class="hover:text-accent hover:underline" title="Your learning history of this word"><LangBadge lang={a.lang as Lang} label={false} /> {a.word}</a></td><td class="text-ok">R {pc(a.R)}</td><td class="text-faint">{days(a.elapsed)} gap</td><td class="text-faint">{when(a.t)}</td></tr>
+								<tr><td><a href={statsWordUrl(a.lang, a.word)} class="hover:text-accent hover:underline" title="Your learning history of this word"><LangBadge lang={a.lang as Lang} /> {a.word}</a></td><td class="text-ok">R {pc(a.R)}</td><td class="text-faint">{days(a.elapsed)} gap</td><td class="text-faint">{when(a.t)}</td></tr>
 							{:else}<tr><td class="text-faint">—</td></tr>{/each}
 						</tbody>
 					</table>
@@ -265,7 +265,7 @@
 					<table class="data-table">
 						<tbody>
 							{#each misses as a, i (i)}
-								<tr><td><a href={statsWordUrl(a.lang, a.word)} class="hover:text-accent hover:underline" title="Your learning history of this word"><LangBadge lang={a.lang as Lang} label={false} /> {a.word}</a></td><td class="text-bad">R {pc(a.R)}</td><td class="text-faint">{days(a.elapsed)} gap</td><td class="text-faint">{when(a.t)}</td></tr>
+								<tr><td><a href={statsWordUrl(a.lang, a.word)} class="hover:text-accent hover:underline" title="Your learning history of this word"><LangBadge lang={a.lang as Lang} /> {a.word}</a></td><td class="text-bad">R {pc(a.R)}</td><td class="text-faint">{days(a.elapsed)} gap</td><td class="text-faint">{when(a.t)}</td></tr>
 							{:else}<tr><td class="text-faint">—</td></tr>{/each}
 						</tbody>
 					</table>

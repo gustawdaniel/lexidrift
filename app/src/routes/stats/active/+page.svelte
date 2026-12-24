@@ -85,7 +85,7 @@
 				{#if next.length}
 					<ul class="flex flex-wrap gap-2">
 						{#each next as w (w.id)}
-							<li><a class="btn font-normal" href={statsWordUrl(w.lang, w.word)} title="{w.active === null ? 'not tested in use' : `use ${pc(w.active)}`}, understand {pc(w.passive)}"><LangBadge lang={w.lang} label={false} />{w.word}</a></li>
+							<li><a class="btn font-normal" href={statsWordUrl(w.lang, w.word)} title="{w.active === null ? 'not tested in use' : `use ${pc(w.active)}`}, understand {pc(w.passive)}"><LangBadge lang={w.lang} />{w.word}</a></li>
 						{/each}
 					</ul>
 				{:else}

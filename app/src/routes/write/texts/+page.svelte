@@ -32,7 +32,7 @@
 			<li>
 				<details class="group">
 					<summary class="flex cursor-pointer list-none flex-wrap items-center gap-x-3 gap-y-1 px-5 py-4 hover:bg-sunken sm:px-6">
-						<LangBadge lang={w.lang} label={false} />
+						<LangBadge lang={w.lang} />
 						<span class="min-w-0 flex-1 basis-56 font-medium">{w.topic}</span>
 						<span class="text-[13px] text-muted tabular-nums">{new Date(w.createdAt).toLocaleDateString(undefined, { month: 'short', day: 'numeric' })}, {w.words} words, {mistakes(w.assessment.errors.length)}</span>
 					</summary>

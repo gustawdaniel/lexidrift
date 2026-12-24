@@ -2,8 +2,8 @@
 
 /* skórki jak w openinvoice: light, dark, hacker (terminal); osobny kolor dla każdego języka */
 @theme {
-	--font-sans: 'IBM Plex Sans', system-ui, sans-serif;
-	--font-mono: 'IBM Plex Mono', ui-monospace, monospace;
+	--font-sans: 'Geist', system-ui, sans-serif;
+	--font-mono: 'Geist Mono', ui-monospace, monospace;
 
 	--color-bg: var(--bg);
 	--color-panel: var(--panel);
@@ -142,7 +142,7 @@
 	color-scheme: dark;
 }
 
-/* hacker: a terminal, black with phosphor green and monospace everywhere */
+/* hacker: nowoczesny terminal — neutralna czerń, jasny tekst, fosforowa zieleń tylko jako akcent */
 :root[data-theme='hacker'] {
 	--viz-en: #52a8ff;
 	--viz-es: #ff944d;
@@ -160,38 +160,38 @@
 	--effort-drill: #e07be0;
 	--viz-pos: #4dff7c;
 	--viz-neg: #ff5f56;
-	--viz-mid: #102410;
-	--viz-grid: #143014;
-	--viz-axis: #265926;
-	--font-sans: 'IBM Plex Mono', ui-monospace, monospace;
+	--viz-mid: #1a211d;
+	--viz-grid: #1d2420;
+	--viz-axis: #3a463f;
+	--font-sans: 'Geist Mono', ui-monospace, monospace;
 	--card-shadow: none;
-	--bg: #000000;
-	--panel: #050a05;
-	--sunken: #0b140b;
-	--line: #173317;
-	--line-soft: #0e1f0e;
-	--ink: #4dff7c;
-	--muted: #2fcf5a;
-	--faint: #22a446;
-	--accent: #4dff7c;
-	--accent-ink: #b8ffc9;
-	--accent-soft: #0c2a12;
-	--accent-line: #1f5a2a;
-	--on-accent: #000000;
-	--test: #ffb000;
+	--bg: #070908;
+	--panel: #0d100e;
+	--sunken: #151a17;
+	--line: #222a25;
+	--line-soft: #181e1a;
+	--ink: #eaf3ed;
+	--muted: #a0aea6;
+	--faint: #7d8b83;
+	--accent: #3dff8f;
+	--accent-ink: #8dffbe;
+	--accent-soft: #0d2618;
+	--accent-line: #1c5535;
+	--on-accent: #00180b;
+	--test: #ffb224;
 	--test-soft: #2a1d00;
 	--on-test: #000000;
-	--ok: #4dff7c;
-	--ok-soft: #0c2a12;
+	--ok: #3dff8f;
+	--ok-soft: #0d2618;
 	--warn: #ffd23f;
 	--warn-soft: #2a2200;
-	--bad: #ff5f56;
-	--bad-soft: #2e0d0b;
-	--l-es: #ffb000;
-	--l-en: #4dff7c;
-	--l-ru: #ff5f56;
-	--l-de: #ffd23f;
-	--l-pl: #b8ffc9;
+	--bad: #ff6b7d;
+	--bad-soft: #2b1016;
+	--l-es: #ff9142;
+	--l-en: #5cc8ff;
+	--l-ru: #ff5277;
+	--l-de: #ffd60a;
+	--l-pl: #c58bff;
 	color-scheme: dark;
 }
 
@@ -320,6 +320,23 @@ kbd {
 	}
 	.card {
 		@apply rounded-2xl border border-line bg-panel shadow-card;
+	}
+	/* karta nauki: włosowa krawędź i lekka poświata w kolorze języka (--lc). Bez filter/transform/backdrop-filter:
+	   ucięłyby klawiaturę rosyjską, która jest fixed wewnątrz karty */
+	.card-lang {
+		border-color: transparent;
+		border-radius: 24px;
+		background:
+			radial-gradient(120% 180px at 50% 0, color-mix(in srgb, var(--lc) 8%, transparent), transparent) padding-box,
+			linear-gradient(var(--panel), var(--panel)) padding-box,
+			linear-gradient(180deg, color-mix(in srgb, var(--lc) 65%, var(--line)), var(--line) 55%) border-box;
+	}
+	/* pole odpowiedzi z przyciskami w jednej ramce */
+	.composer {
+		@apply flex flex-wrap items-center gap-1 rounded-2xl border border-line bg-sunken p-1.5 transition-[border-color,box-shadow] focus-within:border-accent focus-within:ring-4 focus-within:ring-accent/10 sm:flex-nowrap;
+	}
+	.composer .btn {
+		@apply border-transparent bg-transparent text-muted hover:bg-line hover:text-ink;
 	}
 	/* podpis pola albo grupy (nazwa została ze starego wyglądu, wersalików już nie ma) */
 	.label-caps {

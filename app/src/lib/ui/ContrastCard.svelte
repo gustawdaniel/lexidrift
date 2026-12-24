@@ -51,7 +51,7 @@
 <article class="space-y-5">
 	<div class="flex items-center justify-between gap-2">
 		<p class="text-sm text-muted">{lesson.step === 0 ? 'You mix these two up' : `Test ${lesson.step + 1} of 4`}</p>
-		<LangBadge lang={lesson.lang} />
+		<LangBadge lang={lesson.lang} big />
 	</div>
 	<div class="space-y-2">
 		<h2 class="flex flex-wrap items-center gap-x-3 gap-y-1 text-3xl font-semibold tracking-tight">

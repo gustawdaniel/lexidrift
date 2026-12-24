@@ -82,7 +82,7 @@
 								<tr>
 									<td>
 										<span class="inline-flex items-center gap-2 text-[15px]">
-											<LangBadge lang={p.lang} label={false} />
+											<LangBadge lang={p.lang} />
 											{#each p.words as w, i (w)}{#if i}<span class="text-faint">/</span>{/if}<a class="font-medium hover:text-accent" href={statsWordUrl(p.lang, w)}>{w}</a>{/each}
 										</span>
 									</td>

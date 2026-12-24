@@ -58,7 +58,7 @@
 	{@render children()}
 {:else if session.loggedIn}
 	<div class="min-h-dvh pb-[env(safe-area-inset-bottom,0px)]">
-		<header class="sticky top-0 z-30 border-b border-line bg-panel pt-[env(safe-area-inset-top,0px)]">
+		<header class="sticky top-0 z-30 bg-bg/80 backdrop-blur-xl pt-[env(safe-area-inset-top,0px)]">
 			<div class="mx-auto flex h-13 max-w-5xl items-center gap-2 px-3 sm:gap-6 sm:px-4">
 				<a href="/" class="hidden shrink-0 text-[17px] font-semibold tracking-tight sm:block" aria-label="lexidrift">
 					lexi<span class="text-accent">drift</span>
@@ -70,7 +70,7 @@
 							href={item.href}
 							aria-current={active ? 'page' : undefined}
 							class="inline-flex h-9 items-center shrink-0 rounded-lg px-1.5 text-[13px] transition-colors sm:px-3 sm:text-sm {active
-								? 'bg-sunken font-medium text-ink'
+								? 'font-semibold text-ink'
 								: 'text-muted hover:text-ink'}"
 							title="Shortcut: g, then {item.key}"
 						>

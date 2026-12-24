@@ -133,7 +133,7 @@
 			{#each shown.slice(0, limit) as r (r.key)}
 				<tr class="group hover:bg-sunken">
 					<td class="sticky left-0 z-10 bg-panel text-left group-hover:bg-sunken">
-						<a href={statsWordUrl(r.lang, r.word)} class="hover:text-accent hover:underline" title="Your learning history of this word"><LangBadge lang={r.lang as Lang} label={false} /> {r.word}</a>
+						<a href={statsWordUrl(r.lang, r.word)} class="hover:text-accent hover:underline" title="Your learning history of this word"><LangBadge lang={r.lang as Lang} /> {r.word}</a>
 						<a href={wordUrl(r.lang, r.word)} target="_blank" rel="noopener noreferrer" class="ml-1 text-xs text-faint opacity-60 group-hover:opacity-100 hover:text-accent" title="Open definition on lexidrift.com">↗</a>
 					</td>
 					<td class="text-faint">{r.rank ?? '—'}</td>

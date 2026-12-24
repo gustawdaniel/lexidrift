@@ -1,7 +1,7 @@
 <script lang="ts">
 	import { api, ApiError, errorMessage, type AnswerMode, type AnswerPayload, type Chunk, type Chunks, type Cloze, type Definition, type Verdict } from '../state/api';
 	import * as Sentry from '@sentry/browser';
-	import { LANG_FLAG, type Lang } from '../langs';
+	import { LANG_FLAG, LANG_NAME, type Lang } from '../langs';
 	import { session } from '../state/session.svelte';
 	import LangBadge from './LangBadge.svelte';
 	import Speak from './Speak.svelte';
@@ -487,14 +487,14 @@
 <article class="space-y-4 sm:space-y-5">
 	<div class="flex items-center justify-between gap-2">
 		<span class="label-caps">
-			{label}{#if mode === 'produce'} <LangBadge lang={definition.lang} label={false} />{/if}
+			{label}{#if mode === 'produce'}<span class="ml-1.5"><LangBadge lang={definition.lang} /></span>{/if}
 			{#if timerPaused && !verdict}<span class="ml-1.5 rounded-full bg-warn-soft px-2 py-0.5 text-[11px] text-warn" title="Timer paused while away — starts again when you interact">paused</span>{/if}
 		</span>
 		<span class="flex items-center gap-2">
 			<span class="flex gap-1" title="Correct in a row: {streak}/{needed}">
 				{#each Array(needed) as _, i (i)}<span class="h-1.5 w-4 rounded-full {i < streak ? 'bg-ok' : 'bg-line'}"></span>{/each}
 			</span>
-			<LangBadge lang={definition.lang} />
+			<LangBadge lang={definition.lang} big />
 		</span>
 	</div>
 
@@ -504,7 +504,7 @@
 		<p class="notice-bad">Could not build the exercise: {loadError}</p>
 	{:else if mode === 'recognize'}
 		<div class="flex items-center gap-2">
-			<h2 class="text-3xl font-semibold tracking-tight sm:text-4xl">{definition.word}</h2>
+			<h2 class="text-4xl font-semibold tracking-tight sm:text-5xl">{definition.word}</h2>
 			<Speak lang={definition.lang} text={definition.word} />
 		</div>
 		{#if hints >= 1 && example}<p class="text-muted">{example[definition.lang]}</p>{/if}
@@ -544,7 +544,8 @@
 	{/if}
 
 	{#if !loadError}
-		<div class="flex flex-wrap gap-2 sm:flex-nowrap">
+		<!-- jedno pole: odpowiedź i przyciski we wspólnej ramce -->
+		<div class="composer">
 			<input
 				bind:this={input}
 				bind:value={answer}
@@ -553,8 +554,8 @@
 				{oninput}
 				oncompositionend={convertImeFallback}
 				disabled={Boolean(verdict) || checking || !ready}
-				class="field h-12 min-w-0 basis-full rounded-xl px-4 text-base sm:flex-1 sm:basis-0"
-				placeholder={mode === 'recognize' ? (mono ? `explain in ${definition.lang.toUpperCase()} or give a synonym…` : `meaning in ${native.toUpperCase()}…`) : `type in ${definition.lang.toUpperCase()}…`}
+				class="h-12 min-w-0 flex-1 basis-full bg-transparent px-3 text-lg outline-none placeholder:text-faint sm:basis-0"
+				placeholder={mode === 'recognize' ? (mono ? `explain in ${LANG_FLAG[definition.lang]} or give a synonym…` : `meaning in ${LANG_FLAG[native]}…`) : `type in ${LANG_FLAG[definition.lang]}…`}
 				autocomplete="off"
 				autocorrect="off"
 				autocapitalize="off"
@@ -642,9 +643,11 @@
 					<button
 						type="button"
 						class="btn-quiet ml-auto h-8 text-xs"
+						aria-label="Show the translation in {LANG_NAME[backupLang]}"
+						title="Show the translation in {LANG_NAME[backupLang]}"
 						onclick={() => (showBackup = true)}
 					>
-						{LANG_FLAG[backupLang]} {backupLang.toUpperCase()}
+						{LANG_FLAG[backupLang]}
 					</button>
 				{/if}
 			</div>

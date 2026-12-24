@@ -1,4 +1,5 @@
 <script lang="ts">
+	import LangBadge from './LangBadge.svelte';
 	import { onDestroy } from 'svelte';
 	import { JCUKEN_EXTRAS, JCUKEN_ROWS, PHONETIC_EXTRAS, PHONETIC_ROWS, RU_KEYBOARD_MODES, TRANSLIT_QUICK_KEYS, type KeyCap } from '../russianKeyboard';
 	import { prefs } from '../state/prefs.svelte';
@@ -233,7 +234,7 @@
 	>
 		<div class="mx-auto max-w-lg space-y-1.5">
 			<div class="flex items-center gap-1 px-0.5 text-[11px]">
-				<span class="text-faint">RU</span>
+				<LangBadge lang="ru" />
 				{#each RU_KEYBOARD_MODES as m (m.id)}
 					<button
 						type="button"

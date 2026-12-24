@@ -89,7 +89,7 @@
 					<tbody>
 						{#each sinkRows.slice(0, 10) as r (r.wi)}
 							<tr>
-								<td><a class="hover:text-accent-ink" href={statsWordUrl(r.w.lang, r.w.word)}><LangBadge lang={r.w.lang as Lang} label={false} /> {r.w.word}</a></td>
+								<td><a class="hover:text-accent-ink" href={statsWordUrl(r.w.lang, r.w.word)}><LangBadge lang={r.w.lang as Lang} /> {r.w.word}</a></td>
 								<td>{num(r.min, 1)}</td>
 								<td class="text-faint">{pc(totalMin ? r.min / totalMin : 0, 1)}</td>
 								<td>{r.n}</td>

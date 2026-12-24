@@ -862,7 +862,7 @@
 						<img src={song.thumbnailUrl} alt="" class="h-14 w-24 shrink-0 rounded-md border border-line object-cover" loading="lazy" />
 						<div class="min-w-0 flex-1">
 							<div class="flex items-center gap-1.5">
-								<LangBadge lang={song.lang} label={false} />
+								<LangBadge lang={song.lang} />
 								<span class="truncate text-xs text-faint">{song.artist}</span>
 							</div>
 							<p class="mt-0.5 line-clamp-2 font-medium leading-snug">{song.title}</p>

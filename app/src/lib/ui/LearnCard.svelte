@@ -100,11 +100,11 @@
 		<span class="label-caps">
 			New word · #{definition.rank}{definition.functionWord ? ' · learn it in phrases' : ''}{#if queued} · from {queued.bookTitle ?? (queued.source === 'readest' ? 'Readest' : queued.source === 'song' ? 'song' : 'queue')}{/if}
 		</span>
-		<LangBadge lang={definition.lang} />
+		<LangBadge lang={definition.lang} big />
 	</div>
 	{#if !definition.functionWord}<WordImage prompt={example?.image_prompt} />{/if}
 	<div class="flex items-center gap-2">
-		<h2 class="text-3xl font-semibold tracking-tight sm:text-4xl">{definition.word}</h2>
+		<h2 class="text-4xl font-semibold tracking-tight sm:text-5xl">{definition.word}</h2>
 		<Speak lang={definition.lang} text={definition.word} />
 		{#if example?.part_of_speech}<span class="text-sm text-faint">{example.part_of_speech}</span>{/if}
 	</div>
@@ -134,7 +134,7 @@
 				class="btn-quiet -ml-2.5"
 				onclick={() => (showBackup = true)}
 			>
-				{LANG_FLAG[backupLang]} Show in {backupLang.toUpperCase()}
+				Show in {LANG_FLAG[backupLang]}
 			</button>
 		{/if}
 	{/if}
