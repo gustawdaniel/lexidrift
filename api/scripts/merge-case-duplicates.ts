@@ -5,6 +5,7 @@
 // przepięte na kartę kanoniczną, definicja-duplikat usunięta. Kopia wszystkiego, co zmieniane, w backup/.
 // Użycie: npx tsx scripts/merge-case-duplicates.ts <lang> <plan.json>           (na sucho: klasyfikacja → plan)
 //         npx tsx scripts/merge-case-duplicates.ts <lang> <plan.json> --apply
+import {randomUUID} from 'node:crypto';
 import 'dotenv/config';
 import {existsSync, mkdirSync, readFileSync, writeFileSync} from 'node:fs';
 import {MongoClient, type Document} from 'mongodb';
@@ -72,10 +73,11 @@ Return JSON {"decisions": [{"key": "<key>", "same": true|false, "canonical": "<f
     }
 
     const plan = JSON.parse(readFileSync(planFile, 'utf8')) as {key: string; forms: {word: string; count: number}[]; merge: boolean; canonical: string}[];
-    const backup: Record<string, Document[]> = {words: [], definitions: [], srs_cards: [], srs_reviews: []};
+    const backup: Record<string, Document[]> = {words: [], definitions: [], srs_cards: [], srs_reviews: [], word_notes: []};
     const defs = db.collection('definitions');
     const cards = db.collection('srs_cards');
     const reviews = db.collection('srs_reviews');
+    const notes = db.collection('word_notes');
     let mergedCards = 0;
     for (const p of plan.filter((x) => x.merge)) {
         const others = p.forms.filter((f) => f.word !== p.canonical);
@@ -120,6 +122,15 @@ Return JSON {"decisions": [{"key": "<key>", "same": true|false, "canonical": "<f
                 }
                 await reviews.updateMany({userId: oCard.userId, definitionId: oDef._id}, {$set: {definitionId: canonDef._id, word: p.canonical}});
                 mergedCards++;
+            }
+            // notatki użytkowników przechodzą na formę kanoniczną; dwie notatki łączymy, żadna nie ginie
+            for (const note of await notes.find({definitionId: oDef._id}).toArray()) {
+                const kept = await notes.findOne({userId: note.userId, definitionId: canonDef._id});
+                backup.word_notes.push(note, ...(kept ? [kept] : []));
+                if (kept) {
+                    await notes.updateOne({_id: kept._id}, {$set: {text: `${kept.text}\n${note.text}`, rev: randomUUID(), updatedAt: new Date()}});
+                    await notes.deleteOne({_id: note._id});
+                } else await notes.updateOne({_id: note._id}, {$set: {definitionId: canonDef._id}});
             }
             await defs.deleteOne({_id: oDef._id});
             await db.collection('ai_exercises').deleteMany({definitionId: oDef._id});
