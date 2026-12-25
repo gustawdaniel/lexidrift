@@ -101,8 +101,8 @@ export async function growSentences(database: Db, p: GrowParams, random = Math.r
         const make = async (topic?: string): Promise<{exercise: object; count: number} | null> => {
             const fine = (text: string, answer: string) => !known.has(normalize(text)) && !(rated && tooHard(text, [p.word, answer, topic ?? ''], (w) => common.has(normalize(w))));
             if (p.kind === 'cloze') {
-                const ex = await generateCloze(p.word, p.lang, p.nativeLang, p.meaning, p.known, {topic, tone: p.tone, avoid});
-                return fine(ex.sentence.replace('___', ex.answer), ex.answer) ? {exercise: ex, count: 1} : null;
+                const ex = await generateCloze(p.word, p.lang, p.nativeLang, p.meaning, p.known, {topic, tone: p.tone, avoid, fine});
+                return {exercise: ex, count: 1};
             }
             const chunks = (await generateChunks(p.word, p.lang, p.nativeLang, p.known, {topic, tone: p.tone, avoid})).filter((c) => fine(c.text, c.answer)).slice(0, MAX_SENTENCES - pool.length);
             return chunks.length ? {exercise: {chunks}, count: chunks.length} : null;
@@ -115,7 +115,7 @@ export async function growSentences(database: Db, p: GrowParams, random = Math.r
         const made = personal ?? await make();
         if (!made) throw new Error(`AI gave only known or too hard sentences for "${p.word}"`);
         await cache.insertOne({
-            definitionId: p.definitionId, nativeLang: p.nativeLang, kind: p.kind, exercise: made.exercise, verified: true, model: config.AI_MODEL,
+            definitionId: p.definitionId, nativeLang: p.nativeLang, kind: p.kind, exercise: made.exercise, verified: true, model: personal ? config.CHECK_MODEL : config.AI_MODEL,
             source: personal ? 'interest' : 'everyday', ...(personal ? {userId: p.uid, topic} : {}), requestedBy: p.uid, createdAt: new Date(),
         });
         return made.count;

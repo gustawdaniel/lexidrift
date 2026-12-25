@@ -434,6 +434,26 @@ describe('sentences', () => {
         expect((await db.collection('srs_reviews').findOne({mode: 'cloze'}))!.sentenceSource).toBe('everyday');
     });
 
+    it('of three proposals about a topic the first good one is taken', async () => {
+        vi.spyOn(Math, 'random').mockReturnValue(0.1);
+        await db.collection('ai_exercises').insertOne(cached('Mi ___ es grande.'));
+        const option = (sentence: string) => ({sentence, answer: 'casa', translation: 'The dog plays at home.', hint: 'h', lemma: 'casa'});
+        model({options: [option('Mi casa es grande.'), option('El perro juega en casa.'), option('El rey vive en casa.')]}, {});
+        const a = await learner(['ajedrez']);
+        await a.answer(await a.next());
+        await vi.waitFor(async () => expect(await stored('interest')).toBeTruthy());
+        vi.spyOn(Math, 'random').mockRestore();
+        expect((await stored('interest'))!.exercise.sentence).toBe('El perro juega en ___.'); // pierwsze już zna
+    });
+
+    it('English "you" says who is spoken to', async () => {
+        await db.collection('ai_exercises').insertOne({definitionId: defs.get('que')!, nativeLang: 'en', kind: 'chunks', verified: true, exercise: {chunks: [
+            {text: 'Usted tiene razón.', gapped: '___ tiene razón.', answer: 'Usted', translation: 'You are right.'}, {text: 'Creo que sí.', gapped: 'Creo ___ sí.', answer: 'que', translation: 'I think so.'}]}});
+        const {app, auth} = await learner();
+        const {chunks} = (await app.inject({method: 'POST', url: '/v2/exercise/chunks', headers: auth, payload: {definitionId: defs.get('que')!.toHexString()}})).json() as {chunks: {translation: string}[]};
+        expect(chunks.map((c) => c.translation).sort()).toEqual(['I think so.', 'You are right. (formal)']);
+    });
+
     it('when new sentences run out, one about the learner\'s topic is made in the background, for that learner only', async () => {
         vi.spyOn(Math, 'random').mockReturnValue(0.1);
         await db.collection('ai_exercises').insertOne(cached('Mi ___ es grande.'));

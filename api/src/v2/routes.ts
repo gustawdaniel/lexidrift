@@ -35,6 +35,7 @@ import {type Chunk, type ContrastLesson, cutGap, generateContrast, validGap, gen
 import {reportApiError} from '../sentry';
 import {skillsOf, vocabularyReport} from './skills';
 import {tokens, usedCorrectly, type WritingDoc, WRITINGS_PER_DAY, writingTask} from './writing';
+import {withAddress} from './address';
 import {growSentences, type Kind, lastSeen, MAX_INTERESTS, orderSentences, saveOwnSentences, type Sentence, sentencePool, visibleTo} from './sentences';
 
 const PROTECTED: RouteShorthandOptions = {config: {isProtected: true}};
@@ -1056,16 +1057,16 @@ async function postCloze(req: FastifyRequest) {
     if (!definition) throw Object.assign(new Error('Definition not found'), {statusCode: 404});
     const nativeLanguage = settingsOf(user).explainVia[definition.lang] ?? settingsOf(user).nativeLanguage;
     const [next] = await nextSentences(req, definition, 'cloze', user);
-    if (next) return {sentence: next.prompt, answer: next.answer, translation: next.translation, hint: next.hint, source: next.source, topic: next.topic};
+    if (next) return {sentence: next.prompt, answer: next.answer, translation: withAddress(definition.lang, nativeLanguage, {...next, sentence: next.prompt}), hint: next.hint, source: next.source, topic: next.topic};
     try {
         const exercise = await generateCloze(definition.word, definition.lang, nativeLanguage, definition.translation[nativeLanguage] ?? definition.definition.en, knownWord(database));
         await database.collection('ai_exercises').insertOne({definitionId: definition._id, nativeLang: nativeLanguage, kind: 'cloze', exercise, source: 'everyday', verified: true, model: config.AI_MODEL, createdAt: new Date()});
-        return {...exercise, source: 'everyday', topic: null};
+        return {...exercise, translation: withAddress(definition.lang, nativeLanguage, exercise), source: 'everyday', topic: null};
     } catch (error) {
         // AI niedostępne: zdanie z przykładów definicji, z luką w miejscu słowa
         req.log.warn({err: error, word: definition.word, lang: definition.lang}, 'cloze generation failed, trying fallback');
         const fallback = clozeFromExamples(definition, nativeLanguage);
-        if (fallback) return {...fallback, source: 'examples', aiError: (error as Error).message};
+        if (fallback) return {...fallback, translation: withAddress(definition.lang, nativeLanguage, fallback), source: 'examples', aiError: (error as Error).message};
         throw Object.assign(error instanceof Error ? error : new Error(String(error)), {extras: {word: definition.word, lang: definition.lang}});
     }
 }
@@ -1081,17 +1082,17 @@ async function postChunks(req: FastifyRequest) {
     if (!definition) throw Object.assign(new Error('Definition not found'), {statusCode: 404});
     const nativeLanguage = settingsOf(user).explainVia[definition.lang] ?? settingsOf(user).nativeLanguage;
     const ready = await nextSentences(req, definition, 'chunks', user);
-    if (ready.length) return {chunks: ready.map((s) => ({text: s.text, gapped: s.prompt, answer: s.answer, translation: s.translation, source: s.source, topic: s.topic})), source: 'ai', ordered: true};
+    if (ready.length) return {chunks: ready.map((s) => ({text: s.text, gapped: s.prompt, answer: s.answer, translation: withAddress(definition.lang, nativeLanguage, {...s, sentence: s.prompt}), source: s.source, topic: s.topic})), source: 'ai', ordered: true};
     try {
         const chunks = await generateChunks(definition.word, definition.lang, nativeLanguage, knownWord(database));
         if (!chunks.length) throw new Error(`AI returned no usable chunks for "${definition.word}" (${definition.lang})`);
         await database.collection('ai_exercises').insertOne({definitionId: definition._id, nativeLang: nativeLanguage, kind: 'chunks', exercise: {chunks}, source: 'everyday', verified: true, model: config.AI_MODEL, createdAt: new Date()});
-        return {chunks: chunks.map((c) => ({...c, source: 'everyday', topic: null})), source: 'ai', ordered: true};
+        return {chunks: chunks.map((c) => ({...c, translation: withAddress(definition.lang, nativeLanguage, {...c, sentence: c.gapped}), source: 'everyday', topic: null})), source: 'ai', ordered: true};
     } catch (error) {
         req.log.warn({err: error, word: definition.word, lang: definition.lang}, 'chunks generation failed, trying fallback');
         const chunks = definition.examples.flatMap((example) => {
             const cloze = clozeFromExamples({...definition, examples: [example]}, nativeLanguage);
-            return cloze ? [{text: example[definition.lang], gapped: cloze.sentence, answer: cloze.answer, translation: cloze.translation}] : [];
+            return cloze ? [{text: example[definition.lang], gapped: cloze.sentence, answer: cloze.answer, translation: withAddress(definition.lang, nativeLanguage, cloze)}] : [];
         });
         if (!chunks.length) {
             throw Object.assign(error instanceof Error ? error : new Error(String(error)), {extras: {word: definition.word, lang: definition.lang}});
@@ -1229,11 +1230,12 @@ async function postContrast(req: FastifyRequest) {
     // każdy kolejny test ma nowe zdania: inaczej uczyłbyś się zdań na pamięć, a nie różnicy
     const round = own.lessons % CONTRAST_ROUNDS;
     const earlier = await cache.find(key).toArray();
+    const labelled = (l: ContrastLesson): ContrastLesson => ({...l, items: l.items.map((i) => ({...i, translation: withAddress(lang, key.nativeLang, {...i, sentence: i.gapped})}))});
     const cached = earlier.find((e) => (e.round ?? 0) === round);
-    if (cached) return {lang, words, step: own.step, ...(cached.exercise as ContrastLesson)};
+    if (cached) return {lang, words, step: own.step, ...labelled(cached.exercise as ContrastLesson)};
     const exercise = await generateContrast(own.words, lang, key.nativeLang, earlier.flatMap((e) => (e.exercise as ContrastLesson).items.map((i) => i.gapped)));
     await cache.insertOne({...key, round, exercise, model: config.CHECK_MODEL, createdAt: new Date()});
-    return {lang, words, step: own.step, ...exercise};
+    return {lang, words, step: own.step, ...labelled(exercise)};
 }
 
 const contrastDoneBody = contrastBody.extend({correct: z.number().int().min(0).max(20), total: z.number().int().min(0).max(20)});

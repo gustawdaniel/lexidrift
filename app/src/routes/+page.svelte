@@ -88,6 +88,11 @@
 		{#if drill}<button type="button" class="btn-quiet h-8" onclick={() => learn.exitPractice()}>Exit</button>{/if}
 	</div>
 {/if}
+{#if learn.postponed && !learn.practiceCount && entry}
+	<p class="mb-3 text-xs text-muted">
+		{learn.postponed} more {learn.postponed === 1 ? 'review waits' : 'reviews wait'} beyond your daily limit. <a href="/settings" class="underline hover:text-ink">Change the limit</a>
+	</p>
+{/if}
 {#if learn.waitingToSync}
 	<p role="status" class="mb-3 text-xs text-muted" title="Saved on this device. They are sent as soon as the connection is back.">
 		{learn.waitingToSync} answer{learn.waitingToSync === 1 ? '' : 's'} waiting to sync
