@@ -1,20 +1,25 @@
 // Jednorazowa migracja: niemieckie karty tego samego słowa w dwóch pisowniach (es + Es) → jedna karta na użytkownika.
 // Zostaje karta z większym postępem, nietknięta (własne słowo, definicja i stan FSRS). Odpowiedzi z drugiej karty
 // przechodzą na nią (skąd — w polu mergedFrom), a sama druga karta trafia do srs_cards_archive.
+// Notatka z drugiej karty też przechodzi; dwie notatki łączymy w jedną. Gdyby razem przekroczyły limit długości, niczego
+// nie ucinamy: obie karty i obie notatki zostają, a skrypt wypisuje parę (po skróceniu notatki scali ją następne uruchomienie).
 // Różne słowa (Sie/sie, Essen/essen) zostają — rozstrzyga src/v2/case-duplicates.ts.
 // Przerwanie w dowolnym miejscu niczego nie gubi: karta znika na końcu, ponowne uruchomienie kończy pracę.
 // Użycie: npx tsx scripts/merge-case-duplicate-cards.ts            (na sucho: tylko lista, nic nie zapisuje)
 //         npx tsx scripts/merge-case-duplicate-cards.ts --apply    (kopia w backup/, potem zmiany)
 import {mkdirSync, writeFileSync} from 'node:fs';
+import {randomUUID} from 'node:crypto';
 import {BSON, MongoClient, type Db, type ObjectId, type WithId} from 'mongodb';
 import {State} from 'ts-fsrs';
 import {type CaseWord, isCaseDuplicate} from '../src/v2/case-duplicates';
+import {NOTE_MAX} from '../src/v2/notes';
 import type {CardDoc} from '../src/v2/srs';
+import {combinedText, moveNote as moveNoteTo, type Note, notesOf} from './move-note';
 
 const LANG = 'de';
 
 type Card = WithId<CardDoc>;
-export interface MergeBackup {cards: Card[]; reviews: Record<string, unknown>[]}
+export interface MergeBackup {cards: Card[]; reviews: Record<string, unknown>[]; notes: Note[]}
 export interface MergeSummary {
     users: number; // użytkownicy z niemieckimi kartami
     cards: number;
@@ -23,6 +28,8 @@ export interface MergeSummary {
     archived: number;
     movedReviews: number;
     deleted: number;
+    movedNotes: number; // przeniesione albo dołączone do notatki karty, która zostaje
+    notesTooLong: {userId: string; keep: string; merge: string; mergeDefinitionId: string; length: number}[]; // razem ponad limit: nieruszone
     changedMeanwhile: string[]; // karty, na które przyszła odpowiedź w trakcie — dokończy ponowne uruchomienie
 }
 
@@ -42,6 +49,8 @@ export async function mergeCaseDuplicateCards(db: Db, {apply, backup}: {
     const cards = db.collection<CardDoc>('srs_cards');
     const reviews = db.collection('srs_reviews');
     const archive = db.collection('srs_cards_archive');
+    const notes = notesOf(db);
+    const noteOf = (userId: ObjectId, definitionId: ObjectId): Promise<Note | null> => notes.findOne({userId, definitionId});
 
     const all = await cards.find({lang: LANG}).sort({_id: 1}).toArray();
     const definitions = new Map((await db.collection<{_id: ObjectId; examples?: CaseWord['examples']}>('definitions')
@@ -50,7 +59,7 @@ export async function mergeCaseDuplicateCards(db: Db, {apply, backup}: {
 
     const summary: MergeSummary = {
         users: new Set(all.map((c) => String(c.userId))).size, cards: all.length,
-        merges: [], missingDefinitions: [], archived: 0, movedReviews: 0, deleted: 0, changedMeanwhile: [],
+        merges: [], missingDefinitions: [], archived: 0, movedReviews: 0, deleted: 0, movedNotes: 0, notesTooLong: [], changedMeanwhile: [],
     };
     const groups = new Map<string, Card[]>();
     for (const card of all) {
@@ -62,14 +71,33 @@ export async function mergeCaseDuplicateCards(db: Db, {apply, backup}: {
         groups.set(key, [...(groups.get(key) ?? []), card]);
     }
 
+    const tooLong = (userId: ObjectId, keep: string, merge: string, mergeDefinitionId: ObjectId, length: number) => {
+        const entry = {userId: String(userId), keep, merge, mergeDefinitionId: String(mergeDefinitionId), length};
+        if (!summary.notesTooLong.some((n) => n.userId === entry.userId && n.mergeDefinitionId === entry.mergeDefinitionId)) summary.notesTooLong.push(entry);
+    };
+
     const plan: {keep: Card; duplicate: Card}[] = [];
     const caseWord = (c: Card): CaseWord => ({word: c.word, examples: definitions.get(String(c.definitionId))!});
     for (const group of groups.values()) {
-        const kept: Card[] = [];
+        const kept: {card: Card; note?: Note | null}[] = []; // note = notatka po zaplanowanych scaleniach
         for (const card of group.sort(byProgress)) {
-            const keep = kept.find((k) => isCaseDuplicate(LANG, caseWord(k), caseWord(card)));
-            if (keep) plan.push({keep, duplicate: card});
-            else kept.push(card);
+            const into = kept.find((k) => isCaseDuplicate(LANG, caseWord(k.card), caseWord(card)));
+            if (!into) {
+                kept.push({card});
+                continue;
+            }
+            const note = await noteOf(card.userId, card.definitionId);
+            if (note) {
+                if (into.note === undefined) into.note = await noteOf(card.userId, into.card.definitionId);
+                const text = into.note ? combinedText(into.note, note) : note.text;
+                if (into.note && text !== into.note.text && text.length > NOTE_MAX) {
+                    tooLong(card.userId, into.card.word, card.word, card.definitionId, text.length);
+                    continue;
+                }
+                // zmieniony tekst = nowa wersja, jak po prawdziwym połączeniu
+                into.note = !into.note ? note : text === into.note.text ? into.note : {...into.note, text, rev: randomUUID()};
+            }
+            plan.push({keep: into.card, duplicate: card});
         }
     }
     summary.merges = plan.map(({keep, duplicate}) => ({
@@ -108,8 +136,13 @@ export async function mergeCaseDuplicateCards(db: Db, {apply, backup}: {
                 keep = await cards.findOne({userId, definitionId: targetDef, lang: LANG});
             }
             if (!keep || String(fromDefinitionId) === String(keep.definitionId)) continue;
-            // wpis w archiwum bez pozostawionych odpowiedzi nie wymaga już niczego
-            if (!await reviews.countDocuments({userId, definitionId: fromDefinitionId})) continue;
+            // wpis w archiwum bez pozostawionych odpowiedzi i notatki nie wymaga już niczego
+            const note = await noteOf(userId, fromDefinitionId);
+            const target = note && await noteOf(userId, keep.definitionId);
+            const text = note && target ? combinedText(target, note) : '';
+            const blocked = Boolean(target && text !== target.text && text.length > NOTE_MAX);
+            if (blocked) tooLong(userId, keep.word, entry.word as string, fromDefinitionId, text.length);
+            if ((!note || blocked) && !await reviews.countDocuments({userId, definitionId: fromDefinitionId})) continue;
             out.push({archive: entry as unknown as Card, keep});
         }
         return out;
@@ -129,7 +162,16 @@ export async function mergeCaseDuplicateCards(db: Db, {apply, backup}: {
     await backup({
         cards: [...backupCards.values()],
         reviews: backupFilters.length ? await reviews.find({$or: backupFilters}).toArray() : [],
+        notes: await notes.find({$or: [...backupFilters, ...[...plan, ...preSweep].map(({keep: k}) => ({userId: k.userId, definitionId: k.definitionId}))]}).toArray(),
     });
+
+    // Notatka na kartę, która zostaje. false = razem za długie, obie zostają na miejscu.
+    const moveNote = async (userId: ObjectId, fromDefinitionId: ObjectId, fromWord: string, keep: Card): Promise<boolean> => {
+        const result = await moveNoteTo(db, userId, fromDefinitionId, keep.definitionId);
+        if (typeof result === 'number') tooLong(userId, keep.word, fromWord, fromDefinitionId, result);
+        if (result === 'moved') summary.movedNotes++;
+        return typeof result !== 'number';
+    };
 
     // (c) odpowiedzi na kartę, która zostaje; pierwsze pochodzenie zostaje zapisane
     const moveReviews = (userId: ObjectId, fromDefinitionId: ObjectId, toDefinitionId: ObjectId, toWord: string) =>
@@ -140,6 +182,8 @@ export async function mergeCaseDuplicateCards(db: Db, {apply, backup}: {
         }}]);
 
     for (const {keep, duplicate} of plan) {
+        // notatka najpierw: gdy się nie mieści (urosła od planowania), cała para zostaje
+        if (!await moveNote(duplicate.userId, duplicate.definitionId, duplicate.word, keep)) continue;
         // (b) pełna karta do archiwum
         const {_id, ...original} = duplicate;
         await archive.replaceOne({_id}, {...original, mergedInto: keep._id, mergedIntoDefinitionId: keep.definitionId, archivedAt: new Date()}, {upsert: true});
@@ -153,6 +197,7 @@ export async function mergeCaseDuplicateCards(db: Db, {apply, backup}: {
             // odpowiedź, która nie zmieniła karty (commit:false), mogła dojść między (c) a (d) — przenosimy jeszcze raz
             const late = await moveReviews(duplicate.userId, duplicate.definitionId, keep.definitionId, keep.word);
             summary.movedReviews += late.modifiedCount;
+            await moveNote(duplicate.userId, duplicate.definitionId, duplicate.word, keep);
         } else {
             summary.changedMeanwhile.push(String(_id));
         }
@@ -162,6 +207,7 @@ export async function mergeCaseDuplicateCards(db: Db, {apply, backup}: {
     for (const {archive: entry, keep} of await leftoverEntries()) {
         // przenosimy tylko, jeśli nadal nie ma żywej karty ze starą definicją (mógł ją odtworzyć saveReview)
         if (await cards.countDocuments({userId: entry.userId, definitionId: entry.definitionId})) continue;
+        await moveNote(entry.userId, entry.definitionId, entry.word, keep);
         const moved = await moveReviews(entry.userId, entry.definitionId, keep.definitionId, keep.word);
         summary.movedReviews += moved.modifiedCount;
     }
@@ -181,13 +227,14 @@ async function main() {
                 const file = `../backup/case-duplicate-cards-${new Date().toISOString().replace(/[:.]/g, '')}.json`;
                 // EJSON zachowuje ObjectId i daty; wx = nigdy nie nadpisuj
                 writeFileSync(file, BSON.EJSON.stringify(data, {relaxed: false}), {flag: 'wx'});
-                console.log(`backup ${file}: ${data.cards.length} cards, ${data.reviews.length} reviews`);
+                console.log(`backup ${file}: ${data.cards.length} cards, ${data.reviews.length} reviews, ${data.notes.length} notes`);
             },
         });
         for (const m of summary.merges) console.log(`${m.userId}: ${m.merge} (${m.mergeId}) → ${m.keep} (${m.keepId}) stays`);
         for (const m of summary.missingDefinitions) console.log(`${m.userId}: ${m.word} (${m.cardId}) has no definition, left alone`);
+        for (const n of summary.notesTooLong) console.log(`${n.userId}: notes of ${n.merge} (${n.mergeDefinitionId}) and ${n.keep} have ${n.length} characters together (limit ${NOTE_MAX}), left alone`);
         console.log(`${summary.users} users, ${summary.cards} ${LANG} cards, ${summary.merges.length} duplicates, ${summary.missingDefinitions.length} without definition`);
-        if (apply) console.log(`archived ${summary.archived}, reviews moved ${summary.movedReviews}, cards deleted ${summary.deleted}`);
+        if (apply) console.log(`archived ${summary.archived}, reviews moved ${summary.movedReviews}, notes moved ${summary.movedNotes}, cards deleted ${summary.deleted}`);
         else console.log('dry run, nothing written; use --apply to merge');
         if (summary.changedMeanwhile.length) console.log(`answered during the run, run again: ${summary.changedMeanwhile.join(', ')}`);
     } finally {

@@ -2,7 +2,9 @@ import { load, save } from './storage';
 import { session } from './session.svelte';
 import type { Lang } from '../langs';
 import { isTransient, outbox, type ReviewBody } from './outbox.svelte';
-import { api, ApiError, type AnswerMode, type AnswerPayload, type Mode, type ReviewResult, type SessionItem, type SessionResponse, type ContrastLesson, type MixedUp, type MixedUpResponse, type PairPlan, type SessionSync, type Stats } from './api';
+import { notes } from './notes.svelte';
+import type { NoteView } from '../ui/WordMemory.svelte';
+import { api, ApiError, type AnswerMode, type AnswerPayload, type Mode, type ReviewResult, type SessionItem, type SessionResponse, type ContrastLesson, type MixedUp, type MixedUpResponse, type PairPlan, type SessionSync, type Stats, type WordNote } from './api';
 
 // ---------------------------------------------------------------------------
 // Sesja nauki: dwa poziomy planowania.
@@ -94,12 +96,7 @@ function newWordMode(entry: Entry): AnswerMode {
 
 // właściciel zapisanej kolejki (id użytkownika z tokenu), żeby nie pomieszać kont w jednej przeglądarce
 function ownerId(): string | null {
-	try {
-		const payload = session.token?.split('.')[1];
-		return payload ? (JSON.parse(atob(payload.replace(/-/g, '+').replace(/_/g, '/'))) as { sub: string }).sub : null;
-	} catch {
-		return null;
-	}
+	return session.userId;
 }
 
 function dayKey(): string {
@@ -184,8 +181,11 @@ class LearnState {
 	private async prepareLesson(pair: MixedUp) {
 		if (this.lesson || this.readyLesson) return;
 		this.sinceLesson = 0;
+		const left = this.leaving();
 		try {
-			this.readyLesson = await this.fetchLesson(pair);
+			const ready = await this.fetchLesson(pair);
+			if (left()) return;
+			this.readyLesson = ready;
 			if (!this.current) this.showReadyLesson();
 		} catch (e) {
 			console.warn('contrast lesson failed', e); // para zostaje na liście w Words › Mix-ups
@@ -219,14 +219,18 @@ class LearnState {
 		this.lessonLoading = pair.words.join('/');
 		this.lessonError = null;
 		this.prefetchLesson(this.lessonQueue[0]);
+		const owner = ownerId();
 		try {
-			this.lesson = await this.fetchLesson(pair);
+			const lesson = await this.fetchLesson(pair);
+			if (ownerId() !== owner) return;
+			this.lesson = lesson;
 		} catch (e) {
+			if (ownerId() !== owner) return;
 			this.lessonQueue = [];
 			this.lessonRun = null;
 			this.lessonError = `Could not prepare ${pair.words.join(' / ')}: ${e instanceof Error ? e.message : String(e)}`;
 		} finally {
-			this.lessonLoading = null;
+			if (ownerId() === owner) this.lessonLoading = null;
 		}
 	}
 
@@ -234,6 +238,7 @@ class LearnState {
 	async finishLesson(correct: number, total: number) {
 		const done = this.lesson;
 		if (!done) return;
+		const owner = ownerId();
 		this.lesson = null;
 		this.sinceLesson = 0;
 		const next = this.lessonQueue.shift();
@@ -243,22 +248,26 @@ class LearnState {
 		try {
 			await saving;
 			await opening;
-			if (!next) await this.loadMixedUp();
+			if (!next && ownerId() === owner) await this.loadMixedUp();
 		} catch (e) {
 			await opening;
+			if (ownerId() !== owner) return;
 			this.lessonError = `Could not save the result: ${e instanceof Error ? e.message : String(e)}`;
 		}
 	}
 
 	async loadMixedUp() {
+		const owner = ownerId();
 		try {
 			const res = await api<MixedUpResponse>('/v2/contrasts');
+			if (ownerId() !== owner) return;
 			this.mixedUp = res.pairs;
 			this.wrongTyped = res.wrong;
 			this.typed = res.typed;
 			this.autoLessons = res.autoLeft;
 			this.pairsLoaded = true;
 		} catch (e) {
+			if (ownerId() !== owner) return;
 			this.lessonError = `Could not load your mix-ups: ${e instanceof Error ? e.message : String(e)}`;
 		}
 	}
@@ -286,6 +295,66 @@ class LearnState {
 		const done = Math.max(0, total - left);
 		return { done, total, left, ratio: total ? done / total : 1 };
 	}
+	// ---- własne notatki do słów ----
+	private owner: string | null = null; // ostatnie zalogowane konto: szkic zapisuje się też, gdy sesja właśnie wygasła
+
+	// Czy w trakcie czekania na serwer kolejka przestała być tą samą (inne konto, nowy dzień)? Wtedy wynik do niej nie wraca.
+	private leaving(): () => boolean {
+		const owner = ownerId();
+		const deck = this.sessionId;
+		return () => this.sessionId !== deck || (ownerId() !== null && ownerId() !== owner);
+	}
+
+	private noteOwner(): string | null {
+		return ownerId() ?? this.owner;
+	}
+
+	constructor() {
+		this.owner = ownerId();
+		session.onlogin = () => this.adoptAccount();
+		notes.onsettled = (owner, id, note) => {
+			if (owner === this.owner) this.setNote(id, note);
+		};
+	}
+
+	private setNote(id: string, note: WordNote | null) {
+		const stale = this.queue.filter((e) => e.item.definition.id === id && (e.item.note?.rev ?? null) !== (note?.rev ?? null));
+		for (const e of stale) e.item.note = note;
+		if (stale.length) this.persist();
+	}
+
+	noteOf(entry: Entry): NoteView | null {
+		return notes.view(this.noteOwner(), entry.item.definition.id, entry.item.note ?? null);
+	}
+
+	saveNote(entry: Entry, text: string | null) {
+		const owner = this.noteOwner();
+		if (owner) void notes.save(owner, entry.item.definition.id, text, entry.item.note ?? null);
+	}
+
+	resolveNote(entry: Entry, keep: 'mine' | 'other') {
+		const owner = this.noteOwner();
+		if (owner) void notes.resolve(owner, entry.item.definition.id, keep);
+	}
+
+	get notesWaiting(): number {
+		return notes.waiting(ownerId());
+	}
+
+	// odrzucone przez serwer; te z kart w kolejce pokazuje sama karta (tu zdradziłyby odpowiedź)
+	get notesFailed() {
+		const queued = new Set(this.queue.map((e) => e.item.definition.id));
+		return notes.failed(ownerId()).filter((n) => !queued.has(n.id));
+	}
+
+	retryNotes() {
+		void notes.retry(ownerId());
+	}
+
+	discardNote(id: string) {
+		notes.discard(ownerId(), id);
+	}
+
 	private lastShown = $state<{ word: string; lang: string } | null>(null);
 	private shownCount = 0;
 	private seq = 0;
@@ -332,11 +401,14 @@ class LearnState {
 		this.loading = true;
 		this.error = null;
 		this.practiceEmpty = null;
+		const owner = ownerId();
 		try {
 			const exclude = this.queue.map((e) => e.item.definition.id).join(',');
 			const langParam = this.focusLang ? `&lang=${this.focusLang}` : '';
+			const mark = notes.mark();
 			const res = await api<SessionResponse>(`/v2/practice?limit=20&scope=${scope}&exclude=${encodeURIComponent(exclude)}${langParam}`);
-			const fresh = res.items.map((i) => this.wrap(i));
+			if (ownerId() !== owner) return;
+			const fresh = res.items.map((i) => this.wrap(i, mark));
 			if (!fresh.length) {
 				this.practiceEmpty = scope === 'leeches' ? 'No active leeches right now.' : "No weak words from today's session.";
 				return;
@@ -355,9 +427,10 @@ class LearnState {
 			this.persist();
 			void this.prefetch(fresh);
 		} catch (e) {
+			if (ownerId() !== owner) return;
 			this.error = e instanceof Error ? e.message : String(e);
 		} finally {
-			this.loading = false;
+			this.loaded(owner);
 		}
 	}
 
@@ -381,8 +454,23 @@ class LearnState {
 		return true;
 	}
 
+	// inne konto w tej samej karcie przeglądarki: nic z poprzedniego nie może zostać na ekranie
+	private adoptAccount() {
+		const owner = ownerId();
+		if (this.owner !== null && this.owner !== owner) {
+			this.reset();
+			this.forgetPairs();
+			this.forgetStats();
+			this.focusLang = null;
+			this.error = null;
+		}
+		this.owner = owner;
+	}
+
 	start() {
+		this.adoptAccount();
 		if (this.day !== dayKey()) this.reset();
+		this.retryNotes();
 		if (!this.queue.length) this.restore();
 		void this.fetchMore();
 	}
@@ -410,7 +498,8 @@ class LearnState {
 
 	private persist() {
 		const owner = ownerId();
-		if (!owner) return;
+		// zalogowało się inne konto, a start() jeszcze nie wyczyścił kolejki poprzedniego
+		if (!owner || (this.owner !== null && this.owner !== owner)) return;
 		const deck: SavedDeck = {
 			owner,
 			day: this.day,
@@ -444,6 +533,7 @@ class LearnState {
 
 	// wróciła sieć / wracamy do aplikacji: najpierw zaległe odpowiedzi, potem uzgodnienie kolejki
 	async reconnect(): Promise<void> {
+		void notes.flush(ownerId()); // niezależnie od odpowiedzi: jedno nie wstrzymuje drugiego
 		if (!(await outbox.flush(ownerId()))) return;
 		if (this.queue.length) await this.syncQueue();
 		else if (this.error) await this.fetchMore();
@@ -453,34 +543,46 @@ class LearnState {
 		if (this.loading) return;
 		this.loading = true;
 		this.error = null;
+		const owner = ownerId();
 		try {
 			// zaległe odpowiedzi najpierw, żeby serwer nie podał znów kart, które już zrobiliśmy; te wciąż niewysłane wykluczamy
-			await outbox.flush(ownerId());
-			const exclude = [...new Set([...this.queue.map((e) => e.item.definition.id), ...outbox.definitionIds(ownerId())])].join(',');
+			await outbox.flush(owner);
+			if (ownerId() !== owner) return;
+			const exclude = [...new Set([...this.queue.map((e) => e.item.definition.id), ...outbox.definitionIds(owner)])].join(',');
 			const pendingByLang = new Map<string, number>();
 			for (const e of this.queue) if (e.isNew && !e.committed) pendingByLang.set(e.item.lang, (pendingByLang.get(e.item.lang) ?? 0) + 1);
 			const pending = [...pendingByLang].map(([l, n]) => `${l}:${n}`).join(',');
 			const langParam = this.focusLang ? `&lang=${this.focusLang}` : '';
+			const mark = notes.mark();
 			const res = await api<SessionResponse>(`/v2/session?limit=20&exclude=${encodeURIComponent(exclude)}&pending=${encodeURIComponent(pending)}&extra=${this.extra}${langParam}`);
+			if (ownerId() !== owner) return;
 			this.dueTotal = res.stats.dueTotal;
 			this.today = res.today;
 			this.postponed = res.stats.postponed ?? 0;
 			this.newPaused = res.stats.newPaused ?? false;
 			this.newLeft = Object.values(res.stats.newLeft).reduce((x, y) => x + y, 0);
 			this.dropStale(res.staleIds ?? []);
-			const have = new Set([...this.queue.map((e) => e.item.definition.id), ...outbox.definitionIds(ownerId())]);
-			const fresh = res.items.filter((i) => !have.has(i.definition.id)).map((i) => this.wrap(i));
+			const have = new Set([...this.queue.map((e) => e.item.definition.id), ...outbox.definitionIds(owner)]);
+			const fresh = res.items.filter((i) => !have.has(i.definition.id)).map((i) => this.wrap(i, mark));
 			this.queue = [...this.queue, ...fresh];
 			this.done = this.visibleQueue().length === 0;
 			this.persist();
 			void this.prefetch([...this.queue]);
 		} catch (e) {
+			if (ownerId() !== owner) return;
 			// bez sieci uczymy się dalej z tego, co jest w kolejce; błąd pokazujemy dopiero, gdy nie ma czego pokazać
 			if (isTransient(e) && this.visibleQueue().length) console.warn('session refill failed', e);
 			else this.error = e instanceof Error ? e.message : String(e);
 		} finally {
-			this.loading = false;
+			this.loaded(owner);
 		}
+	}
+
+	// Koniec pobierania. Gdy w trakcie zalogowało się inne konto, jego start() nic nie pobrał (loading): pobieramy teraz.
+	private loaded(owner: string | null) {
+		this.loading = false;
+		const now = ownerId();
+		if (now && now !== owner) void this.fetchMore();
 	}
 
 	// Usuwa karty zrobione na innym urządzeniu. Zostają: dogrywka (nie zależy od terminu) i karty zapisane
@@ -501,11 +603,20 @@ class LearnState {
 		if (this.syncing || this.loading || !this.queue.length || this.waitingToSync) return;
 		this.syncing = true;
 		try {
-			const ids = [...new Set(this.queue.filter((e) => !e.isPractice && !e.committed).map((e) => e.item.definition.id))];
+			const owner = ownerId();
+			// wszystkie karty: dropStale i tak pomija dogrywkę oraz zapisane tutaj, a notatki dotyczą każdej
+			const ids = [...new Set(this.queue.map((e) => e.item.definition.id))].slice(0, 500);
+			const mark = notes.mark();
 			const res = await api<SessionSync>('/v2/session/sync', { method: 'POST', body: { ids, lang: this.focusLang ?? undefined, extra: this.extra } });
+			if (ownerId() !== owner) return;
 			this.dueTotal = res.stats.dueTotal;
 			this.postponed = res.stats.postponed ?? 0;
 			this.today = res.today;
+			if (res.notes) {
+				// karta na ekranie zostaje przy swojej wersji: ktoś może ją właśnie edytować, a nowszą wykryje zapis
+				const shown = this.current?.item.definition.id;
+				for (const id of ids) if (id !== shown) this.setNote(id, notes.fresh(owner, id, res.notes[id] ?? null, mark));
+			}
 			if (this.dropStale(res.staleIds)) this.afterChange();
 		} catch (e) {
 			console.warn('queue sync failed', e);
@@ -516,13 +627,16 @@ class LearnState {
 
 	// zwroty dla słów funkcyjnych generuje AI (kilka sekund) — robimy to zawczasu, API trzyma je w cache
 	private async prefetch(entries: Entry[]) {
+		const left = this.leaving();
 		for (const e of entries) {
+			if (left()) return;
 			if (!e.item.definition.functionWord) continue;
 			await api('/v2/exercise/chunks', { method: 'POST', body: { definitionId: e.item.definition.id } }).catch(() => undefined);
 		}
 	}
 
-	private wrap(item: SessionItem): Entry {
+	private wrap(raw: SessionItem, mark: number): Entry {
+		const item = { ...raw, note: notes.fresh(ownerId(), raw.definition.id, raw.note ?? null, mark) };
 		return {
 			key: `${item.definition.id}:${this.seq++}`,
 			item,
@@ -585,12 +699,16 @@ class LearnState {
 	// Zapis odpowiedzi. 404 = definicji już nie ma (np. scalony duplikat "Das" → "das") — karta z zapisanej kolejki
 	// znika zamiast blokować sesję; kanoniczna karta przyjdzie z serwera przy następnym pobraniu.
 	// Bez sieci odpowiedź czeka w outboxie, a sesja idzie dalej z ostrożną oceną (dobrze → ×2, źle → wraca szybko).
+	// null = wywołujący nic już nie zmienia: karta zniknęła albo kolejka należy do kogoś innego.
 	private async reviewOrDrop(entry: Entry, body: ReviewBody): Promise<ReviewResult | null> {
+		const left = this.leaving();
 		try {
 			const res = await outbox.send(ownerId(), body);
+			if (left()) return null;
 			return res ?? { score: body.correct ? 0.75 : 0, rating: Number(body.rating ?? (body.correct ? 3 : 1)), committed: Boolean(body.commit), card: null };
 		} catch (e) {
 			if (!(e instanceof ApiError && e.status === 404)) throw e;
+			if (left()) return null;
 			this.queue = this.take(entry);
 			this.afterChange();
 			return null;
@@ -665,6 +783,7 @@ class LearnState {
 				probe: entry.isProbe || undefined
 		});
 		if (!res) return { score: null, rating: 0, committed: false, card: null };
+		void notes.flush(ownerId());
 		if (res.contrast) void this.prepareLesson(res.contrast);
 		else this.maybeLesson();
 
@@ -722,6 +841,7 @@ class LearnState {
 
 	// zadanie było błędne: bez kary, słowo wraca za chwilę z innym ćwiczeniem
 	voidAnswer(entry: Entry) {
+		if (!this.queue.some((e) => e.key === entry.key)) return;
 		void api('/v2/review', {
 			method: 'POST',
 			body: { definitionId: entry.item.definition.id, mode: entry.mode, event: 'invalid', commit: false, sessionId: this.sessionId, attempt: entry.attempts }
@@ -732,10 +852,34 @@ class LearnState {
 	}
 
 	skip(entry: Entry) {
+		if (!this.queue.some((e) => e.key === entry.key)) return;
 		this.log(entry, 'skip');
 		const rest = this.queue.filter((e) => e.key !== entry.key);
 		this.queue = [...rest, entry];
 		this.persist();
+	}
+
+	// pary, lekcje i ich kolejka należą do konta: wynik cudzej lekcji poszedłby z tokenem nowego
+	private forgetPairs() {
+		this.mixedUp = [];
+		this.pairsLoaded = false;
+		this.wrongTyped = 0;
+		this.typed = { recent: 0, previous: 0 };
+		this.lessonLoading = null;
+		this.lessonError = null;
+		this.lessonRun = null;
+		this.lessonQueue = [];
+		this.prefetched.clear();
+		this.autoLessons = 0;
+	}
+
+	// liczniki i dzienny limit poprzedniego konta: bez sieci zostałyby na ekranie nowego
+	private forgetStats() {
+		this.dueTotal = 0;
+		this.newLeft = 0;
+		this.postponed = 0;
+		this.newPaused = false;
+		this.today = { answers: 0, correct: 0, newWords: 0, finished: 0, minutes: 0 };
 	}
 
 	reset() {
