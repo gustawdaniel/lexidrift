@@ -2,7 +2,7 @@ import {afterAll, afterEach, beforeEach, describe, expect, it, vi} from 'vitest'
 import {ObjectId, type Db} from 'mongodb';
 import {config} from '../src/config';
 import {closeDb} from '../src/db';
-import {AUDIT_VERSION, auditNext, contradictions, type Content, type Entry, nextToAudit, OLD_PER_DAY} from '../src/v2/audit';
+import {AUDIT_VERSION, auditNext, contradictions, type Content, type Entry, hasOnlyTwin, nextToAudit, OLD_PER_DAY} from '../src/v2/audit';
 import {resetDb, testApp} from './helpers';
 
 const five = (es: string, en: string) => ({en, de: `${en} (de)`, es, pl: `${en} (pl)`, ru: 'слово'});
@@ -83,6 +83,11 @@ describe('dictionary audit', () => {
         expect(await db.collection('definition_revisions').findOne({})).toMatchObject({status: 'disputed', word: 'esta'});
     });
 
+    it.each([
+        ['Tú eres mi amigo.', 'tu', 'es', true], ['Tu casa es grande.', 'tu', 'es', false], ['Tú y tu casa.', 'tu', 'es', false],
+        ['Kann ich Ihnen helfen?', 'ihnen', 'de', true], ['Ihnen gefällt es.', 'ihnen', 'de', false], ['Er geht.', 'gehen', 'de', false],
+    ])('"%s" has only a twin of "%s" (%s): %s', (sentence, word, lang, expected) => expect(hasOnlyTwin(sentence, word, lang)).toBe(expected));
+
     it('does not let a German word take the meaning of its capitalised twin', async () => {
         const de = (en: string, sentence: string, meaning: string): Content => ({...content('ihnen', en, 'x', meaning), translation: {...five('ihnen', en), de: 'ihnen'}, examples: [{...five('x', meaning), de: sentence, part_of_speech: 'x', image_prompt: ''}]});
         const before = de('them', 'Ich gab ihnen das Buch.', 'I gave them the book.');
@@ -90,7 +95,7 @@ describe('dictionary audit', () => {
         model({problems: ['x'], after: de('you (formal)', 'Kann ich Ihnen helfen?', 'Can I help you?')});
         await auditNext(db, known);
         expect(await entry(id)).toMatchObject({...before, audit: {status: 'disputed'}});
-        expect((await db.collection('definition_revisions').findOne({}))!.why).toContain('another capital letter');
+        expect((await db.collection('definition_revisions').findOne({}))!.why).toContain('other accents or capitals');
     });
 
     it('a failed AI call marks nothing as checked', async () => {

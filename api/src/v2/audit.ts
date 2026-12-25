@@ -158,10 +158,12 @@ Return JSON: {"common": ["<gloss copied from the list>"]}.`,
     return senses.filter((x) => res.common?.includes(x));
 }
 
-// Na początku zdania wielka litera nic nie znaczy
-function hasExactCase(sentence: string, word: string): boolean {
+// Zdanie z bliźniakiem słowa (tú przy "tu", Ihnen przy "ihnen"), ale bez samego słowa.
+// Wielka litera liczy się tylko po niemiecku i nie na początku zdania.
+export function hasOnlyTwin(sentence: string, word: string, lang: string): boolean {
     const tokens = sentence.match(/\p{L}[\p{L}\p{M}'’-]*/gu) ?? [];
-    return tokens.some((t, i) => t === word || (i === 0 && same(t, word)));
+    const alike = tokens.map((t, i) => ({t, i})).filter(({t}) => normalize(t) === normalize(word));
+    return alike.length > 0 && !alike.some(({t, i}) => (lang === 'de' && i > 0 ? t === word : same(t, word)));
 }
 
 const NO_ERROR = 'the second check found no error in the old entry';
@@ -169,8 +171,10 @@ async function objection(e: Entry, ctx: Context, after: Content, known: KnownWor
     const left = contradictions({...e, ...after});
     if (left.length) return left.join(' ');
     // 2026-12-25: "ihnen" dostało na produkcji przykład "Kann ich Ihnen helfen?", czyli inne słowo
-    const otherCase = e.lang === 'de' && after.examples.find((x) => hasToken(x.de, e.word) && !hasExactCase(x.de, e.word));
-    if (otherCase) return `"${otherCase.de}" has "${e.word}" with another capital letter, which is a different word.`;
+    // a "tu" zachowało przykład "Tú eres el mejor amigo"
+    const own = e.lang as keyof Content['translation'];
+    const twin = after.examples.find((x) => hasOnlyTwin(x[own], e.word, e.lang));
+    if (twin) return `"${twin[own]}" does not use "${e.word}" but a word with other accents or capitals.`;
     const before = new Set(e.examples.flatMap((x) => LANGS.map((l) => x[l])));
     for (const x of after.examples) for (const target of LANGS) {
         if (before.has(x[target])) continue;
