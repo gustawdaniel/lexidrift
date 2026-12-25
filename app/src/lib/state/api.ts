@@ -23,7 +23,8 @@ export function errorMessage(error: unknown): string {
 export async function api<T>(path: string, init: { method?: string; body?: unknown; auth?: boolean; timeoutMs?: number } = {}): Promise<T> {
 	const headers: Record<string, string> = {};
 	if (init.body !== undefined) headers['Content-Type'] = 'application/json';
-	if (init.auth !== false && session.token) headers.Authorization = `Bearer ${session.token}`;
+	const token = init.auth === false ? null : session.token;
+	if (token) headers.Authorization = `Bearer ${token}`;
 	// "dziś" liczy serwer w Twojej strefie czasowej (limit nowych słów, karty na dziś)
 	headers['X-TZ-Offset'] = String(new Date().getTimezoneOffset());
 	let res: Response;
@@ -40,7 +41,8 @@ export async function api<T>(path: string, init: { method?: string; body?: unkno
 	const text = await res.text();
 	const data = text ? safeJson(text) : null;
 	if (!res.ok) {
-		if (res.status === 401) session.logout();
+		// spóźniona odmowa dla poprzedniego konta nie wylogowuje obecnego
+		if (res.status === 401 && token === session.token) session.logout();
 		const msg = (data && typeof data === 'object' && ('error' in data ? data.error : 'message' in data ? data.message : null)) || text || res.statusText;
 		throw new ApiError(String(msg), res.status, data);
 	}

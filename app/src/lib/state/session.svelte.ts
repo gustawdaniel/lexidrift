@@ -4,7 +4,16 @@ import type { Me } from './api';
 // token JWT z api.lexidrift.com (Google Sign-In → /google-verify)
 class SessionState {
 	token = $state<string | null>(load<string | null>('ld.token', null));
-	me = $state<Me | null>(null);
+	private profile = $state<Me | null>(null);
+
+	get me(): Me | null {
+		return this.profile;
+	}
+
+	// spóźniona odpowiedź z profilem poprzedniego konta nie podmienia obecnego (szkice i ustawienia zapisują się pod me.id)
+	set me(me: Me | null) {
+		if (!me || me.id === this.userId) this.profile = me;
+	}
 
 	get loggedIn() {
 		return Boolean(this.token);

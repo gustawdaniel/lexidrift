@@ -41,6 +41,10 @@
 	const words = $derived(countWords(text));
 	const typed = $derived(new Set(text.toLowerCase().match(/\p{L}[\p{L}\p{M}'’-]*/gu) ?? []));
 
+	// Konto, które pisze. Odpowiedź serwera może przyjść już po zalogowaniu innego: wtedy nie ruszamy jego szkicu.
+	const owner = session.userId;
+	const ownDraft = () => session.userId === owner;
+
 	let restored = false;
 	$effect(() => {
 		const me = session.me;
@@ -57,7 +61,7 @@
 	});
 
 	function persist() {
-		if (task && session.me) save(KEY, { owner: session.me.id, count, task: $state.snapshot(task), text, revealed: $state.snapshot(revealed), activeMs, clientId } satisfies Draft);
+		if (task && session.me && ownDraft()) save(KEY, { owner: session.me.id, count, task: $state.snapshot(task), text, revealed: $state.snapshot(revealed), activeMs, clientId } satisfies Draft);
 	}
 
 	async function newTask() {
@@ -67,7 +71,7 @@
 		error = null;
 		try {
 			const next = await api<WritingTask>(`/v2/writing/task?lang=${lang}&count=${count}`);
-			if (mine !== request) return; // w międzyczasie zmieniono język albo długość
+			if (mine !== request || !ownDraft()) return; // w międzyczasie zmieniono język albo długość
 			task = next;
 			revealed = [];
 			result = null;
@@ -94,11 +98,13 @@
 		sending = true;
 		error = null;
 		try {
-			result = await api<Writing>('/v2/writing', {
+			const checked = await api<Writing>('/v2/writing', {
 				method: 'POST',
 				timeoutMs: 90_000,
 				body: { lang: task.lang, topic: task.topic, text: text.trim(), activeMs, clientId, targets: task.targets.map((t) => ({ definitionId: t.definitionId, revealed: revealed.includes(t.definitionId) })) }
 			});
+			if (!ownDraft()) return;
+			result = checked;
 			text = '';
 			activeMs = 0;
 			lastKey = 0;

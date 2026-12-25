@@ -60,6 +60,8 @@ Notatka użytkownika: `word_notes` (`userId` + `definitionId`, do 500 znaków, z
 razem z sesją. Przed odpowiedzią widać ją tylko po kliknięciu podpowiedzi (kosztuje tyle co dwie). W aplikacji każda zmiana idzie najpierw do
 localStorage (`app/src/lib/state/notes.svelte.ts`), potem do API z wersją `rev`/`base`; 409 = nowsza wersja z innego urządzenia, wybiera użytkownik.
 Wcześniejsze złe odpowiedzi czytamy z `srs_reviews` dopiero po ocenie.
+Wszystko, co czeka na wysłanie (odpowiedzi w `outbox.svelte.ts`, notatki), ma właściciela: przed każdym żądaniem sprawdzamy `session.userId`,
+bo `api()` dokłada token konta zalogowanego w tej chwili, a nie tego, które daną zapisało.
 
 ## Pułapki
 

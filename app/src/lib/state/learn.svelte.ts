@@ -181,8 +181,11 @@ class LearnState {
 	private async prepareLesson(pair: MixedUp) {
 		if (this.lesson || this.readyLesson) return;
 		this.sinceLesson = 0;
+		const left = this.leaving();
 		try {
-			this.readyLesson = await this.fetchLesson(pair);
+			const ready = await this.fetchLesson(pair);
+			if (left()) return;
+			this.readyLesson = ready;
 			if (!this.current) this.showReadyLesson();
 		} catch (e) {
 			console.warn('contrast lesson failed', e); // para zostaje na liście w Words › Mix-ups
@@ -216,9 +219,13 @@ class LearnState {
 		this.lessonLoading = pair.words.join('/');
 		this.lessonError = null;
 		this.prefetchLesson(this.lessonQueue[0]);
+		const owner = ownerId();
 		try {
-			this.lesson = await this.fetchLesson(pair);
+			const lesson = await this.fetchLesson(pair);
+			if (ownerId() !== owner) return;
+			this.lesson = lesson;
 		} catch (e) {
+			if (ownerId() !== owner) return;
 			this.lessonQueue = [];
 			this.lessonRun = null;
 			this.lessonError = `Could not prepare ${pair.words.join(' / ')}: ${e instanceof Error ? e.message : String(e)}`;
@@ -248,8 +255,10 @@ class LearnState {
 	}
 
 	async loadMixedUp() {
+		const owner = ownerId();
 		try {
 			const res = await api<MixedUpResponse>('/v2/contrasts');
+			if (ownerId() !== owner) return;
 			this.mixedUp = res.pairs;
 			this.wrongTyped = res.wrong;
 			this.typed = res.typed;
@@ -285,6 +294,13 @@ class LearnState {
 	}
 	// ---- własne notatki do słów ----
 	private owner: string | null = null; // ostatnie zalogowane konto: szkic zapisuje się też, gdy sesja właśnie wygasła
+
+	// Czy w trakcie czekania na serwer kolejka przestała być tą samą (inne konto, nowy dzień)? Wtedy wynik do niej nie wraca.
+	private leaving(): () => boolean {
+		const owner = ownerId();
+		const deck = this.sessionId;
+		return () => this.sessionId !== deck || (ownerId() !== null && ownerId() !== owner);
+	}
 
 	private noteOwner(): string | null {
 		return ownerId() ?? this.owner;
@@ -435,7 +451,9 @@ class LearnState {
 	start() {
 		// inne konto w tej samej karcie przeglądarki: kolejka i notatki poprzedniego nie mogą zostać na ekranie
 		const owner = ownerId();
-		if (this.day !== dayKey() || (this.owner !== null && this.owner !== owner)) this.reset();
+		const switched = this.owner !== null && this.owner !== owner;
+		if (this.day !== dayKey() || switched) this.reset();
+		if (switched) this.forgetPairs();
 		this.owner = owner;
 		this.retryNotes();
 		if (!this.queue.length) this.restore();
@@ -465,7 +483,8 @@ class LearnState {
 
 	private persist() {
 		const owner = ownerId();
-		if (!owner) return;
+		// zalogowało się inne konto, a start() jeszcze nie wyczyścił kolejki poprzedniego
+		if (!owner || (this.owner !== null && this.owner !== owner)) return;
 		const deck: SavedDeck = {
 			owner,
 			day: this.day,
@@ -589,7 +608,9 @@ class LearnState {
 
 	// zwroty dla słów funkcyjnych generuje AI (kilka sekund) — robimy to zawczasu, API trzyma je w cache
 	private async prefetch(entries: Entry[]) {
+		const left = this.leaving();
 		for (const e of entries) {
+			if (left()) return;
 			if (!e.item.definition.functionWord) continue;
 			await api('/v2/exercise/chunks', { method: 'POST', body: { definitionId: e.item.definition.id } }).catch(() => undefined);
 		}
@@ -659,12 +680,16 @@ class LearnState {
 	// Zapis odpowiedzi. 404 = definicji już nie ma (np. scalony duplikat "Das" → "das") — karta z zapisanej kolejki
 	// znika zamiast blokować sesję; kanoniczna karta przyjdzie z serwera przy następnym pobraniu.
 	// Bez sieci odpowiedź czeka w outboxie, a sesja idzie dalej z ostrożną oceną (dobrze → ×2, źle → wraca szybko).
+	// null = wywołujący nic już nie zmienia: karta zniknęła albo kolejka należy do kogoś innego.
 	private async reviewOrDrop(entry: Entry, body: ReviewBody): Promise<ReviewResult | null> {
+		const left = this.leaving();
 		try {
 			const res = await outbox.send(ownerId(), body);
+			if (left()) return null;
 			return res ?? { score: body.correct ? 0.75 : 0, rating: Number(body.rating ?? (body.correct ? 3 : 1)), committed: Boolean(body.commit), card: null };
 		} catch (e) {
 			if (!(e instanceof ApiError && e.status === 404)) throw e;
+			if (left()) return null;
 			this.queue = this.take(entry);
 			this.afterChange();
 			return null;
@@ -811,6 +836,20 @@ class LearnState {
 		const rest = this.queue.filter((e) => e.key !== entry.key);
 		this.queue = [...rest, entry];
 		this.persist();
+	}
+
+	// pary, lekcje i ich kolejka należą do konta: wynik cudzej lekcji poszedłby z tokenem nowego
+	private forgetPairs() {
+		this.mixedUp = [];
+		this.pairsLoaded = false;
+		this.wrongTyped = 0;
+		this.typed = { recent: 0, previous: 0 };
+		this.lessonLoading = null;
+		this.lessonError = null;
+		this.lessonRun = null;
+		this.lessonQueue = [];
+		this.prefetched.clear();
+		this.autoLessons = 0;
 	}
 
 	reset() {
