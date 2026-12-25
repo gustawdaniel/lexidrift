@@ -10,6 +10,16 @@ class SessionState {
 		return Boolean(this.token);
 	}
 
+	// id konta z tokenu: do rozdzielenia danych zapisanych lokalnie przez różne konta
+	get userId(): string | null {
+		try {
+			const payload = this.token?.split('.')[1];
+			return payload ? (JSON.parse(atob(payload.replace(/-/g, '+').replace(/_/g, '/'))) as { sub: string }).sub : null;
+		} catch {
+			return null;
+		}
+	}
+
 	login(token: string) {
 		this.token = token;
 		save('ld.token', token);

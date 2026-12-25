@@ -217,4 +217,99 @@ describe('word notes', () => {
 		await settled();
 		expect(text()).toBe('one');
 	});
+
+	describe('another account in the same tab', () => {
+		const loginAs = async (sub: string) => {
+			const { session } = await import('./session.svelte');
+			session.logout();
+			session.login(token(sub));
+		};
+		// zatrzymuje pierwsze żądanie pasujące do ścieżki, aż test je puści
+		function hold(match: string) {
+			let release = () => {};
+			const gate = new Promise<void>((r) => (release = r));
+			let held = false;
+			api.mockImplementation(async (path: string, init?: Init) => {
+				const mine = !held && path.includes(match);
+				if (mine) held = true;
+				const reply = await server(path, init);
+				if (mine) await gate;
+				return reply;
+			});
+			return () => release();
+		}
+
+		it('never sees the cards and notes of the previous one', async () => {
+			remote.set('casa', { text: 'secret of A', rev: 'r1' });
+			const l = await openApp('A');
+			await loginAs('B');
+			remote.clear();
+			queue = [item('casa')];
+			l.start();
+			await vi.waitFor(() => expect(l.queue).toHaveLength(1));
+			expect(l.noteOf(l.queue[0])).toBeNull();
+			expect(store.get('ld.deck')).not.toContain('secret of A');
+		});
+
+		it('a session answer for the previous account is thrown away', async () => {
+			remote.set('casa', { text: 'secret of A', rev: 'r1' });
+			const l = await openApp('A');
+			l.queue = [];
+			queue = [item('casa')];
+			const release = hold('/v2/session');
+			void l.fetchMore();
+			await settled();
+			await loginAs('B');
+			remote.clear();
+			queue = [item('libro')];
+			l.start();
+			release();
+			await vi.waitFor(() => expect(l.queue.map((e) => e.item.definition.word)).toEqual(['libro']));
+			expect(l.loading).toBe(false);
+		});
+
+		it('notes still waiting are not sent with its token, and a late reply does not reach its cards', async () => {
+			const l = await openApp('A');
+			const release = hold('/v2/words/casa');
+			l.saveNote(l.queue[0], 'A casa');
+			l.saveNote(l.queue[1], 'A libro');
+			await settled();
+			await loginAs('B');
+			remote.clear();
+			queue = [item('casa')];
+			l.start();
+			await settled();
+			release();
+			await settled();
+			expect(remote.size).toBe(0);
+			expect(l.queue.map((e) => l.noteOf(e))).toEqual([null]);
+			expect(store.get('ld.noteOutbox')).toContain('A libro');
+		});
+	});
+
+	it('two tabs editing one word: the later unsent text survives the other tab being saved', async () => {
+		const first = await openApp();
+		let release = () => {};
+		const gate = new Promise<void>((r) => (release = r));
+		api.mockImplementation(async (path: string, init?: Init) => {
+			const reply = await server(path, init);
+			if (init?.body?.text === 'tab 1') await gate;
+			return reply;
+		});
+		queue = [item('casa')];
+		const second = await openApp(); // obie karty otwarte, zanim ktokolwiek coś zapisze
+		first.saveNote(first.queue[0], 'tab 1');
+		await settled();
+		failWith = 0;
+		second.saveNote(second.queue[0], 'tab 2');
+		await settled();
+		release();
+		await settled();
+		expect(store.get('ld.noteOutbox')).toContain('tab 2');
+		expect(second.noteOf(second.queue[0])?.text).toBe('tab 2');
+		failWith = null;
+		await second.reconnect();
+		await settled();
+		expect(text()).toBe('tab 2');
+	});
 });

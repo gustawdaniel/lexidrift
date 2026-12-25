@@ -1,6 +1,7 @@
 import * as Sentry from '@sentry/browser';
 import { api, ApiError, type WordNote } from './api';
 import { isTransient } from './outbox.svelte';
+import { session } from './session.svelte';
 import { load, save } from './storage';
 import type { NoteView } from '../ui/WordMemory.svelte';
 
@@ -30,19 +31,20 @@ class Notes {
 	private settled = new Map<string, { at: number; note: WordNote | null }>();
 	private clock = 0;
 	// zapisane na serwerze: kolejka sesji podmienia swoją kopię
-	onsettled: (id: string, note: WordNote | null) => void = () => undefined;
+	onsettled: (owner: string, id: string, note: WordNote | null) => void = () => undefined;
 
 	private of(owner: string | null): Pending[] {
 		return this.pending.filter((p) => p.owner === owner);
 	}
 
+	// do decyzji zawsze stan z localStorage: druga zakładka mogła zmienić tę samą notatkę
 	private find(owner: string | null, id: string): Pending | undefined {
-		return this.pending.find((p) => p.owner === owner && p.id === id);
+		return this.read().find((p) => p.owner === owner && p.id === id);
 	}
 
 	// co pokazać: niewysłana zmiana ma pierwszeństwo przed kopią z serwera
 	view(owner: string | null, id: string, server: WordNote | null): NoteView | null {
-		const p = this.find(owner, id);
+		const p = this.pending.find((x) => x.owner === owner && x.id === id);
 		if (!p) return server && { text: server.text, status: 'saved' };
 		if (p.other) return { text: p.text, status: 'conflict', other: p.other.text };
 		if (p.error) return { text: p.text, status: 'failed', error: p.error };
@@ -83,8 +85,8 @@ class Notes {
 		return this.flush(owner);
 	}
 
-	discard(owner: string | null, id: string) {
-		this.set(this.read().filter((p) => p.owner !== owner || p.id !== id));
+	discard(owner: string | null, id: string, rev?: string) {
+		this.set(this.read().filter((p) => p.owner !== owner || p.id !== id || (rev !== undefined && p.rev !== rev)));
 	}
 
 	// odrzucone próbujemy ponownie tylko przy starcie aplikacji albo na życzenie
@@ -102,6 +104,10 @@ class Notes {
 	}
 
 	private next(owner: string): Pending | undefined {
+		// po zmianie konta api() wysłałoby notatkę z cudzym tokenem: reszta czeka na właściciela
+		if (session.userId !== owner) return undefined;
+		const stored = this.read();
+		if (JSON.stringify(stored) !== JSON.stringify(this.pending)) this.pending = stored;
 		return this.of(owner).find((p) => !p.other && !p.error);
 	}
 
@@ -124,7 +130,8 @@ class Notes {
 	}
 
 	private clash(p: Pending, other: WordNote) {
-		const now = this.find(p.owner, p.id) ?? p;
+		const now = this.find(p.owner, p.id);
+		if (!now) return this.settle(p, other); // druga zakładka już to załatwiła
 		// to nasza własna wersja, której potwierdzenie zginęło w sieci
 		if (now.tried.includes(other.rev)) this.put({ ...now, base: other.rev });
 		// usuwaliśmy starą wersję, a jest nowsza: zostaje nowsza
@@ -135,9 +142,9 @@ class Notes {
 	private settle(sent: Pending, note: WordNote | null) {
 		const now = this.find(sent.owner, sent.id);
 		if (now && now.rev !== sent.rev) this.put({ ...now, base: note?.rev ?? null }); // w międzyczasie nowa zmiana
-		else this.discard(sent.owner, sent.id);
-		this.settled.set(sent.id, { at: ++this.clock, note });
-		this.onsettled(sent.id, note);
+		else this.discard(sent.owner, sent.id, sent.rev);
+		this.settled.set(`${sent.owner}:${sent.id}`, { at: ++this.clock, note });
+		this.onsettled(sent.owner, sent.id, note);
 	}
 
 	// Odpowiedź serwera mogła powstać przed naszym zapisem: mark() przed pobraniem, fresh() po nim.
@@ -145,8 +152,8 @@ class Notes {
 		return this.clock;
 	}
 
-	fresh(id: string, note: WordNote | null, mark: number): WordNote | null {
-		const own = this.settled.get(id);
+	fresh(owner: string | null, id: string, note: WordNote | null, mark: number): WordNote | null {
+		const own = this.settled.get(`${owner}:${id}`);
 		return own && own.at > mark ? own.note : note;
 	}
 

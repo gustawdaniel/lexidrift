@@ -227,6 +227,11 @@
 		}
 	}
 
+	// notatka wróciła (np. usuwaliśmy starą wersję, a na innym urządzeniu jest nowsza): Undo nadpisałoby ją starą
+	$effect(() => {
+		if (hasNote) undoText = null;
+	});
+
 	// fokus w polu notatki od razu po otwarciu edytora
 	$effect(() => {
 		if (editing && ta) ta.focus();
