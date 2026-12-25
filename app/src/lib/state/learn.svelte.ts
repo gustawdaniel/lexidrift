@@ -230,7 +230,7 @@ class LearnState {
 			this.lessonRun = null;
 			this.lessonError = `Could not prepare ${pair.words.join(' / ')}: ${e instanceof Error ? e.message : String(e)}`;
 		} finally {
-			this.lessonLoading = null;
+			if (ownerId() === owner) this.lessonLoading = null;
 		}
 	}
 
@@ -248,7 +248,7 @@ class LearnState {
 		try {
 			await saving;
 			await opening;
-			if (!next) await this.loadMixedUp();
+			if (!next && ownerId() === owner) await this.loadMixedUp();
 		} catch (e) {
 			await opening;
 			if (ownerId() !== owner) return;
@@ -546,8 +546,9 @@ class LearnState {
 		const owner = ownerId();
 		try {
 			// zaległe odpowiedzi najpierw, żeby serwer nie podał znów kart, które już zrobiliśmy; te wciąż niewysłane wykluczamy
-			await outbox.flush(ownerId());
-			const exclude = [...new Set([...this.queue.map((e) => e.item.definition.id), ...outbox.definitionIds(ownerId())])].join(',');
+			await outbox.flush(owner);
+			if (ownerId() !== owner) return;
+			const exclude = [...new Set([...this.queue.map((e) => e.item.definition.id), ...outbox.definitionIds(owner)])].join(',');
 			const pendingByLang = new Map<string, number>();
 			for (const e of this.queue) if (e.isNew && !e.committed) pendingByLang.set(e.item.lang, (pendingByLang.get(e.item.lang) ?? 0) + 1);
 			const pending = [...pendingByLang].map(([l, n]) => `${l}:${n}`).join(',');
@@ -561,7 +562,7 @@ class LearnState {
 			this.newPaused = res.stats.newPaused ?? false;
 			this.newLeft = Object.values(res.stats.newLeft).reduce((x, y) => x + y, 0);
 			this.dropStale(res.staleIds ?? []);
-			const have = new Set([...this.queue.map((e) => e.item.definition.id), ...outbox.definitionIds(ownerId())]);
+			const have = new Set([...this.queue.map((e) => e.item.definition.id), ...outbox.definitionIds(owner)]);
 			const fresh = res.items.filter((i) => !have.has(i.definition.id)).map((i) => this.wrap(i, mark));
 			this.queue = [...this.queue, ...fresh];
 			this.done = this.visibleQueue().length === 0;
@@ -840,6 +841,7 @@ class LearnState {
 
 	// zadanie było błędne: bez kary, słowo wraca za chwilę z innym ćwiczeniem
 	voidAnswer(entry: Entry) {
+		if (!this.queue.some((e) => e.key === entry.key)) return;
 		void api('/v2/review', {
 			method: 'POST',
 			body: { definitionId: entry.item.definition.id, mode: entry.mode, event: 'invalid', commit: false, sessionId: this.sessionId, attempt: entry.attempts }
@@ -850,6 +852,7 @@ class LearnState {
 	}
 
 	skip(entry: Entry) {
+		if (!this.queue.some((e) => e.key === entry.key)) return;
 		this.log(entry, 'skip');
 		const rest = this.queue.filter((e) => e.key !== entry.key);
 		this.queue = [...rest, entry];

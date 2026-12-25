@@ -80,27 +80,28 @@ export async function applyPlan(db: Db, lang: string, plan: MergePlan[], backup:
         data.srs_reviews.push(...await reviews.find({definitionId: {$in: ids}}).toArray());
         data.word_notes.push(...await notes.find({definitionId: {$in: ids}}).toArray());
     }
+    if (!groups.length) return {groups: 0, mergedCards: 0, words: 0, notesTooLong};
     await backup(data);
 
     for (const {canonical, forms} of groups) {
         const others = forms.slice(1);
-        // 1) lista frekwencyjna: suma wystąpień w formie kanonicznej
-        const all = await words.find({lang, word: {$in: forms}}).toArray();
-        const total = all.reduce((s, w) => s + (w.count ?? 0), 0);
-        await words.updateOne({lang, word: canonical}, {$set: {count: total}});
-        await words.deleteMany({lang, word: {$in: others}});
+        const mergedForms: string[] = [];
 
-        // 2) definicje i karty: duplikat → kanoniczna
+        // 1) definicje, notatki i karty: duplikat → kanoniczna
         let canonDef = await definitionOf(canonical);
         for (const o of others) {
             const oDef = await definitionOf(o);
-            if (!oDef) continue;
+            if (!oDef) {
+                mergedForms.push(o);
+                continue;
+            }
             if (!canonDef) {
                 // jest tylko definicja duplikatu — przemianowujemy ją na formę kanoniczną
                 await defs.updateOne({_id: oDef._id}, {$set: {word: canonical}});
                 await cards.updateMany({definitionId: {$in: [oDef._id, String(oDef._id)]}}, {$set: {word: canonical}});
                 await reviews.updateMany({definitionId: oDef._id}, {$set: {word: canonical}});
                 canonDef = {...oDef, word: canonical};
+                mergedForms.push(o);
                 continue;
             }
             const target = canonDef._id;
@@ -138,6 +139,15 @@ export async function applyPlan(db: Db, lang: string, plan: MergePlan[], backup:
             if (!await moveNotes()) continue;
             await defs.deleteOne({_id: oDef._id});
             await db.collection('ai_exercises').deleteMany({definitionId: oDef._id});
+            mergedForms.push(o);
+        }
+
+        // 2) lista frekwencyjna: suma wystąpień w formie kanonicznej (tylko dla scalonych form)
+        if (mergedForms.length) {
+            const all = await words.find({lang, word: {$in: [canonical, ...mergedForms]}}).toArray();
+            const total = all.reduce((s, w) => s + (w.count ?? 0), 0);
+            await words.updateOne({lang, word: canonical}, {$set: {count: total}});
+            await words.deleteMany({lang, word: {$in: mergedForms}});
         }
     }
 
@@ -161,7 +171,7 @@ export async function applyPlan(db: Db, lang: string, plan: MergePlan[], backup:
 }
 
 async function main() {
-    require('dotenv/config'); // tylko w CLI: import w teście nie ładuje .env
+    try { require('dotenv/config'); } catch { /* brak pakietu — zmienne z otoczenia */ } // tylko w CLI: import w teście nie ładuje .env
     const [lang, planFile, flag] = process.argv.slice(2);
     const c = await MongoClient.connect(process.env.PROD_MONGO_URI!);
     const db = c.db('lexi_drift');

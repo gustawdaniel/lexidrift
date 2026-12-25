@@ -444,12 +444,61 @@ describe('another account logs in while answers are being sent', () => {
 		expect(l.lessonRun).toBeNull();
 	});
 
-	it('cards of the previous account are not saved under the new one before the Learn page opens', async () => {
-		server.items = [item('casa'), item('perro')];
+	it('cards, stats and mix-ups of the previous account disappear on login, before the Learn page opens', async () => {
+		server = { ...server, items: [item('casa'), item('perro')], finished: 4 };
+		const working = api.getMockImplementation()!;
+		api.mockImplementation(async (path: string, init?: object) => {
+			if (path === '/v2/contrasts') return { pairs: [{ lang: 'es', words: ['pero', 'perro'], mistakes: 2, status: 'due' }], wrong: 5, typed: { recent: 10, previous: 5 }, autoLeft: 2 };
+			const res = await working(path, init);
+			return path.startsWith('/v2/session') ? { ...res, stats: { dueTotal: 7, postponed: 12, newPaused: true, newLeft: { es: 3 } } } : res;
+		});
 		const l = await started('A');
+		await l.loadMixedUp();
+		l.setFocusLang('es');
+		const card = l.queue[0];
 		await loginAs('B');
-		l.skip(l.queue[0]);
+		// zanim jeszcze otworzy się strona Learn (bez start())
+		expect(l.queue).toEqual([]);
+		expect([l.postponed, l.dueTotal, l.newLeft, l.newPaused, l.today.finished]).toEqual([0, 0, 0, false, 0]);
+		expect([l.mixedUp, l.focusLang, l.error]).toEqual([[], null, null]);
+		l.skip(card);
+		expect(l.queue).toEqual([]);
 		expect(saved()?.owner).not.toBe('B');
+	});
+
+	it('a failed fetch or practice for the previous account does not show an error or block the new one', async () => {
+		const l = await started('A');
+		const working = api.getMockImplementation()!;
+		let fail = () => {};
+		const gate = new Promise<void>((_, reject) => (fail = () => reject(new Error('old error'))));
+		api.mockImplementation(async (path: string, init?: object) => {
+			if (path.startsWith('/v2/practice')) return gate;
+			return working(path, init);
+		});
+		const drilling = l.practice('today');
+		await later();
+		await loginAs('B');
+		server.items = [item('libro')];
+		l.start(); // w trakcie loading A — pobranie B rusza po zakończeniu A
+		fail();
+		await drilling;
+		await vi.waitFor(() => expect(words(l)).toEqual(['libro']));
+		expect(l.error).toBeNull();
+	});
+
+	it('a failed mix-up request for the previous account does not leave an error for the new one', async () => {
+		const l = await started('A');
+		let fail = () => {};
+		const gate = new Promise<void>((_, reject) => (fail = () => reject(new Error('old mix-up error'))));
+		api.mockImplementation(async (path: string) => {
+			if (path === '/v2/contrasts') return gate;
+			throw new Error(`unexpected ${path}`);
+		});
+		const loading = l.loadMixedUp();
+		await loginAs('B');
+		fail();
+		await loading;
+		expect(l.lessonError).toBeNull();
 	});
 
 	it('the daily limit and counters of the previous account do not stay when the new one is offline', async () => {

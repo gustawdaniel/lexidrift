@@ -312,4 +312,63 @@ describe('word notes', () => {
 		await settled();
 		expect(text()).toBe('tab 2');
 	});
+
+	it('two tabs: a late 409 carrying the second tab\'s saved version settles cleanly instead of showing a conflict', async () => {
+		remote.set('casa', { text: 'v0', rev: 'rev-0000' });
+		const first = await openApp();
+		queue = [item('casa')];
+		const second = await openApp();
+		let releaseTab1 = () => {};
+		const tab1Gate = new Promise<void>((r) => (releaseTab1 = r));
+		api.mockImplementation(async (path: string, init?: Init) => {
+			if (init?.body?.text === 'tab 1') {
+				await tab1Gate;
+				return server(path, init);
+			}
+			return server(path, init);
+		});
+		first.saveNote(first.queue[0], 'tab 1');
+		await settled();
+		// druga zakładka wysyła nowszą wersję; serwer ją zapisuje, ale odpowiedź ginie po drodze
+		loseReply = true;
+		second.saveNote(second.queue[0], 'tab 2');
+		await settled();
+		expect(second.noteOf(second.queue[0])).toEqual({ text: 'tab 2', status: 'waiting' });
+		// teraz spóźnione żądanie pierwszej zakładki dostaje 409 z wersją drugiej zakładki
+		releaseTab1();
+		await settled();
+		expect(first.noteOf(first.queue[0])).toEqual({ text: 'tab 2', status: 'saved' });
+		expect(store.get('ld.noteOutbox')).toBe('[]');
+	});
+
+	it('two tabs: a late 409 carrying the base of a newer offline edit does not mark that edit as a conflict', async () => {
+		remote.set('casa', { text: 'v0', rev: 'rev-0000' });
+		const first = await openApp();
+		queue = [item('casa')];
+		const second = await openApp();
+		let releaseTab1 = () => {};
+		const tab1Gate = new Promise<void>((r) => (releaseTab1 = r));
+		api.mockImplementation(async (path: string, init?: Init) => {
+			if (init?.body?.text === 'tab 1') {
+				await tab1Gate;
+				return server(path, init);
+			}
+			return server(path, init);
+		});
+		first.saveNote(first.queue[0], 'tab 1');
+		await settled();
+		// druga zakładka zapisuje v2, a potem offline pisze v3 oparte już na v2
+		second.saveNote(second.queue[0], 'tab 2');
+		await settled();
+		failWith = 0;
+		second.saveNote(second.queue[0], 'tab 3');
+		await settled();
+		expect(second.noteOf(second.queue[0])).toEqual({ text: 'tab 3', status: 'waiting' });
+		// spóźnione żądanie pierwszej zakładki dostaje 409 z v2 (czyli base dla v3)
+		failWith = null;
+		releaseTab1();
+		await settled();
+		expect(text()).toBe('tab 3');
+		expect(first.noteOf(first.queue[0])).toEqual({ text: 'tab 3', status: 'saved' });
+	});
 });

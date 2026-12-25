@@ -7,6 +7,7 @@ import {planPairs} from '../src/v2/contrast';
 import {reminderCounts} from '../src/v2/reminders';
 import {lexifyDefine, resetDefineForTests} from '../src/v2/define';
 import {mergeCaseDuplicateCards} from '../scripts/merge-case-duplicate-cards';
+import {applyPlan} from '../scripts/merge-case-duplicates';
 import {ensureNoteIndexes} from '../src/v2/notes';
 import {LANG, WORDS, noonOffset, resetDb, seedUser, seedWordsAndDefinitions, testApp} from './helpers';
 
@@ -1834,6 +1835,101 @@ describe('case duplicates', () => {
                 expect((await run(db, backup)).notesTooLong).toMatchObject([{merge: 'es', length: 801}]);
                 expect(backup).not.toHaveBeenCalled();
                 expect(await notesOf(a)).toEqual({Es: 'u'.repeat(400), es: 'l'.repeat(400)});
+            });
+
+            it('if the duplicate note is edited or deleted between joining and removing, the stale text is rolled back', async () => {
+                const raceBeforeDelete = (change: () => Promise<void>): Db => {
+                    let raced = false;
+                    return new Proxy(db, {
+                        get: (target, prop) => prop !== 'collection' ? Reflect.get(target, prop) : (name: string) => {
+                            const coll = target.collection(name);
+                            return name !== 'word_notes' ? coll : new Proxy(coll, {
+                                get: (c, p) => {
+                                    if (p === 'deleteOne' && !raced) return async (...args: Parameters<typeof coll.deleteOne>) => {
+                                        raced = true;
+                                        await change();
+                                        return coll.deleteOne(...args);
+                                    };
+                                    const v = Reflect.get(c, p);
+                                    return typeof v === 'function' ? v.bind(c) : v;
+                                },
+                            });
+                        },
+                    });
+                };
+
+                // edycja notatki duplikatu w trakcie scalania: zostaje nowa treść, nie stara + nowa
+                const {a} = await scenario();
+                await addNote(a, 'es', 'old lower');
+                await addNote(a, 'Es', 'upper');
+                await run(raceBeforeDelete(async () => {
+                    await db.collection('word_notes').updateOne({userId: a, definitionId: de.get('es')}, {$set: {text: 'new lower', rev: 'rev-es-0002'}});
+                }));
+                expect(await notesOf(a)).toEqual({Es: 'upper\nnew lower'});
+
+                // usunięcie notatki duplikatu w trakcie scalania: usunięty tekst nie zostaje w połączonej
+                await resetDb();
+                de = await seed('de', DE);
+                pl = await seed('pl', PL);
+                await ensureNoteIndexes(db);
+                const {a: a2} = await scenario();
+                await addNote(a2, 'es', 'deleted lower');
+                await addNote(a2, 'Es', 'upper');
+                await run(raceBeforeDelete(async () => {
+                    await db.collection('word_notes').deleteOne({userId: a2, definitionId: de.get('es')});
+                }));
+                expect(await notesOf(a2)).toEqual({Es: 'upper'});
+            });
+
+            it('after a crash before removing the duplicate note, an edit to it replaces the stale copy on rerun', async () => {
+                const {a} = await scenario();
+                await addNote(a, 'es', 'lower v1');
+                await addNote(a, 'Es', 'upper');
+                await expect(run(interrupted('word_notes', 'deleteOne'))).rejects.toThrow('interrupted');
+                await db.collection('word_notes').updateOne({userId: a, definitionId: de.get('es')}, {$set: {text: 'lower v2', rev: 'rev-es-0002'}});
+                await run();
+                expect(await notesOf(a)).toEqual({Es: 'upper\nlower v2'});
+                await expectMerged(a);
+            });
+        });
+
+        describe('merge-case-duplicates script (applyPlan)', () => {
+            beforeEach(() => ensureNoteIndexes(db));
+            const addNote = async (userId: ObjectId, word: string, text: string) => {
+                const at = new Date('2026-12-01');
+                await db.collection('word_notes').insertOne({userId, definitionId: de.get(word)!, text, rev: `rev-${word}-0001`, createdAt: at, updatedAt: at});
+            };
+            const plan = [{forms: [{word: 'es'}, {word: 'Es'}], merge: true, canonical: 'es'}];
+
+            it('backs up before writing, joins notes, keeps ObjectId on cards, and is safe to rerun after interruption', async () => {
+                const a = new ObjectId(), b = new ObjectId();
+                await db.collection('srs_cards').insertOne(card(b, 'de', de, 'Es'));
+                await addNote(a, 'es', 'lower');
+                await addNote(a, 'Es', 'upper');
+                await expect(applyPlan(interrupted('word_notes', 'deleteOne'), 'de', plan, () => {})).rejects.toThrow('interrupted');
+
+                const backup = vi.fn(async () => expect(await db.collection('definitions').countDocuments({lang: 'de', word: 'Es'})).toBe(1));
+                const done = await applyPlan(db, 'de', plan, backup);
+                expect(done).toMatchObject({groups: 1, notesTooLong: []});
+                expect(backup).toHaveBeenCalledTimes(1);
+                const note = await db.collection('word_notes').findOne({userId: a});
+                expect(note).toMatchObject({definitionId: de.get('es'), text: 'lower\nupper'});
+                const movedCard = await db.collection('srs_cards').findOne({userId: b});
+                expect(movedCard?.definitionId).toBeInstanceOf(ObjectId);
+                expect(movedCard?.definitionId).toEqual(de.get('es'));
+                expect(await db.collection('definitions').countDocuments({lang: 'de', word: 'Es'})).toBe(0);
+            });
+
+            it('leaves the whole group alone without backup when two notes would exceed the limit', async () => {
+                const a = new ObjectId();
+                await addNote(a, 'es', 'l'.repeat(300));
+                await addNote(a, 'Es', 'u'.repeat(300));
+                const before = await snapshot();
+                const backup = vi.fn();
+                const done = await applyPlan(db, 'de', plan, backup);
+                expect(done).toMatchObject({groups: 0, notesTooLong: [{word: 'es', userId: String(a), length: 601}]});
+                expect(backup).not.toHaveBeenCalled();
+                expect(await snapshot()).toEqual(before);
             });
         });
     });
