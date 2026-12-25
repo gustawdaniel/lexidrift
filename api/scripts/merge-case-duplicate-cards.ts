@@ -9,17 +9,16 @@
 //         npx tsx scripts/merge-case-duplicate-cards.ts --apply    (kopia w backup/, potem zmiany)
 import {mkdirSync, writeFileSync} from 'node:fs';
 import {randomUUID} from 'node:crypto';
-import {BSON, MongoClient, MongoServerError, type Db, type ObjectId, type WithId} from 'mongodb';
+import {BSON, MongoClient, type Db, type ObjectId, type WithId} from 'mongodb';
 import {State} from 'ts-fsrs';
 import {type CaseWord, isCaseDuplicate} from '../src/v2/case-duplicates';
-import {NOTE_MAX, type NoteDoc} from '../src/v2/notes';
+import {NOTE_MAX} from '../src/v2/notes';
 import type {CardDoc} from '../src/v2/srs';
+import {combinedText, moveNote as moveNoteTo, type Note, notesOf} from './move-note';
 
 const LANG = 'de';
 
 type Card = WithId<CardDoc>;
-// mergedNotes: które notatki (i w jakiej wersji) są już w tym tekście — po przerwaniu nie dopisujemy ich drugi raz
-type Note = WithId<NoteDoc & {mergedNotes?: {noteId: ObjectId; rev: string}[]}>;
 export interface MergeBackup {cards: Card[]; reviews: Record<string, unknown>[]; notes: Note[]}
 export interface MergeSummary {
     users: number; // użytkownicy z niemieckimi kartami
@@ -43,15 +42,6 @@ function byProgress(a: Card, b: Card): number {
         || a._id.toHexString().localeCompare(b._id.toHexString());
 }
 
-const contains = (note: Note, other: Note) => note.mergedNotes?.some((m) => m.noteId.equals(other._id) && m.rev === other.rev) ?? false;
-
-// wspólny tekst dwóch notatek; ten sam tekst albo tekst dołączony wcześniej nie powtarza się
-function combinedText(kept: Note, other: Note): string {
-    if (contains(kept, other) || kept.text === other.text) return kept.text;
-    if (contains(other, kept)) return other.text;
-    return `${kept.text}\n${other.text}`;
-}
-
 export async function mergeCaseDuplicateCards(db: Db, {apply, backup}: {
     apply: boolean;
     backup: (data: MergeBackup) => void | Promise<void>;
@@ -59,7 +49,7 @@ export async function mergeCaseDuplicateCards(db: Db, {apply, backup}: {
     const cards = db.collection<CardDoc>('srs_cards');
     const reviews = db.collection('srs_reviews');
     const archive = db.collection('srs_cards_archive');
-    const notes = db.collection<Omit<Note, '_id'>>('word_notes');
+    const notes = notesOf(db);
     const noteOf = (userId: ObjectId, definitionId: ObjectId): Promise<Note | null> => notes.findOne({userId, definitionId});
 
     const all = await cards.find({lang: LANG}).sort({_id: 1}).toArray();
@@ -104,7 +94,8 @@ export async function mergeCaseDuplicateCards(db: Db, {apply, backup}: {
                     tooLong(card.userId, into.card.word, card.word, card.definitionId, text.length);
                     continue;
                 }
-                into.note = {...(into.note ?? note), text};
+                // zmieniony tekst = nowa wersja, jak po prawdziwym połączeniu
+                into.note = !into.note ? note : text === into.note.text ? into.note : {...into.note, text, rev: randomUUID()};
             }
             plan.push({keep: into.card, duplicate: card});
         }
@@ -174,43 +165,12 @@ export async function mergeCaseDuplicateCards(db: Db, {apply, backup}: {
         notes: await notes.find({$or: [...backupFilters, ...[...plan, ...preSweep].map(({keep: k}) => ({userId: k.userId, definitionId: k.definitionId}))]}).toArray(),
     });
 
-    // Notatka na kartę, która zostaje. false = razem za długie, obie zostają na miejscu. Każdy zapis tylko na wersji, którą
-    // przeczytaliśmy (rev): gdy uczeń właśnie zmienił notatkę, czytamy ją od nowa.
+    // Notatka na kartę, która zostaje. false = razem za długie, obie zostają na miejscu.
     const moveNote = async (userId: ObjectId, fromDefinitionId: ObjectId, fromWord: string, keep: Card): Promise<boolean> => {
-        for (let attempt = 0; attempt < 10; attempt++) {
-            const note = await noteOf(userId, fromDefinitionId);
-            if (!note) return true;
-            const kept = await noteOf(userId, keep.definitionId);
-            if (!kept) {
-                try {
-                    const {modifiedCount} = await notes.updateOne({_id: note._id, rev: note.rev}, {$set: {definitionId: keep.definitionId}});
-                    if (!modifiedCount) continue;
-                } catch (e) {
-                    if (e instanceof MongoServerError && e.code === 11000) continue; // notatka karty, która zostaje, powstała w tej chwili
-                    throw e;
-                }
-                summary.movedNotes++;
-                return true;
-            }
-            const text = combinedText(kept, note);
-            if (text !== kept.text) {
-                if (text.length > NOTE_MAX) {
-                    tooLong(userId, keep.word, fromWord, fromDefinitionId, text.length);
-                    return false;
-                }
-                // tekst i ślad po dołączonej notatce w jednym zapisie: przerwanie przed usunięciem jej nie podwoi
-                const {modifiedCount} = await notes.updateOne({_id: kept._id, rev: kept.rev}, {
-                    $set: {text, rev: randomUUID(), updatedAt: new Date()},
-                    $push: {mergedNotes: {noteId: note._id, rev: note.rev}},
-                });
-                if (!modifiedCount) continue;
-            }
-            const {deletedCount} = await notes.deleteOne({_id: note._id, rev: note.rev});
-            if (!deletedCount) continue;
-            summary.movedNotes++;
-            return true;
-        }
-        throw new Error(`note of ${fromWord} (user ${userId}) keeps changing, run again`);
+        const result = await moveNoteTo(db, userId, fromDefinitionId, keep.definitionId);
+        if (typeof result === 'number') tooLong(userId, keep.word, fromWord, fromDefinitionId, result);
+        if (result === 'moved') summary.movedNotes++;
+        return typeof result !== 'number';
     };
 
     // (c) odpowiedzi na kartę, która zostaje; pierwsze pochodzenie zostaje zapisane

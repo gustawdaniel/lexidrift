@@ -238,6 +238,7 @@ class LearnState {
 	async finishLesson(correct: number, total: number) {
 		const done = this.lesson;
 		if (!done) return;
+		const owner = ownerId();
 		this.lesson = null;
 		this.sinceLesson = 0;
 		const next = this.lessonQueue.shift();
@@ -250,6 +251,7 @@ class LearnState {
 			if (!next) await this.loadMixedUp();
 		} catch (e) {
 			await opening;
+			if (ownerId() !== owner) return;
 			this.lessonError = `Could not save the result: ${e instanceof Error ? e.message : String(e)}`;
 		}
 	}
@@ -265,6 +267,7 @@ class LearnState {
 			this.autoLessons = res.autoLeft;
 			this.pairsLoaded = true;
 		} catch (e) {
+			if (ownerId() !== owner) return;
 			this.lessonError = `Could not load your mix-ups: ${e instanceof Error ? e.message : String(e)}`;
 		}
 	}
@@ -307,6 +310,8 @@ class LearnState {
 	}
 
 	constructor() {
+		this.owner = ownerId();
+		session.onlogin = () => this.adoptAccount();
 		notes.onsettled = (owner, id, note) => {
 			if (owner === this.owner) this.setNote(id, note);
 		};
@@ -396,11 +401,11 @@ class LearnState {
 		this.loading = true;
 		this.error = null;
 		this.practiceEmpty = null;
+		const owner = ownerId();
 		try {
 			const exclude = this.queue.map((e) => e.item.definition.id).join(',');
 			const langParam = this.focusLang ? `&lang=${this.focusLang}` : '';
 			const mark = notes.mark();
-			const owner = ownerId();
 			const res = await api<SessionResponse>(`/v2/practice?limit=20&scope=${scope}&exclude=${encodeURIComponent(exclude)}${langParam}`);
 			if (ownerId() !== owner) return;
 			const fresh = res.items.map((i) => this.wrap(i, mark));
@@ -422,9 +427,10 @@ class LearnState {
 			this.persist();
 			void this.prefetch(fresh);
 		} catch (e) {
+			if (ownerId() !== owner) return;
 			this.error = e instanceof Error ? e.message : String(e);
 		} finally {
-			this.loading = false;
+			this.loaded(owner);
 		}
 	}
 
@@ -448,16 +454,22 @@ class LearnState {
 		return true;
 	}
 
-	start() {
-		// inne konto w tej samej karcie przeglądarki: kolejka i notatki poprzedniego nie mogą zostać na ekranie
+	// inne konto w tej samej karcie przeglądarki: nic z poprzedniego nie może zostać na ekranie
+	private adoptAccount() {
 		const owner = ownerId();
-		const switched = this.owner !== null && this.owner !== owner;
-		if (this.day !== dayKey() || switched) this.reset();
-		if (switched) {
+		if (this.owner !== null && this.owner !== owner) {
+			this.reset();
 			this.forgetPairs();
 			this.forgetStats();
+			this.focusLang = null;
+			this.error = null;
 		}
 		this.owner = owner;
+	}
+
+	start() {
+		this.adoptAccount();
+		if (this.day !== dayKey()) this.reset();
 		this.retryNotes();
 		if (!this.queue.length) this.restore();
 		void this.fetchMore();
@@ -531,8 +543,8 @@ class LearnState {
 		if (this.loading) return;
 		this.loading = true;
 		this.error = null;
+		const owner = ownerId();
 		try {
-			const owner = ownerId();
 			// zaległe odpowiedzi najpierw, żeby serwer nie podał znów kart, które już zrobiliśmy; te wciąż niewysłane wykluczamy
 			await outbox.flush(ownerId());
 			const exclude = [...new Set([...this.queue.map((e) => e.item.definition.id), ...outbox.definitionIds(ownerId())])].join(',');
@@ -542,12 +554,7 @@ class LearnState {
 			const langParam = this.focusLang ? `&lang=${this.focusLang}` : '';
 			const mark = notes.mark();
 			const res = await api<SessionResponse>(`/v2/session?limit=20&exclude=${encodeURIComponent(exclude)}&pending=${encodeURIComponent(pending)}&extra=${this.extra}${langParam}`);
-			if (ownerId() !== owner) {
-				// odpowiedź dla poprzedniego konta: wyrzucamy ją i pobieramy karty obecnego
-				this.loading = false;
-				if (ownerId()) await this.fetchMore();
-				return;
-			}
+			if (ownerId() !== owner) return;
 			this.dueTotal = res.stats.dueTotal;
 			this.today = res.today;
 			this.postponed = res.stats.postponed ?? 0;
@@ -561,12 +568,20 @@ class LearnState {
 			this.persist();
 			void this.prefetch([...this.queue]);
 		} catch (e) {
+			if (ownerId() !== owner) return;
 			// bez sieci uczymy się dalej z tego, co jest w kolejce; błąd pokazujemy dopiero, gdy nie ma czego pokazać
 			if (isTransient(e) && this.visibleQueue().length) console.warn('session refill failed', e);
 			else this.error = e instanceof Error ? e.message : String(e);
 		} finally {
-			this.loading = false;
+			this.loaded(owner);
 		}
+	}
+
+	// Koniec pobierania. Gdy w trakcie zalogowało się inne konto, jego start() nic nie pobrał (loading): pobieramy teraz.
+	private loaded(owner: string | null) {
+		this.loading = false;
+		const now = ownerId();
+		if (now && now !== owner) void this.fetchMore();
 	}
 
 	// Usuwa karty zrobione na innym urządzeniu. Zostają: dogrywka (nie zależy od terminu) i karty zapisane

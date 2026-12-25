@@ -29,9 +29,13 @@ class SessionState {
 		}
 	}
 
+	// stan nauki poprzedniego konta musi zniknąć, zanim narysuje się pierwsza strona nowego
+	onlogin: () => void = () => undefined;
+
 	login(token: string) {
 		this.token = token;
 		save('ld.token', token);
+		this.onlogin();
 	}
 
 	logout() {

@@ -132,6 +132,8 @@ class Notes {
 	private clash(p: Pending, other: WordNote) {
 		const now = this.find(p.owner, p.id);
 		if (!now) return this.settle(p, other); // druga zakładka już to załatwiła
+		// serwer ma już dokładnie to, co czeka: druga zakładka wysłała, a odpowiedź do niej nie wróciła
+		if (now.rev === other.rev) return this.settle(now, other);
 		// to nasza własna wersja, której potwierdzenie zginęło w sieci
 		if (now.tried.includes(other.rev)) this.put({ ...now, base: other.rev });
 		// usuwaliśmy starą wersję, a jest nowsza: zostaje nowsza
