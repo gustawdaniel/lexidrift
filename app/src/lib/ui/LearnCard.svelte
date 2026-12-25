@@ -9,12 +9,14 @@
 	import ReportDialog from './ReportDialog.svelte';
 	import { autoSpeak, stopSpeaking } from '../media';
 	import { prefs } from '../state/prefs.svelte';
+	import type { Entry } from '../state/learn.svelte';
+	import WordNotes from './WordNotes.svelte';
 
 	// Pierwsze spotkanie ze słowem. Zwykłe słowo: obraz, wymowa, znaczenie, przykład.
 	// Słowo funkcyjne (que, de, в…): kilka typowych zwrotów zamiast jednego "tłumaczenia".
 	// "Got it" = słowo wraca za 2 karty jako pytanie; "Already know it" = od razu do FSRS (Easy).
 	// via = język objaśnień; mono = wprowadzamy słowo w języku nauki (definicja w nim), tłumaczenie mniejsze pod spodem
-	let { definition, via, mono, queued, onlearned }: { definition: Definition; via: Lang; mono: boolean; queued?: QueuedMeta; onlearned: (alreadyKnown: boolean) => void } = $props();
+	let { definition, via, mono, queued, entry, onlearned }: { entry?: Entry; definition: Definition; via: Lang; mono: boolean; queued?: QueuedMeta; onlearned: (alreadyKnown: boolean) => void } = $props();
 	const native = $derived(via);
 	const bridge = $derived(via !== definition.lang);
 	const example = $derived(definition.examples[0]);
@@ -177,6 +179,7 @@
 			{#if bridge}<p class="text-sm text-muted">{example[native]}</p>{/if}
 		</div>
 	{/if}
+	{#if entry}<WordNotes {entry} />{/if}
 	<div class="flex gap-2 pt-2">
 		<button class="btn-primary h-12 flex-1 rounded-xl text-sm" onclick={() => done(false)} disabled={busy}>Got it <Kbd k="⏎" /></button>
 		<button class="btn h-12 flex-1 rounded-xl text-sm" onclick={() => done(true)} disabled={busy}>Already know it <Kbd k="2" /></button>

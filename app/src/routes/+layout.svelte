@@ -32,6 +32,7 @@
 		api<Me>('/v2/me')
 			.then((me) => {
 				session.me = me;
+				if (session.me?.id !== me.id) return; // w międzyczasie zalogowało się inne konto
 				Sentry.setUser({ id: me.id }); // tylko id, bez e-maila
 			})
 			.catch((e) => (meError = errorMessage(e)));

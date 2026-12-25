@@ -7,6 +7,7 @@ import {planPairs} from '../src/v2/contrast';
 import {reminderCounts} from '../src/v2/reminders';
 import {lexifyDefine, resetDefineForTests} from '../src/v2/define';
 import {mergeCaseDuplicateCards} from '../scripts/merge-case-duplicate-cards';
+import {ensureNoteIndexes} from '../src/v2/notes';
 import {LANG, WORDS, noonOffset, resetDb, seedUser, seedWordsAndDefinitions, testApp} from './helpers';
 
 // Weryfikacja tokenu Google bez sieci: "good:<email>" = poprawny token tego użytkownika
@@ -1465,7 +1466,7 @@ describe('case duplicates', () => {
             ]);
             return {a, b};
         };
-        const snapshot = async () => Promise.all(['srs_cards', 'srs_reviews', 'srs_cards_archive', 'definitions', 'words', 'user_queue', 'ai_exercises']
+        const snapshot = async () => Promise.all(['srs_cards', 'srs_reviews', 'srs_cards_archive', 'definitions', 'words', 'user_queue', 'ai_exercises', 'word_notes']
             .map((c) => db.collection(c).find().sort({_id: 1}).toArray()));
         // przerwanie: wskazana operacja na wskazanej kolekcji rzuca wyjątek
         const interrupted = (collection: string, method: string): Db => new Proxy(db, {
@@ -1694,6 +1695,146 @@ describe('case duplicates', () => {
             expect(backup).not.toHaveBeenCalled();
             expect(await snapshot()).toEqual(before);
             expect(await db.collection('srs_reviews').findOne({_id: orphan.insertedId})).toMatchObject({definitionId: de.get('es')});
+        });
+
+        describe('notes', () => {
+            beforeEach(() => ensureNoteIndexes(db));
+            const addNote = async (userId: ObjectId, word: string, text: string) => {
+                const at = new Date('2026-12-01');
+                await db.collection('word_notes').insertOne({userId, definitionId: de.get(word)!, text, rev: `rev-${word}-0001`, createdAt: at, updatedAt: at});
+            };
+            const notesOf = async (userId: ObjectId) => Object.fromEntries((await db.collection('word_notes').find({userId}).toArray())
+                .map((n) => [[...de].find(([, id]) => id.equals(n.definitionId))![0], n.text]));
+            const run = (on: Db = db, backup = vi.fn()) => mergeCaseDuplicateCards(on, {apply: true, backup});
+
+            it('moves the note of the removed card, backs it up first, leaves other notes alone', async () => {
+                const {a, b} = await scenario();
+                await addNote(a, 'es', 'it, neuter');
+                await addNote(a, 'sie', 'she');
+                await addNote(b, 'es', 'note of b');
+                const backup = vi.fn(async () => expect(await notesOf(a)).toEqual({es: 'it, neuter', sie: 'she'}));
+                const summary = await mergeCaseDuplicateCards(db, {apply: true, backup});
+                expect(summary).toMatchObject({movedNotes: 1, notesTooLong: []});
+                expect((backup.mock.calls as unknown as [{notes: {text: string}[]}][])[0][0].notes.map((n) => n.text)).toEqual(['it, neuter']);
+                expect(await notesOf(a)).toEqual({Es: 'it, neuter', sie: 'she'});
+                expect(await notesOf(b)).toEqual({es: 'note of b'});
+            });
+
+            it('joins two notes into one with a new version', async () => {
+                const {a} = await scenario();
+                await addNote(a, 'es', 'lower');
+                await addNote(a, 'Es', 'upper');
+                const backup = vi.fn();
+                await run(db, backup);
+                expect(backup.mock.calls[0][0].notes).toHaveLength(2);
+                expect(await notesOf(a)).toEqual({Es: 'upper\nlower'});
+                expect((await db.collection('word_notes').findOne({userId: a}))!.rev).not.toBe('rev-Es-0001');
+                const after = await snapshot();
+                await run();
+                expect(await snapshot()).toEqual(after);
+            });
+
+            it('two notes with the same text become one', async () => {
+                const {a} = await scenario();
+                await addNote(a, 'es', 'same');
+                await addNote(a, 'Es', 'same');
+                await run();
+                expect(await notesOf(a)).toEqual({Es: 'same'});
+            });
+
+            it('two notes too long together: nothing is cut, the pair stays and is reported, also in a dry run', async () => {
+                const {a} = await scenario();
+                await addNote(a, 'es', 'l'.repeat(250));
+                await addNote(a, 'Es', 'u'.repeat(250)); // z nową linią 501
+                const before = await snapshot();
+                for (const apply of [false, true]) {
+                    const backup = vi.fn();
+                    const summary = await mergeCaseDuplicateCards(db, {apply, backup});
+                    expect(summary.notesTooLong).toEqual([{userId: String(a), keep: 'Es', merge: 'es', mergeDefinitionId: String(de.get('es')), length: 501}]);
+                    expect(summary.merges).toEqual([]);
+                    expect(backup).not.toHaveBeenCalled();
+                    expect(await snapshot()).toEqual(before);
+                }
+                // uczeń skrócił notatkę → następne uruchomienie kończy
+                await db.collection('word_notes').updateOne({userId: a, definitionId: de.get('es')}, {$set: {text: 'l'.repeat(249), rev: 'rev-es-0002'}});
+                await run();
+                expect(await notesOf(a)).toEqual({Es: `${'u'.repeat(250)}\n${'l'.repeat(249)}`});
+                await expectMerged(a);
+            });
+
+            it.each([
+                ['before the first note is written', 'word_notes', 'updateOne'],
+                ['after joining, before removing the old note', 'word_notes', 'deleteOne'],
+                ['after the note, before archiving', 'srs_cards_archive', 'replaceOne'],
+                ['before deleting the card', 'srs_cards', 'deleteOne'],
+            ])('an interruption %s neither loses nor doubles a note', async (_when, collection, method) => {
+                const {a} = await scenario();
+                await addNote(a, 'es', 'lower');
+                await addNote(a, 'Es', 'upper');
+                await expect(run(interrupted(collection, method))).rejects.toThrow('interrupted');
+                const texts = Object.values(await notesOf(a)).join('\n');
+                expect(texts).toContain('lower');
+                expect(texts).toContain('upper');
+                await run();
+                expect(await notesOf(a)).toEqual({Es: 'upper\nlower'});
+                await expectMerged(a);
+            });
+
+            it('after an interruption the other card may become the better one: the note is still not doubled', async () => {
+                const {a} = await scenario();
+                await addNote(a, 'es', 'lower');
+                await addNote(a, 'Es', 'upper');
+                await expect(run(interrupted('word_notes', 'deleteOne'))).rejects.toThrow('interrupted');
+                await db.collection('srs_cards').updateOne({userId: a, word: 'es'}, {$set: {state: 2, stability: 90, reps: 30}});
+                await run();
+                expect(await notesOf(a)).toEqual({es: 'upper\nlower'});
+            });
+
+            it('an edit made while the script joins the notes is kept', async () => {
+                const {a} = await scenario();
+                await addNote(a, 'es', 'lower');
+                await addNote(a, 'Es', 'upper');
+                let edited = false;
+                const racing: Db = new Proxy(db, {
+                    get: (target, prop) => prop !== 'collection' ? Reflect.get(target, prop) : (name: string) => {
+                        const coll = target.collection(name);
+                        return name !== 'word_notes' ? coll : new Proxy(coll, {
+                            get: (c, p) => {
+                                if (p === 'updateOne' && !edited) return async (...args: Parameters<typeof coll.updateOne>) => {
+                                    edited = true;
+                                    await coll.updateOne({userId: a, definitionId: de.get('Es')}, {$set: {text: 'upper, edited', rev: 'rev-Es-0002'}});
+                                    return coll.updateOne(...args);
+                                };
+                                const v = Reflect.get(c, p);
+                                return typeof v === 'function' ? v.bind(c) : v;
+                            },
+                        });
+                    },
+                });
+                await run(racing);
+                expect(await notesOf(a)).toEqual({Es: 'upper, edited\nlower'});
+            });
+
+            it('a note that arrives for the removed card later (written offline) is moved by the next run', async () => {
+                const {a} = await scenario();
+                await run();
+                await addNote(a, 'es', 'from the train');
+                const backup = vi.fn();
+                expect(await run(db, backup)).toMatchObject({movedNotes: 1, merges: []});
+                expect(backup.mock.calls[0][0].notes.map((n: {text: string}) => n.text)).toEqual(['from the train']);
+                expect(await notesOf(a)).toEqual({Es: 'from the train'});
+            });
+
+            it('a late note too long to join stays where it is and is reported every time, without new backups', async () => {
+                const {a} = await scenario();
+                await addNote(a, 'Es', 'u'.repeat(400));
+                await run();
+                await addNote(a, 'es', 'l'.repeat(400));
+                const backup = vi.fn();
+                expect((await run(db, backup)).notesTooLong).toMatchObject([{merge: 'es', length: 801}]);
+                expect(backup).not.toHaveBeenCalled();
+                expect(await notesOf(a)).toEqual({Es: 'u'.repeat(400), es: 'l'.repeat(400)});
+            });
         });
     });
 });

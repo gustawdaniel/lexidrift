@@ -331,6 +331,128 @@ describe('answers without a connection', () => {
 	});
 });
 
+describe('another account logs in while answers are being sent', () => {
+	type Sent = { id: string; by: string | null; delayed?: boolean };
+	let sent: Sent[];
+	const outboxOf = (sub: string) =>
+		(JSON.parse(store.get('ld.reviewOutbox') ?? '[]') as { owner: string; body: { definitionId: string } }[]).filter((p) => p.owner === sub).map((p) => p.body.definitionId);
+	const later = () => new Promise((r) => setTimeout(r, 5));
+	async function loginAs(sub: string) {
+		const { session } = await import('./session.svelte');
+		session.logout();
+		session.login(token(sub));
+	}
+
+	// konto A z odpowiedziami w kolejce; zapisujemy, czyj token miało każde żądanie; pierwsze czeka na release()
+	async function waitingFor(names: string[], left: string[] = []) {
+		sent = [];
+		server = { ...server, items: [...names, ...left].map((w) => item(w)) };
+		const l = await started('A');
+		const { session } = await import('./session.svelte');
+		const { ApiError } = await import('./api');
+		const working = api.getMockImplementation()!;
+		vi.spyOn(console, 'warn').mockImplementation(() => undefined);
+		api.mockImplementation(async () => {
+			throw new ApiError('offline', 0);
+		});
+		for (const _ of names) await l.answer(l.queue[0], reply(true));
+		await idle(l);
+		let release = (_error?: number) => {};
+		const gate = new Promise<number | undefined>((r) => (release = r));
+		api.mockImplementation(async (path: string, init?: { body?: { definitionId: string; delayed?: boolean } }) => {
+			if (path !== '/v2/review') return working(path, init);
+			sent.push({ id: init!.body!.definitionId, by: session.userId, delayed: init!.body!.delayed });
+			if (sent.length === 1) {
+				const status = await gate;
+				if (status !== undefined) throw new ApiError('failed', status);
+			}
+			return working(path, init);
+		});
+		return { l, release };
+	}
+
+	it('the rest of the queue is not sent with the new token and waits for its owner', async () => {
+		const { l, release } = await waitingFor(['casa', 'perro', 'libro']);
+		void l.reconnect();
+		await later();
+		await loginAs('B');
+		l.start();
+		release();
+		await later();
+		await idle(l);
+		expect(sent.map((s) => [s.id, s.by])).toEqual([['id-casa', 'A']]);
+		expect(outboxOf('A')).toEqual(['id-perro', 'id-libro']);
+
+		await loginAs('A');
+		l.start();
+		await later();
+		await idle(l);
+		expect(sent.map((s) => [s.id, s.by])).toEqual([['id-casa', 'A'], ['id-perro', 'A'], ['id-libro', 'A']]);
+		expect(outboxOf('A')).toEqual([]);
+	});
+
+	it('a new answer that waited behind the queue is kept for its owner', async () => {
+		const { l, release } = await waitingFor(['casa'], ['perro']);
+		const answering = l.answer(l.queue[0], reply(true));
+		await later();
+		await loginAs('B');
+		server.items = [item('libro')];
+		l.start();
+		release();
+		await answering;
+		await later();
+		await idle(l);
+		expect(sent.map((s) => [s.id, s.by])).toEqual([['id-casa', 'A']]);
+		expect(outboxOf('A')).toEqual(['id-perro']);
+		// karta A nie wraca do kolejki B, a jej wynik nie liczy się B
+		expect(words(l)).toEqual(['libro']);
+		expect(l.today.answers).toBe(0);
+		expect(store.get('ld.deck')).not.toContain('perro');
+	});
+
+	it('its own waiting answers go out although the previous account was still sending', async () => {
+		const { l, release } = await waitingFor(['casa']);
+		void l.reconnect();
+		await later();
+		store.set('ld.reviewOutbox', JSON.stringify([...JSON.parse(store.get('ld.reviewOutbox')!), { owner: 'B', body: { definitionId: 'id-b', clientEventId: 'b-1' } }]));
+		await loginAs('B');
+		l.start();
+		release(0); // sieć padła A w pół drogi
+		await later();
+		await idle(l);
+		expect(sent.map((s) => [s.id, s.by])).toEqual([['id-casa', 'A'], ['id-b', 'B']]);
+		expect(outboxOf('A')).toEqual(['id-casa']);
+	});
+
+	it('a mix-up lesson being prepared for the previous account does not open for the new one', async () => {
+		const l = await started('A');
+		const working = api.getMockImplementation()!;
+		let release = () => {};
+		const gate = new Promise<void>((r) => (release = r));
+		api.mockImplementation(async (path: string, init?: object) => {
+			if (path !== '/v2/exercise/contrast') return working(path, init);
+			await gate;
+			return { lang: 'es', words: ['pero', 'perro'] };
+		});
+		const pair = { lang: 'es', words: ['pero', 'perro'] } as unknown as Parameters<Learn['runLessons']>[0][number];
+		const running = l.runLessons([pair, pair]);
+		await loginAs('B');
+		l.start();
+		release();
+		await running;
+		expect(l.lesson).toBeNull();
+		expect(l.lessonRun).toBeNull();
+	});
+
+	it('cards of the previous account are not saved under the new one before the Learn page opens', async () => {
+		server.items = [item('casa'), item('perro')];
+		const l = await started('A');
+		await loginAs('B');
+		l.skip(l.queue[0]);
+		expect(saved()?.owner).not.toBe('B');
+	});
+});
+
 describe('daily limit', () => {
 	it('"review more" asks for extra words, keeps the choice after a restart and forgets it the next day', async () => {
 		const l = await started();
