@@ -453,7 +453,10 @@ class LearnState {
 		const owner = ownerId();
 		const switched = this.owner !== null && this.owner !== owner;
 		if (this.day !== dayKey() || switched) this.reset();
-		if (switched) this.forgetPairs();
+		if (switched) {
+			this.forgetPairs();
+			this.forgetStats();
+		}
 		this.owner = owner;
 		this.retryNotes();
 		if (!this.queue.length) this.restore();
@@ -850,6 +853,15 @@ class LearnState {
 		this.lessonQueue = [];
 		this.prefetched.clear();
 		this.autoLessons = 0;
+	}
+
+	// liczniki i dzienny limit poprzedniego konta: bez sieci zostałyby na ekranie nowego
+	private forgetStats() {
+		this.dueTotal = 0;
+		this.newLeft = 0;
+		this.postponed = 0;
+		this.newPaused = false;
+		this.today = { answers: 0, correct: 0, newWords: 0, finished: 0, minutes: 0 };
 	}
 
 	reset() {

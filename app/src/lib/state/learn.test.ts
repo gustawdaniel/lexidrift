@@ -451,6 +451,25 @@ describe('another account logs in while answers are being sent', () => {
 		l.skip(l.queue[0]);
 		expect(saved()?.owner).not.toBe('B');
 	});
+
+	it('the daily limit and counters of the previous account do not stay when the new one is offline', async () => {
+		server = { ...server, items: [item('casa')], finished: 4 };
+		const working = api.getMockImplementation()!;
+		api.mockImplementation(async (path: string, init?: object) => {
+			const res = await working(path, init);
+			return path.startsWith('/v2/session') ? { ...res, stats: { dueTotal: 7, postponed: 12, newPaused: true, newLeft: { es: 3 } } } : res;
+		});
+		const l = await started('A');
+		expect([l.postponed, l.dueTotal, l.newLeft, l.newPaused, l.today.finished]).toEqual([12, 7, 3, true, 4]);
+		await loginAs('B');
+		const { ApiError } = await import('./api');
+		api.mockImplementation(async () => {
+			throw new ApiError('offline', 0);
+		});
+		l.start();
+		await idle(l);
+		expect([l.postponed, l.dueTotal, l.newLeft, l.newPaused, l.today.finished]).toEqual([0, 0, 0, false, 0]);
+	});
 });
 
 describe('daily limit', () => {
