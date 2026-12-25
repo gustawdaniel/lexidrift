@@ -42,6 +42,7 @@ export function renderPrompt(selector: DefinitionSelector): string {
 }
 
 Rules:
+- Define exactly the spelling "${selector.word}", accents included: Spanish "tu" is "your" (not "tú", you), "esta" is "this" (not "está", is), "si" is "if" (not "sí", yes).
 - Order senses by how often a native speaker meets them in everyday speech and writing. "${selector.word}" may be an inflected form (Spanish "era" is far more often "it was" than "an era"; English "can" is "be able to" before "a metal container"): the most frequent use comes first, whatever its part of speech.
 - "translation": the 1 to 3 most frequent senses, separated by ", ", most frequent first. One sense is enough when the word really has one; never add rare, archaic, technical or offensive senses, never list near-synonyms of the same sense. In the entry for the word's own language give the word itself.
 - "definition": cover the same senses in the same order, one short sentence each, plain words, max 40 words in total. Do not use the defined word inside its definition in its own language.
