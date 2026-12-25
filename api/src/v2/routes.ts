@@ -996,9 +996,10 @@ function clozeFromExamples(definition: DefinitionDoc, nativeLang: Lang) {
 }
 
 // Słowo z listy frekwencyjnej języka (angielska lista ma 333k pozycji, ogon to śmieci — bierzemy 30k najczęstszych)
-function knownWord(database: Db) {
+export function knownWord(database: Db) {
     return async (lang: string, w: string) => Boolean(await database.collection('words').findOne(
-        {lang, word: w, ...(lang === 'en' ? {rank: {$lte: 30_000}} : {})}, {projection: {_id: 1}},
+        // niemieckie rzeczowniki stoją na liście wielką literą: bez tego "Job" i "Willen" wyglądały na nieprzetłumaczone
+        {lang, word: lang === 'de' ? {$in: [w, w.charAt(0).toUpperCase() + w.slice(1)]} : w, ...(lang === 'en' ? {rank: {$lte: 30_000}} : {})}, {projection: {_id: 1}},
     ));
 }
 
