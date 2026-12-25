@@ -27,7 +27,7 @@ async function add(word: string, c: Content, extra: object = {}, daysOld = 0) {
 const known = () => true;
 
 // newErrors: błędy, które drugi kontroler widzi w poprawionej wersji
-function model({problems, after = RIGHT, newErrors = [], oldErrors = ['wrong word']}: {problems: string[]; after?: object; newErrors?: string[]; oldErrors?: string[]}) {
+function model({problems, after = RIGHT, newErrors = [], oldErrors = ['wrong word'], common = []}: {common?: string[]; problems: string[]; after?: object; newErrors?: string[]; oldErrors?: string[]}) {
     const prompts: string[] = [];
     vi.stubGlobal('fetch', async (_url: string, init: {body: string}) => {
         const prompt = JSON.parse(init.body).messages[1].content as string;
@@ -35,6 +35,7 @@ function model({problems, after = RIGHT, newErrors = [], oldErrors = ['wrong wor
         const newIsA = prompt.indexOf('Compré esta mesa') < prompt.indexOf('El gato está');
         const [a, b] = newIsA ? [newErrors, oldErrors] : [oldErrors, newErrors];
         const reply = prompt.includes('Two versions') ? {A: {errors: a}, B: {errors: b}}
+            : prompt.includes('Which of these glosses') ? {common}
             : prompt.includes('Return the whole entry') ? after
                 : prompt.includes('Look for real errors') ? {problems: problems.map((what) => ({severity: 'error', what}))}
                     : {senses: [{sense: 'this', example: 'esta casa'}]};
@@ -72,6 +73,7 @@ describe('dictionary audit', () => {
         ['the second check finds an error in the correction', {newErrors: ['bad example']}],
         ['the second check finds nothing wrong in the old entry', {oldErrors: []}],
         ['the correction describes the other word again', {after: WRONG}],
+        ['the correction loses a true meaning', {common: ['is']}],
         ['the correction has a wrong structure', {after: {translation: {en: 'this'}}}],
     ])('leaves the entry alone and writes it down when %s', async (_name, p) => {
         const id = await add('esta', WRONG);
@@ -79,6 +81,16 @@ describe('dictionary audit', () => {
         await auditNext(db, known);
         expect(await entry(id)).toMatchObject({...WRONG, audit: {status: 'disputed'}});
         expect(await db.collection('definition_revisions').findOne({})).toMatchObject({status: 'disputed', word: 'esta'});
+    });
+
+    it('does not let a German word take the meaning of its capitalised twin', async () => {
+        const de = (en: string, sentence: string, meaning: string): Content => ({...content('ihnen', en, 'x', meaning), translation: {...five('ihnen', en), de: 'ihnen'}, examples: [{...five('x', meaning), de: sentence, part_of_speech: 'x', image_prompt: ''}]});
+        const before = de('them', 'Ich gab ihnen das Buch.', 'I gave them the book.');
+        const id = await add('ihnen', before, {lang: 'de'});
+        model({problems: ['x'], after: de('you (formal)', 'Kann ich Ihnen helfen?', 'Can I help you?')});
+        await auditNext(db, known);
+        expect(await entry(id)).toMatchObject({...before, audit: {status: 'disputed'}});
+        expect((await db.collection('definition_revisions').findOne({}))!.why).toContain('another capital letter');
     });
 
     it('a failed AI call marks nothing as checked', async () => {

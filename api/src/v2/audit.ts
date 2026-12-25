@@ -63,10 +63,10 @@ Return JSON: {"senses": [{"sense": "<short English gloss>", "example": "<short $
 }
 
 interface Context {siblings: Sibling[]; senses: string[]}
-const about = (e: Entry, {siblings, senses}: Context) => `Word: "${e.word}" (${langName(e.lang)}). Spelling matters, accents included: Spanish "tu" (your) is not "tú" (you), "esta" (this) is not "está" (is).${siblings.length ? `
+const about = (e: Entry, {siblings, senses}: Context) => `Word: "${e.word}" (${langName(e.lang)}). Spelling matters, accents included: Spanish "tu" (your) is not "tú" (you), "esta" (this) is not "está" (is); in German capitals count too: "ihnen" (them) is not "Ihnen" (you, formal), "sie" (she, they) is not "Sie" (you, formal).${siblings.length ? `
 The dictionary has separate entries for: ${siblings.map((s) => `"${s.word}" = ${s.en}`).join('; ')}. What belongs to those spellings must not be listed here, even if people often leave the accent out.` : ''}
-Another lexicographer, who has not seen the entry, lists its senses, most frequent first: ${senses.map((x, i) => `${i + 1}. ${x}`).join('; ')}. The entry must cover sense 1, and sense 2 when it is about as common; it does not need the rest.
-If the spelling is not a word of its own but only a careless way to write an accented word (Spanish "corazon", "aqui"), the meaning of that accented word is right.`;
+${senses.length ? `Another lexicographer, who has not seen the entry, lists its senses, most frequent first: ${senses.map((x, i) => `${i + 1}. ${x}`).join('; ')}. The entry must cover sense 1, and sense 2 when it is about as common; it does not need the rest.
+` : ''}If the spelling is not a word of its own but only a careless way to write an accented word (Spanish "corazon", "aqui"), the meaning of that accented word is right.`;
 
 async function review(e: Entry, ctx: Context): Promise<string[]> {
     const signs = contradictions(e);
@@ -109,7 +109,7 @@ async function compare(e: Entry, ctx: Context, after: Content, random: () => num
 Two versions of its entry in a learner's dictionary:
 A: ${show(a)}
 B: ${show(b)}
-For each version list the real errors: a false meaning or translation in any language, a definition of another word, a missing most frequent everyday sense, an ungrammatical or mistranslated example, or no trace of a common sense that the other version has and that is true for exactly this spelling (a sense that belongs to a separate entry with other accents must not be here). Style, missing secondary senses and differences between two correct versions are not errors. Either version, both or none may have errors.
+For each version list the real errors: a false meaning or translation in any language, a definition of another word, a missing most frequent everyday sense, an ungrammatical or mistranslated example, or no trace of a common sense that the other version has and that is true for exactly this spelling (a sense that belongs to a separate entry with other accents or capitals must not be here). Style, missing secondary senses and differences between two correct versions are not errors. Either version, both or none may have errors.
 Return JSON: {"A": {"errors": ["..."]}, "B": {"errors": ["..."]}}.`,
         {model: config.CHECK_MODEL, temperature: 0},
     );
@@ -135,16 +135,50 @@ export async function auditEntry(e: Entry, siblings: Sibling[], known: KnownWord
     return rejected!;
 }
 
+// Znaczenia, które zniknęły z tłumaczenia (angielskie słowo "tłumaczy się" samo na siebie, więc patrzymy na niemieckie)
+export function dropped(e: Entry, after: Content): string[] {
+    const via = e.lang === 'en' ? 'de' : 'en';
+    const split = (t: string) => t.split(/[,;/]/).map((x) => x.trim()).filter(Boolean);
+    const kept = new Set(split(after.translation[via]).map(normalize));
+    return split(e.translation[via]).filter((x) => !kept.has(normalize(x)));
+}
+
+// Polecenie "nie gub znaczeń" nie wystarczało: "ihr" traciło "you (plural)", a "nach" "according to"
+async function trueSenses(e: Entry, ctx: Context, senses: string[], kept: string): Promise<string[]> {
+    if (!senses.length) return [];
+    const res = await chatJson<{common?: string[]}>(
+        'You are a careful lexicographer. Reply with JSON only.',
+        `${about(e, {...ctx, senses: []})}
+Which of these glosses are true and common meanings of exactly "${e.word}" in everyday ${langName(e.lang)}, and say something its other glosses do not? Ignore a gloss that is false for this spelling, rare, or only a near-synonym or longer wording of a kept one.
+Kept: ${JSON.stringify(kept)}
+Glosses: ${JSON.stringify(senses)}
+Return JSON: {"common": ["<gloss copied from the list>"]}.`,
+        {model: config.CHECK_MODEL, temperature: 0},
+    );
+    return senses.filter((x) => res.common?.includes(x));
+}
+
+// Na początku zdania wielka litera nic nie znaczy
+function hasExactCase(sentence: string, word: string): boolean {
+    const tokens = sentence.match(/\p{L}[\p{L}\p{M}'’-]*/gu) ?? [];
+    return tokens.some((t, i) => t === word || (i === 0 && same(t, word)));
+}
+
 const NO_ERROR = 'the second check found no error in the old entry';
 async function objection(e: Entry, ctx: Context, after: Content, known: KnownWord, random: () => number): Promise<string | null> {
     const left = contradictions({...e, ...after});
     if (left.length) return left.join(' ');
+    // 2026-12-25: "ihnen" dostało na produkcji przykład "Kann ich Ihnen helfen?", czyli inne słowo
+    const otherCase = e.lang === 'de' && after.examples.find((x) => hasToken(x.de, e.word) && !hasExactCase(x.de, e.word));
+    if (otherCase) return `"${otherCase.de}" has "${e.word}" with another capital letter, which is a different word.`;
     const before = new Set(e.examples.flatMap((x) => LANGS.map((l) => x[l])));
     for (const x of after.examples) for (const target of LANGS) {
         if (before.has(x[target])) continue;
         const leaks = await findLeaks({source: x[e.lang as keyof Content['translation']], sourceLang: e.lang, translation: x[target], targetLang: target, word: e.word, known});
         if (leaks.length) return `untranslated words in "${x[target]}"`;
     }
+    const lost = await trueSenses(e, ctx, dropped(e, after), after.translation[e.lang === 'en' ? 'de' : 'en']);
+    if (lost.length) return `it dropped true senses that must stay in the translation, definition and examples: ${lost.join(', ')}`;
     const {oldWrong, newWrong} = await compare(e, ctx, after, random);
     if (!oldWrong) return NO_ERROR;
     return newWrong.length ? `the second check found errors in the correction: ${newWrong.join(' ')}` : null;
