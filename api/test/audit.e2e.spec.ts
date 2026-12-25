@@ -88,6 +88,15 @@ describe('dictionary audit', () => {
         ['Kann ich Ihnen helfen?', 'ihnen', 'de', true], ['Ihnen gefällt es.', 'ihnen', 'de', false], ['Er geht.', 'gehen', 'de', false],
     ])('"%s" has only a twin of "%s" (%s): %s', (sentence, word, lang, expected) => expect(hasOnlyTwin(sentence, word, lang)).toBe(expected));
 
+    it('keeps the sentences when no meaning was removed', async () => {
+        const id = await add('esta', content('esta', 'this', 'El gato está en casa.', 'The cat is at home.'));
+        await db.collection('ai_exercises').insertOne({definitionId: id, kind: 'cloze', source: 'everyday'});
+        model({problems: ['the example has another word']});
+        await auditNext(db, known);
+        expect((await entry(id))!.audit.status).toBe('fixed');
+        expect(await db.collection('ai_exercises').countDocuments({definitionId: id})).toBe(1);
+    });
+
     it('does not let a German word take the meaning of its capitalised twin', async () => {
         const de = (en: string, sentence: string, meaning: string): Content => ({...content('ihnen', en, 'x', meaning), translation: {...five('ihnen', en), de: 'ihnen'}, examples: [{...five('x', meaning), de: sentence, part_of_speech: 'x', image_prompt: ''}]});
         const before = de('them', 'Ich gab ihnen das Buch.', 'I gave them the book.');

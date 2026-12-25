@@ -198,9 +198,9 @@ export async function saveAudit(db: Db, e: Entry, r: AuditResult, now = new Date
     const definitions = db.collection<Entry>('definitions');
     const audit = {v: AUDIT_VERSION, at: now, status: r.status};
     if (r.status === 'ok') return (await definitions.updateOne({_id: e._id}, {$set: {audit}})).matchedCount === 1;
-    const meaningChanged = r.status === 'fixed' && JSON.stringify(r.after.translation) !== JSON.stringify(e.translation);
-    // zdania do starego znaczenia uczyłyby dalej błędu; własne zdania ucznia zostają
-    const stale = meaningChanged ? await db.collection('ai_exercises').find({definitionId: e._id, source: {$ne: 'own'}}).toArray() : [];
+    // Zdania do fałszywego znaczenia uczyłyby dalej błędu; własne zdania ucznia zostają. Gdy żadne znaczenie nie zniknęło,
+    // stare zdania są dobre ("меня" straciło ich 17 przez poprawkę definicji po rosyjsku).
+    const stale = r.status === 'fixed' && dropped(e, r.after).length ? await db.collection('ai_exercises').find({definitionId: e._id, source: {$ne: 'own'}}).toArray() : [];
     // najpierw kopia, potem zmiana: przerwanie w połowie niczego nie gubi
     await db.collection('definition_revisions').insertOne({
         definitionId: e._id, word: e.word, lang: e.lang, status: r.status, problems: r.problems, why: r.status === 'disputed' ? r.why : null,
