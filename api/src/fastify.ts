@@ -31,7 +31,7 @@ declare module 'fastify' {
 }
 
 export function verifyToken(token: string):  UserProjection {
-    const payload = jwt.verify(token, config.JWT_SECRET) as TokenPayload;
+    const payload = jwt.verify(token, config.JWT_SECRET, {algorithms: ['HS256'], issuer: 'api.lexidrift.com'}) as TokenPayload;
 
     return {
         id: payload.sub,
@@ -63,7 +63,7 @@ export function getFastifyInstance(): FastifyInstance {
                 redact: ['req.headers.authorization', 'req.headers.cookie'],
             },
         trustProxy: true,
-        bodyLimit: 100 * 1048576,
+        bodyLimit: 2 * 1048576,
     });
 
     reportFastifyErrors(app);

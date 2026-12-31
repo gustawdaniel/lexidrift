@@ -88,8 +88,8 @@ export class ApiAdapter implements InputAdapter {
             jwtSecret: process.env.JWT_SECRET ?? '',
             serviceToken: process.env.SERVICE_TOKEN || undefined,
             issuer: 'api.lexidrift.com',
-            perUser: limitsFromEnv('IMAGIFY_LIMIT_USER', [{max: 60, windowMs: 60_000}, {max: 1500, windowMs: 86_400_000}]),
-            perIp: limitsFromEnv('IMAGIFY_LIMIT_IP', [{max: 120, windowMs: 60_000}, {max: 3000, windowMs: 86_400_000}]),
+            perUser: limitsFromEnv('IMAGIFY_LIMIT_USER', [{max: 30, windowMs: 60_000}, {max: 150, windowMs: 86_400_000}]),
+            perIp: limitsFromEnv('IMAGIFY_LIMIT_IP', [{max: 60, windowMs: 60_000}, {max: 300, windowMs: 86_400_000}]),
         });
         fastify.register(fastifySensible);
 
@@ -125,10 +125,13 @@ export class ApiAdapter implements InputAdapter {
 
         fastify.post('/imagine', async (req: FastifyRequest<{ Body: ImageSelector }>, reply: FastifyReply) => {
             const request = req.body;
-            if (!request?.prompt?.trim()) {
-                return reply.status(400).send({success: false, error: 'Prompt is required'});
+            if (typeof request?.prompt !== 'string' || !request.prompt.trim() || request.prompt.trim().length > 400) {
+                return reply.status(400).send({success: false, error: 'Prompt must be a string (1-400 chars)'});
             }
-            const response = await this.imaginePicture(request);
+            if (request.style !== undefined && (typeof request.style !== 'string' || request.style.length > 40)) {
+                return reply.status(400).send({success: false, error: 'Invalid style'});
+            }
+            const response = await this.imaginePicture({prompt: request.prompt.trim(), style: request.style});
             if (!response.success) {
                 const err = Object.assign(new Error(response.error), {statusCode: 502});
                 req.log.error({err, style: request.style}, 'image generation failed');

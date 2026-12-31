@@ -2,7 +2,12 @@ services:
   vocalize:
     image: registry.preciselab.space/lexi-drift-vocalize
     ports:
-      - "4000:4000"
+      - "127.0.0.1:4000:4000"
+    cap_drop:
+      - ALL
+    security_opt:
+      - no-new-privileges:true
+    mem_limit: 512m
     env_file:
       - .env
     restart: unless-stopped

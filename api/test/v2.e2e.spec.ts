@@ -17,7 +17,7 @@ vi.mock('google-auth-library', () => ({
         async verifyIdToken({idToken}: {idToken: string}) {
             if (!idToken.startsWith('good:')) throw new Error('bad token');
             const email = idToken.slice(5);
-            return {getPayload: () => ({email, name: 'Google User', picture: `https://img.example/${idToken.length}.png`})};
+            return {getPayload: () => ({email, email_verified: true, name: 'Google User', picture: `https://img.example/${idToken.length}.png`})};
         }
     },
 }));
@@ -891,23 +891,31 @@ describe('exercise reports', () => {
         expect(await db.collection('ai_exercises').countDocuments({definitionId, kind: 'verdict'})).toBe(1);
     });
 
-    it('"remove" drops that chunk and its cached verdicts; old clients ({kind, text}) still remove', async () => {
+    it('"remove" drops user-owned chunks and leaves shared global cache untouched', async () => {
         const app = await testApp();
-        const {auth} = await seedUser(db);
+        const {id: uid, auth} = await seedUser(db);
         const definitionId = [...defs.values()][0];
+        // wspólny rekord globalny (userId: null) — zwykły użytkownik nie może go skasować wszystkim
         await seedChunks(definitionId);
+        // prywatny rekord tego użytkownika
+        const chunks = ['a', 'b', 'c'].map((x) => ({text: `${x} uno`, gapped: `${x} ___`, answer: 'uno', translation: x}));
+        await db.collection('ai_exercises').insertOne({definitionId, userId: uid, nativeLang: 'pl', kind: 'chunks', exercise: {chunks}, verified: true});
+
         const res = await app.inject({
             method: 'POST', url: '/v2/exercise/report', headers: auth,
             payload: {definitionId: String(definitionId), action: 'remove', exercise: {kind: 'chunk', text: 'a uno'}},
         });
         expect(res.statusCode).toBe(200);
-        const doc = await db.collection('ai_exercises').findOne({definitionId, kind: 'chunks'});
-        expect(doc?.exercise.chunks.map((c: {text: string}) => c.text)).toEqual(['b uno', 'c uno']);
-        expect(await db.collection('ai_exercises').countDocuments({definitionId, kind: 'verdict'})).toBe(0);
+        const ownDoc = await db.collection('ai_exercises').findOne({definitionId, userId: uid, kind: 'chunks'});
+        expect(ownDoc?.exercise.chunks.map((c: {text: string}) => c.text)).toEqual(['b uno', 'c uno']);
+        const sharedDoc = await db.collection('ai_exercises').findOne({definitionId, userId: {$exists: false}, kind: 'chunks'});
+        expect(sharedDoc?.exercise.chunks).toHaveLength(3);
+        expect(await db.collection('ai_exercises').countDocuments({definitionId, kind: 'verdict'})).toBe(1);
 
         const legacy = await app.inject({method: 'POST', url: '/v2/exercise/report', headers: auth, payload: {definitionId: String(definitionId), kind: 'chunk', text: 'b uno'}});
         expect(legacy.json()).toMatchObject({action: 'remove'});
-        expect(await db.collection('ai_exercises').countDocuments({definitionId, kind: 'chunks'})).toBe(0); // zostałby 1 < 2 → cały zestaw
+        expect(await db.collection('ai_exercises').countDocuments({definitionId, userId: uid, kind: 'chunks'})).toBe(0); // zostałby 1 < 2 → cały prywatny zestaw
+        expect(await db.collection('ai_exercises').countDocuments({definitionId, userId: {$exists: false}, kind: 'chunks'})).toBe(1); // wspólny nienaruszony
     });
 
     it('"remove" without an exercise is a 400', async () => {

@@ -44,7 +44,7 @@ export function verifyJwt(token: string, secret: string, issuer: string | undefi
         if (!safeEqual(expected, sig)) return null;
         const payload = JSON.parse(b64urlDecode(p).toString('utf8')) as { sub?: string; exp?: number; iss?: string };
         if (!payload.sub) return null;
-        if (typeof payload.exp === 'number' && payload.exp < nowSec) return null;
+        if (typeof payload.exp !== 'number' || payload.exp < nowSec) return null;
         if (issuer && payload.iss !== issuer) return null;
         return payload.sub;
     } catch {

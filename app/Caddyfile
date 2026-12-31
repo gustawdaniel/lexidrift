@@ -12,6 +12,9 @@
 
 	# wymagane przez Google Sign-In (GIS), żeby popup mógł przekazać token bez błędu COOP
 	header Cross-Origin-Opener-Policy "same-origin-allow-popups"
+	header X-Content-Type-Options "nosniff"
+	header Referrer-Policy "strict-origin-when-cross-origin"
+	header X-Frame-Options "DENY"
 
 	try_files {path} /200.html
 	file_server

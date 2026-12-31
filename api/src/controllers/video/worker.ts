@@ -1,3 +1,4 @@
+import {timingSafeEqual} from 'node:crypto';
 import {FastifyReply, FastifyRequest, RouteGenericInterface} from 'fastify';
 import {ObjectId} from 'mongodb';
 import {config} from '../../config';
@@ -22,7 +23,15 @@ interface VideoDoc {
 }
 
 const videos = async () => (await getDb()).collection<VideoDoc>('generated_videos');
-const authorized = (req: FastifyRequest<{Headers: {authorization?: string}}>) => Boolean(req.headers.authorization?.endsWith(config.VIDEO_GENERATOR_API_KEY));
+const authorized = (req: FastifyRequest<{Headers: {authorization?: string}}>) => {
+    const secret = config.VIDEO_GENERATOR_API_KEY;
+    const raw = req.headers.authorization;
+    if (!secret || typeof raw !== 'string') return false;
+    const token = raw.startsWith('Bearer ') ? raw.slice(7).trim() : raw.trim();
+    const a = Buffer.from(token);
+    const b = Buffer.from(secret);
+    return a.length === b.length && timingSafeEqual(a, b);
+};
 
 // long-polling: zlecenie albo 404 po VIDEO_CONVERTER_LONG_POOLING_SEC (klient pyta od nowa)
 export async function videoToGenerate(req: FastifyRequest<{Headers: {authorization?: string}}>, reply: FastifyReply) {

@@ -1,5 +1,6 @@
 // API v2 dla app.lexidrift.com: jedna sesja, w której nowe słowa i powtórki z kilku języków są przemieszane,
 // planowanie FSRS (ts-fsrs) i ćwiczenia z AI. Własne kolekcje: srs_cards, srs_reviews, ai_exercises.
+import {timingSafeEqual} from 'node:crypto';
 import {FastifyInstance, FastifyReply, FastifyRequest, RouteShorthandOptions} from 'fastify';
 import {ObjectId, type Db} from 'mongodb';
 import {z} from 'zod';
@@ -43,6 +44,51 @@ import {growSentences, type Kind, lastSeen, MAX_INTERESTS, orderSentences, saveO
 
 const PROTECTED: RouteShorthandOptions = {config: {isProtected: true}};
 const LANGS = ['en', 'de', 'es', 'pl', 'ru'] as const;
+
+// Prosty limiter w pamięci procesu (okna przesuwne per użytkownik i akcja — ochrona przed nadużyciem kosztów AI/TTS).
+const rateHits = new Map<string, number[]>();
+function enforceRate(bucket: string, uid: ObjectId, limits: {max: number; windowMs: number}[], message = 'Too many requests, please try again later.') {
+    if (config.NODE_ENV === 'test' || config.NODE_ENV === 'e2e') return;
+    const now = Date.now();
+    if (rateHits.size > 20_000) {
+        for (const [k, ts] of rateHits) {
+            if (!ts.length || now - ts[ts.length - 1] > 86_400_000) rateHits.delete(k);
+        }
+    }
+    const maxWindow = Math.max(...limits.map((l) => l.windowMs));
+    const key = `${bucket}:${uid.toHexString()}`;
+    const recent = (rateHits.get(key) ?? []).filter((t) => now - t < maxWindow);
+    for (const l of limits) {
+        if (recent.filter((t) => now - t < l.windowMs).length >= l.max) {
+            rateHits.set(key, recent);
+            throw Object.assign(new Error(message), {statusCode: 429});
+        }
+    }
+    recent.push(now);
+    rateHits.set(key, recent);
+}
+
+// Dozwolone hosty Web Push (blokuje SSRF przez dowolne URL-e w push/subscribe)
+const ALLOWED_PUSH_SUFFIXES = [
+    '.push.services.mozilla.com',
+    '.push.apple.com',
+    '.notify.windows.com',
+];
+const ALLOWED_PUSH_EXACT = new Set([
+    'fcm.googleapis.com',
+    'android.googleapis.com',
+    'updates.push.services.mozilla.com',
+]);
+function isAllowedPushEndpoint(raw: string): boolean {
+    try {
+        const u = new URL(raw);
+        if (u.protocol !== 'https:' || (u.port && u.port !== '443')) return false;
+        const h = u.hostname.toLowerCase();
+        return ALLOWED_PUSH_EXACT.has(h) || ALLOWED_PUSH_SUFFIXES.some((s) => h.endsWith(s));
+    } catch {
+        return false;
+    }
+}
 const langSchema = z.enum(LANGS);
 type Lang = z.infer<typeof langSchema>;
 
@@ -467,12 +513,23 @@ const subscribeBody = z.object({
 async function postPushSubscribe(req: FastifyRequest) {
     if (!pushConfigured()) throw Object.assign(new Error('Push is not configured'), {statusCode: 503});
     const body = subscribeBody.parse(req.body);
+    if (!isAllowedPushEndpoint(body.subscription.endpoint)) {
+        throw Object.assign(new Error('Unsupported push endpoint host'), {statusCode: 400});
+    }
     const database = await db();
     const uid = userId(req);
     const now = new Date();
-    await database.collection<PushSubscriptionDoc>('push_subscriptions').updateOne(
-        {endpoint: body.subscription.endpoint},
-        {$set: {userId: uid, keys: body.subscription.keys, updatedAt: now}, $setOnInsert: {endpoint: body.subscription.endpoint, createdAt: now}},
+    const subs = database.collection<PushSubscriptionDoc>('push_subscriptions');
+    const existing = await subs.findOne({endpoint: body.subscription.endpoint});
+    if (existing && !existing.userId.equals(uid)) {
+        throw Object.assign(new Error('Push endpoint already registered'), {statusCode: 409});
+    }
+    if (!existing && (await subs.countDocuments({userId: uid})) >= 10) {
+        throw Object.assign(new Error('Maximum number of push devices reached (10)'), {statusCode: 429});
+    }
+    await subs.updateOne(
+        {endpoint: body.subscription.endpoint, userId: uid},
+        {$set: {keys: body.subscription.keys, updatedAt: now}, $setOnInsert: {endpoint: body.subscription.endpoint, userId: uid, createdAt: now}},
         {upsert: true},
     );
     await database.collection('users').updateOne({_id: uid}, {$set: {'reminder.enabled': true, 'reminder.time': body.time, 'reminder.tz': body.tz}});
@@ -502,7 +559,9 @@ async function putReminder(req: FastifyRequest) {
 }
 
 async function postPushTest(req: FastifyRequest) {
-    const sent = await sendToUser(await db(), userId(req), {title: 'lexidrift', body: 'Notifications work. See you this evening.', tag: 'ld-test'});
+    const uid = userId(req);
+    enforceRate('push_test', uid, [{max: 5, windowMs: 3_600_000}], 'Too many test notifications, please try again later.');
+    const sent = await sendToUser(await db(), uid, {title: 'lexidrift', body: 'Notifications work. See you this evening.', tag: 'ld-test'});
     return {sent};
 }
 
@@ -1190,6 +1249,7 @@ async function postCheck(req: FastifyRequest) {
     };
     const cached = await cache.findOne(cacheKey);
     if (cached) return {...cached.exercise, by: 'ai', cached: true};
+    enforceRate('check_ai', user._id, [{max: 60, windowMs: 60_000}, {max: 500, windowMs: 86_400_000}]);
     try {
         let verdict = body.direction === 'meaning'
             ? await judgeMeaning({
@@ -1202,8 +1262,8 @@ async function postCheck(req: FastifyRequest) {
             verdict = {...verdict, exerciseBroken: false, correctForm: body.expected, feedback: ''};
         }
         if (verdict.exerciseBroken && body.exercise) {
-            // zepsute zadanie: nie liczymy, usuwamy z cache, zapisujemy do przeglądu
-            await removeExercise(database, user._id, definition._id, body.exercise.kind, body.exercise.text);
+            // zepsute zadanie (potwierdzone przez AI): nie liczymy, usuwamy z cache, zapisujemy do przeglądu
+            await removeExercise(database, user._id, definition._id, body.exercise.kind, body.exercise.text, true);
             await database.collection('exercise_reports').insertOne({
                 definitionId: definition._id, word: definition.word, lang: definition.lang, kind: body.exercise.kind,
                 text: body.exercise.text, expected: body.expected, answer: body.answer, by: 'ai', createdAt: new Date(),
@@ -1296,6 +1356,8 @@ async function postWriting(req: FastifyRequest) {
     if ((await col.countDocuments({userId: uid, createdAt: {$gte: today}})) >= WRITINGS_PER_DAY) {
         throw Object.assign(new Error(`That was ${WRITINGS_PER_DAY} texts today. Come back tomorrow.`), {statusCode: 429});
     }
+    // Liczymy również nieudane próby (np. 422), żeby nie dało się omijać dziennego limitu AI
+    enforceRate('writing_ai', uid, [{max: WRITINGS_PER_DAY + 5, windowMs: 86_400_000}], `That was ${WRITINGS_PER_DAY} texts today. Come back tomorrow.`);
     const {explainVia, nativeLanguage} = settingsOf(await loadUser(database, uid));
     const ids = body.targets.map((t) => new ObjectId(t.definitionId));
     const defs = new Map((await database.collection<DefinitionDoc>('definitions').find({_id: {$in: ids}, lang: body.lang}).toArray()).map((d) => [d._id.toHexString(), d]));
@@ -1370,11 +1432,12 @@ async function getVocabulary(req: FastifyRequest) {
     };
 }
 
-// Usuwa jedno zepsute ćwiczenie z cache (zwrot z zestawu albo wariant zdania z luką); cudzych prywatnych nie rusza
-async function removeExercise(database: Db, uid: ObjectId, definitionId: ObjectId, kind: 'chunk' | 'cloze', text: string) {
+// Usuwa jedno zepsute ćwiczenie z cache: użytkownik może usuwać wyłącznie własne prywatne rekordy (nie wspólny cache globalny)
+async function removeExercise(database: Db, uid: ObjectId, definitionId: ObjectId, kind: 'chunk' | 'cloze', text: string, allowShared = false) {
     const cache = database.collection('ai_exercises');
+    const scope = allowShared ? visibleTo(uid) : {userId: uid};
     if (kind === 'chunk') {
-        const docs = await cache.find({definitionId, kind: 'chunks', ...visibleTo(uid)}).toArray();
+        const docs = await cache.find({definitionId, kind: 'chunks', ...scope}).toArray();
         for (const doc of docs) {
             const chunks = doc.exercise.chunks as {text: string; gapped: string}[];
             const left = chunks.filter((c) => c.text !== text && c.gapped !== text);
@@ -1383,14 +1446,16 @@ async function removeExercise(database: Db, uid: ObjectId, definitionId: ObjectI
             else await cache.updateOne({_id: doc._id}, {$set: {'exercise.chunks': left}});
         }
     } else {
-        await cache.deleteMany({definitionId, kind: 'cloze', 'exercise.sentence': text, ...visibleTo(uid)});
+        await cache.deleteMany({definitionId, kind: 'cloze', 'exercise.sentence': text, ...scope});
     }
-    // oceny odpowiedzi do tego zadania też są niewiarygodne
-    await cache.deleteMany({definitionId, kind: 'verdict'});
+    // oceny odpowiedzi do tego zadania czyścimy tylko przy potwierdzonym usunięciu przez AI
+    if (allowShared) {
+        await cache.deleteMany({definitionId, kind: 'verdict'});
+    }
 }
 
 const reportBody = z.object({
-    definitionId: z.string(),
+    definitionId: z.string().regex(/^[0-9a-f]{24}$/i, 'Invalid definitionId'),
     // report = tylko zapis do przeglądu; void = nie licz tej odpowiedzi; remove = usuń ćwiczenie z cache (i nie licz)
     action: z.enum(['report', 'void', 'remove']).optional(),
     mode: z.string().max(20).optional(),
@@ -1472,7 +1537,8 @@ const transcribeBody = z.object({
 
 async function postTranscribe(req: FastifyRequest) {
     const body = transcribeBody.parse(req.body);
-    userId(req);
+    const uid = userId(req);
+    enforceRate('transcribe', uid, [{max: 30, windowMs: 60_000}, {max: 200, windowMs: 86_400_000}]);
     const text = await transcribe(Buffer.from(body.audio, 'base64'), body.mime, body.lang);
     return {text};
 }
@@ -1676,6 +1742,7 @@ async function postQueue(req: FastifyRequest) {
 async function postQueueSync(req: FastifyRequest) {
     const database = await db();
     const uid = userId(req);
+    enforceRate('queue_sync', uid, [{max: 1, windowMs: 15_000}], 'Please wait a moment before syncing again.');
     const user = await loadUser(database, uid);
     return syncReadestForUser(database, uid, user.email, {force: true});
 }
@@ -1718,7 +1785,13 @@ const songAlignedBody = z.object({
 
 function requireServiceToken(req: FastifyRequest) {
     const token = req.headers['x-service-token'];
-    if (!config.SERVICE_TOKEN || token !== config.SERVICE_TOKEN) {
+    const secret = config.SERVICE_TOKEN;
+    if (!secret || typeof token !== 'string') {
+        throw Object.assign(new Error('Unauthorized'), {statusCode: 401});
+    }
+    const a = Buffer.from(token);
+    const b = Buffer.from(secret);
+    if (a.length !== b.length || !timingSafeEqual(a, b)) {
         throw Object.assign(new Error('Unauthorized'), {statusCode: 401});
     }
 }
@@ -1969,6 +2042,7 @@ async function postSong(req: FastifyRequest, reply: FastifyReply) {
         // sprawdź cache jeszcze raz po rozpoznaniu języka docelowego
         song = await songsCol.findOne({youtubeId, nativeLang: targetLang});
         if (!song) {
+            enforceRate('song_ai', uid, [{max: 5, windowMs: 86_400_000}], 'Daily limit of new song analyses (5) reached. Come back tomorrow.');
             const ai = await analyzeSongWithAi(rawLines, targetLang, {artist, title});
             const vocab = await attachWordRanks(database, ai.lang, ai.vocab);
             const doc: SongDoc = {
@@ -2186,6 +2260,11 @@ async function postListenTrack(req: FastifyRequest) {
     const body = createListenBody.parse(req.body ?? {});
     const database = await db();
     const uid = userId(req);
+    enforceRate('listen_track', uid, [{max: 4, windowMs: 86_400_000}], 'Daily limit of custom mixes (4) reached. Come back tomorrow.');
+    const active = await database.collection<ListenTrackDoc>('listen_tracks').countDocuments({userId: uid, status: {$in: ['pending', 'rendering']}});
+    if (active >= 2) {
+        throw Object.assign(new Error('A mix is already being rendered — please wait for it to finish.'), {statusCode: 429});
+    }
     const user = await loadUser(database, uid);
     const {learningLanguages} = settingsOf(user);
     const cardCount = await database.collection('srs_cards').countDocuments({userId: uid, lang: {$in: learningLanguages}});
@@ -2277,6 +2356,9 @@ async function postApiToken(req: FastifyRequest) {
     const body = createTokenBody.parse(req.body ?? {});
     const database = await db();
     const uid = userId(req);
+    if ((await database.collection<ApiTokenDoc>('api_tokens').countDocuments({userId: uid})) >= 20) {
+        throw Object.assign(new Error('Maximum number of API tokens reached (20). Revoke an old token first.'), {statusCode: 400});
+    }
     const {token, doc} = await createApiToken(database, uid, body.name);
     return {
         id: doc._id!.toHexString(),
@@ -2346,7 +2428,7 @@ export function registerV2(server: FastifyInstance) {
     server.post('/v2/exercise/contrast/done', PROTECTED, wrap(postContrastDone));
     server.post('/v2/check', PROTECTED, wrap(postCheck));
     server.post('/v2/exercise/report', PROTECTED, wrap(postReport));
-    server.post('/v2/transcribe', PROTECTED, wrap(postTranscribe));
+    server.post('/v2/transcribe', {...PROTECTED, bodyLimit: 16 * 1048576}, wrap(postTranscribe));
     server.get('/v2/stats', PROTECTED, wrap(getStats));
     server.get('/v2/stats/detail', PROTECTED, wrap(getStatsDetail));
     server.get('/v2/stats/log', PROTECTED, wrap(async (req: FastifyRequest) => statsLog(await db(), userId(req))));

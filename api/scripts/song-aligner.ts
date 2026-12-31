@@ -61,6 +61,8 @@ async function downloadAudio(youtubeId: string, dir: string): Promise<{filePath:
             '-f', 'bestaudio[ext=m4a]/bestaudio',
             '--no-playlist',
             '--no-warnings',
+            '--match-filter', 'duration < 900',
+            '--max-filesize', '30m',
             '-o', outTemplate,
             `https://www.youtube.com/watch?v=${youtubeId}`,
         ],

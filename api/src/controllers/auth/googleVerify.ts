@@ -29,7 +29,7 @@ export const googleVerify = async (req: FastifyRequest<GoogleVerifyRouteGeneric>
 
     const ticket = await client.verifyIdToken({idToken: credential, audience: config.GOOGLE_CLIENT_ID}).catch(() => null);
     const payload = ticket?.getPayload();
-    if (!payload?.email) return reply.unauthorized('Invalid Google credential');
+    if (!payload?.email || payload.email_verified !== true) return reply.unauthorized('Invalid or unverified Google credential');
 
     const users = (await getDb()).collection<UserDoc>('users');
     const now = new Date();

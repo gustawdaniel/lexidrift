@@ -519,10 +519,17 @@ export function episodeRoutes(server: FastifyInstance, PROTECTED: RouteShorthand
         const col = await episodes(db);
         const waiting = await col.findOne({userId: uid, lang, status: {$in: ['pending', 'rendering']}});
         if (waiting) return summary(waiting);
-        if (await col.countDocuments({userId: uid, status: {$ne: 'failed'}, createdAt: {$gte: new Date(Date.now() - 86_400_000)}}) >= EPISODES_PER_DAY) {
+        const since = new Date(Date.now() - 86_400_000);
+        const usage = db.collection<{userId: ObjectId; createdAt: Date}>('episode_usage');
+        const [existingCount, usageCount] = await Promise.all([
+            col.countDocuments({userId: uid, status: {$ne: 'failed'}, createdAt: {$gte: since}}),
+            usage.countDocuments({userId: uid, createdAt: {$gte: since}}),
+        ]);
+        if (Math.max(existingCount, usageCount) >= EPISODES_PER_DAY) {
             throw fail(429, `That was ${EPISODES_PER_DAY} episodes in a day. Come back tomorrow.`);
         }
         const doc = await addEpisode(db, user, lang);
+        await usage.insertOne({userId: uid, createdAt: new Date()});
         trigger();
         return summary(doc);
     }));

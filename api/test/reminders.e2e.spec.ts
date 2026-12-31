@@ -61,14 +61,17 @@ describe('push endpoints and the reminder run', () => {
         const {auth} = await seedUser(db);
         expect((await app.inject({method: 'GET', url: '/v2/push/key', headers: auth})).json().publicKey).toMatch(/^B/);
 
-        const on = await app.inject({method: 'POST', url: '/v2/push/subscribe', headers: auth, payload: {subscription: sub('https://push.example/a'), time: '21:00', tz: -60}});
+        const ep = 'https://fcm.googleapis.com/fcm/send/test-a';
+        const on = await app.inject({method: 'POST', url: '/v2/push/subscribe', headers: auth, payload: {subscription: sub(ep), time: '21:00', tz: -60}});
         expect(on.statusCode).toBe(200);
         expect(on.json().reminder).toMatchObject({enabled: true, time: '21:00', available: true});
         expect(await db.collection('push_subscriptions').countDocuments()).toBe(1);
 
-        expect((await app.inject({method: 'POST', url: '/v2/push/subscribe', headers: auth, payload: {subscription: sub('https://push.example/a'), time: '7pm', tz: -60}})).statusCode).toBe(400);
+        // SSRF protection: arbitrary non-Web-Push host is rejected
+        expect((await app.inject({method: 'POST', url: '/v2/push/subscribe', headers: auth, payload: {subscription: sub('https://push.example/a'), time: '21:00', tz: -60}})).statusCode).toBe(400);
+        expect((await app.inject({method: 'POST', url: '/v2/push/subscribe', headers: auth, payload: {subscription: sub(ep), time: '7pm', tz: -60}})).statusCode).toBe(400);
 
-        const off = await app.inject({method: 'POST', url: '/v2/push/unsubscribe', headers: auth, payload: {endpoint: 'https://push.example/a'}});
+        const off = await app.inject({method: 'POST', url: '/v2/push/unsubscribe', headers: auth, payload: {endpoint: ep}});
         expect(off.json().reminder.enabled).toBe(false);
         expect(await db.collection('push_subscriptions').countDocuments()).toBe(0);
     });

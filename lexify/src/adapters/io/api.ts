@@ -19,7 +19,16 @@ import {checkCorrectness} from "../../core/checkCorrectness";
 import {checkAnswerCorrectness} from "../../core/checkAnswerCorrectness";
 import cors from '@fastify/cors'
 import Fastify from 'fastify'
-import {installGuard, limitsFromEnv} from './guard';
+import {authenticate, installGuard, limitsFromEnv} from './guard';
+
+const VALID_LANGS = new Set(['en', 'de', 'es', 'pl', 'ru']);
+const VALID_STYLES = new Set(['wordup']);
+const cleanWord = (v: unknown): string | null =>
+    typeof v === 'string' && v.trim().length >= 1 && v.trim().length <= 80 ? v.trim() : null;
+const cleanLang = (v: unknown): string | null =>
+    typeof v === 'string' && VALID_LANGS.has(v) ? v : null;
+const cleanStyle = (v: unknown): string | null =>
+    typeof v === 'string' && VALID_STYLES.has(v) ? v : null;
 
 function getMessage(error: any): string {
     if (error instanceof Error) {
@@ -113,17 +122,47 @@ export class ApiAdapter implements InputAdapter {
 
         // Define the /define route with types
         fastify.post('/define', async (req: FastifyRequest<{ Body: DefinitionSelector }>, reply: FastifyReply) => {
-            const response = await this.defineWord(req.body);
+            const b = (req.body ?? {}) as Record<string, unknown>;
+            const word = cleanWord(b.word);
+            const lang = cleanLang(b.lang);
+            const style = cleanStyle(b.style ?? 'wordup');
+            if (!word || !lang || !style) {
+                return reply.status(400).send({success: false, error: 'Invalid word, lang or style'});
+            }
+            const response = await this.defineWord({word, lang, style});
             reply.status(response.success ? 200 : 400).send(response);
         });
 
         fastify.post('/check', async (req: FastifyRequest<{ Body: CheckCorrectnessSelector }>, reply: FastifyReply) => {
-            const response = await this.checkWordCorrectness(req.body);
+            const b = (req.body ?? {}) as Record<string, unknown>;
+            const word = cleanWord(b.word);
+            const lang = cleanLang(b.lang);
+            if (!word || !lang) {
+                return reply.status(400).send({success: false, error: 'Invalid word or lang'});
+            }
+            const response = await this.checkWordCorrectness({word, lang});
             reply.status(response.success ? 200 : 400).send(response);
         });
 
         fastify.post('/check-if-my-answer-was-correct', async (req: FastifyRequest<{ Body: CheckAnswerCorrectnessSelector }>, reply: FastifyReply) => {
-            const response = await this.checkIfMyAnswerWasCorrect(req.body);
+            // Mutuje wspólną kolekcję definitions — wyłącznie dla wywołań serwer→serwer z X-Service-Token
+            const principal = authenticate(req.headers, {
+                jwtSecret: process.env.JWT_SECRET ?? '',
+                serviceToken: process.env.SERVICE_TOKEN || undefined,
+                issuer: 'api.lexidrift.com',
+            }, Math.floor(Date.now() / 1000));
+            if (principal?.kind !== 'service') {
+                return reply.status(403).send({success: false, error: 'Forbidden: service token required'});
+            }
+            const b = (req.body ?? {}) as Record<string, unknown>;
+            const question = cleanWord(b.question);
+            const questionLang = cleanLang(b.questionLang);
+            const answer = cleanWord(b.answer);
+            const answerLang = cleanLang(b.answerLang);
+            if (!question || !questionLang || !answer || !answerLang) {
+                return reply.status(400).send({success: false, error: 'Invalid question/answer payload'});
+            }
+            const response = await this.checkIfMyAnswerWasCorrect({question, questionLang, answer, answerLang});
             reply.status(response.success ? 200 : 400).send(response);
         });
 

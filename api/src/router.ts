@@ -17,7 +17,7 @@ export function router(server: FastifyInstance, _options: FastifyPluginOptions, 
 
     // usługa video (klucz VIDEO_GENERATOR_API_KEY, nie JWT)
     server.get('/video/to-generate', PUBLIC, videoToGenerate);
-    server.put('/video/upload/:id', PUBLIC, videoUpload);
+    server.put('/video/upload/:id', {...PUBLIC, bodyLimit: 100 * 1048576}, videoUpload);
 
     // serwer MCP (Streamable HTTP JSON-RPC 2.0, własna autoryzacja Bearer ld_... lub JWT)
     server.post('/mcp', PUBLIC, mcpPostHandler);

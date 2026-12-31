@@ -342,7 +342,14 @@ export async function mcpPostHandler(req: FastifyRequest, reply: FastifyReply) {
 
     const body = req.body;
     if (Array.isArray(body)) {
-        const responses = (await Promise.all(body.map((item) => handleRpc(db, uid, item as JsonRpcReq)))).filter(Boolean);
+        if (body.length > 10) {
+            return reply.code(400).send({jsonrpc: '2.0', id: null, error: {code: -32600, message: 'Batch limit exceeded (max 10 requests)'}});
+        }
+        const responses: unknown[] = [];
+        for (const item of body) {
+            const r = await handleRpc(db, uid, item as JsonRpcReq);
+            if (r) responses.push(r);
+        }
         if (!responses.length) return reply.code(202).send();
         return reply.code(200).header('Content-Type', 'application/json').send(responses);
     }

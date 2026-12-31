@@ -69,7 +69,7 @@ const jsonLd = {
 ---
 
 <Layout title={title} description={description} path={path}>
-	<script slot="head" type="application/ld+json" set:html={JSON.stringify(jsonLd)} />
+	<script slot="head" type="application/ld+json" set:html={JSON.stringify(jsonLd).replace(/</g, '\\u003c')} />
 	<div class="min-h-screen bg-ld-bg font-sans text-ld-ink antialiased">
 		<SiteHeader />
 
