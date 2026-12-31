@@ -243,14 +243,14 @@ export async function saveAudit(db: Db, e: Entry, r: AuditResult, now = new Date
 }
 
 // Kolejność: nowe definicje, potem słowa, których ktoś się uczy, potem najczęstsze
-export async function nextToAudit(db: Db, now = new Date(), limit = PER_TICK): Promise<Entry[]> {
+export async function nextToAudit(db: Db, now = new Date(), limit = PER_TICK, oldPerDay = OLD_PER_DAY): Promise<Entry[]> {
     const definitions = db.collection<Entry & {audit?: {at: Date}}>('definitions');
     const since = Oid.createFromTime(Math.floor((now.getTime() - NEW_DAYS * DAY) / 1000));
     const due = {style: 'wordup', $or: [{'audit.v': {$ne: AUDIT_VERSION}}, {'audit.at': {$lt: new Date(now.getTime() - AGAIN_DAYS * DAY)}}]} as object;
     const done = await definitions.countDocuments({'audit.at': {$gt: new Date(now.getTime() - DAY)}} as object);
     if (done >= NEW_PER_DAY) return [];
     const fresh = await definitions.find({...due, _id: {$gte: since}}).sort({_id: 1}).limit(limit).toArray();
-    if (fresh.length || done >= OLD_PER_DAY) return fresh;
+    if (fresh.length || done >= oldPerDay) return fresh;
     const learned = await db.collection('srs_cards').distinct('definitionId');
     const inUse = await definitions.find({...due, _id: {$in: learned}}).sort({rank: 1}).limit(limit).toArray();
     return inUse.length ? inUse : definitions.find(due).sort({rank: 1}).limit(limit).toArray();

@@ -2,7 +2,7 @@ import {afterAll, afterEach, beforeEach, describe, expect, it, vi} from 'vitest'
 import {ObjectId, type Db} from 'mongodb';
 import {config} from '../src/config';
 import {closeDb} from '../src/db';
-import {AUDIT_VERSION, auditNext, contradictions, type Content, type Entry, hasOnlyTwin, nextToAudit, OLD_PER_DAY, personMismatch} from '../src/v2/audit';
+import {AUDIT_VERSION, auditNext, contradictions, type Content, type Entry, hasOnlyTwin, nextToAudit, personMismatch} from '../src/v2/audit';
 import {resetDb, testApp} from './helpers';
 
 const five = (es: string, en: string) => ({en, de: `${en} (de)`, es, pl: `${en} (pl)`, ru: 'слово'});
@@ -125,7 +125,7 @@ describe('dictionary audit', () => {
     });
 
     it('order: new entries, then words somebody learns, then the rest; old ones have a daily limit and come back', async () => {
-        const words = async () => (await nextToAudit(db, new Date(), 1)).map((e) => e.word);
+        const words = async () => (await nextToAudit(db, new Date(), 1, 150)).map((e) => e.word);
         const mark = (word: string, at = new Date()) => db.collection('definitions').updateOne({word}, {$set: {audit: {v: AUDIT_VERSION, at, status: 'ok'}}});
         await add('rest', RIGHT, {rank: 1}, 30);
         const learned = await add('learned', RIGHT, {rank: 500}, 30);
@@ -133,12 +133,13 @@ describe('dictionary audit', () => {
         await add('new', RIGHT, {rank: 9000});
         expect(await words()).toEqual(['new']);
         await mark('new');
+        expect(await nextToAudit(db)).toEqual([]); // domyślnie w tle tylko nowe: przegląd starych jest płatny
         expect(await words()).toEqual(['learned']);
         await mark('learned');
         expect(await words()).toEqual(['rest']);
         await mark('rest', new Date(Date.now() - 200 * DAY));
         expect(await words()).toEqual(['rest']);
-        await db.collection('definitions').insertMany(Array.from({length: OLD_PER_DAY}, (_, i) => ({word: `w${i}`, lang: 'es', style: 'wordup', audit: {v: AUDIT_VERSION, at: new Date(), status: 'ok'}})));
+        await db.collection('definitions').insertMany(Array.from({length: 150}, (_, i) => ({word: `w${i}`, lang: 'es', style: 'wordup', audit: {v: AUDIT_VERSION, at: new Date(), status: 'ok'}})));
         expect(await words()).toEqual([]);
         await add('newer', RIGHT);
         expect(await words()).toEqual(['newer']); // nowe mają własny, większy limit
