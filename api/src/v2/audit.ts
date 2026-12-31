@@ -12,7 +12,7 @@ import {chatJson, hasToken, type KnownWord, langName, normalize} from './ai';
 import {findLeaks} from './leak';
 
 export const AUDIT_VERSION = 1; // podnieś po zmianie zasad: cały słownik przejdzie przegląd od nowa
-export const OLD_PER_DAY = 150;
+export const OLD_PER_DAY = 0; // przegląd starych słów wyłączony 2026-12-31: płatny co dzień; w tle tylko nowe definicje
 const NEW_PER_DAY = 300;        // import długiej listy nie może wydać dowolnej kwoty
 const AGAIN_DAYS = 180;
 const NEW_DAYS = 7;
