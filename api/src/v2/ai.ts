@@ -15,7 +15,7 @@ export function langName(code: string): string {
     return LANG_NAMES[code] ?? code;
 }
 
-export async function chatJson<T>(system: string, user: string, opts: { model?: string; temperature?: number | null } = {}): Promise<T> {
+export async function chatJson<T>(system: string, user: string, opts: { model?: string; temperature?: number | null; effort?: 'low' | 'medium' | 'high' } = {}): Promise<T> {
     if (!config.OPENAI_API_KEY) throw new Error('OPENAI_API_KEY is not configured on the API');
     const res = await fetch('https://api.openai.com/v1/chat/completions', {
         method: 'POST',
@@ -24,6 +24,7 @@ export async function chatJson<T>(system: string, user: string, opts: { model?: 
             model: opts.model ?? config.AI_MODEL,
             // null: nowsze modele przyjmują tylko domyślną temperaturę
             ...(opts.temperature === null ? {} : {temperature: opts.temperature ?? 0.7}),
+            ...(opts.effort ? {reasoning_effort: opts.effort} : {}),
             response_format: {type: 'json_object'},
             messages: [{role: 'system', content: system}, {role: 'user', content: user}],
         }),

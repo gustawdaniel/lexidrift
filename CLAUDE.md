@@ -67,9 +67,11 @@ bo `api()` dokłada token konta zalogowanego w tej chwili, a nie tego, które da
 
 `api/src/v2/episodes.ts` + `articles.ts`: świeży artykuł → opowieść w języku nauki na poziomie z modelu słownictwa (`STORY_MODEL`) →
 głos (`TTS_MODEL`) → czas każdego słowa z `whisper-1` dopasowany do tekstu (`alignWords`) → 4 pytania, ocena tylko rozumienia, wynik per język.
+Początkujący (model daje <50% już przy randze 300): zamiast artykułu historyjka ze słów z `srs_cards` + 6 nowych (`writeEasyStory`), pokrycie
+sprawdza kod (`storyFit`), nowe słowa trafiają do `user_queue`, pytania są w języku ojczystym.
 Kolekcja `episodes`, MP3 na S3 w `episodes/`. Oczekiwane odpowiedzi wychodzą z API dopiero po odpowiedzi; liczy się pierwsza próba.
 Ten sam artykuł nie wraca w innym języku (pytania sprawdzałyby pamięć). Codzienny odcinek dostaje tylko ktoś, kto skończył jakiś w ostatnich 7 dniach
-i nie ma nieposłuchanego. Adresy artykułów są cudze: pobieraj je wyłącznie przez `fetchPublic` (blokuje sieć serwera).
+i nie ma nieposłuchanego z ostatnich 3 dni. Adresy artykułów są cudze: pobieraj je wyłącznie przez `fetchPublic` (blokuje sieć serwera).
 Zainteresowań (`interests`) celowo tu nie używamy: służą do żartobliwych zdań i psuły wybór tematów.
 
 ## Pułapki

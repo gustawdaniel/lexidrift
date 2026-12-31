@@ -1,6 +1,6 @@
 import {describe, expect, it} from 'vitest';
 import {isPublicAddress, parseFeed, plainText} from './articles';
-import {alignWords, levelFrom} from './episodes';
+import {alignWords, levelFrom, storyFit, storyLength} from './episodes';
 
 const heard = (s: string) => s.split(' ').map((word, i) => ({word, start: i, end: i + 0.8}));
 
@@ -26,7 +26,7 @@ describe('alignWords', () => {
 
 it('level is the last place on the frequency list where half of the words are known', () => {
     expect(levelFrom([{rank: 300, mean: 0.9}, {rank: 1000, mean: 0.6}, {rank: 3000, mean: 0.2}])).toBe(1000);
-    expect(levelFrom([{rank: 300, mean: 0.1}])).toBe(300);
+    expect(levelFrom([{rank: 300, mean: 0.1}])).toBe(0);
 });
 
 it('links from feeds cannot point into the server network', () => {
@@ -46,4 +46,13 @@ it('keeps the article and drops the page around it', () => {
     const page = `<body><nav>menu</nav><article><p>${'Word '.repeat(200)}</p><script>x()</script></article><footer>end</footer></body>`;
     expect(plainText(page)).toMatch(/^Word/);
     expect(plainText(page)).not.toMatch(/menu|x\(\)|end|</);
+});
+
+it('a beginner story is measured against the words the learner knows', () => {
+    const forms = {geht: {lemma: 'gehen'}, hunde: {lemma: 'Hund'}, hotel: {easy: true}, langsam: {lemma: 'langsam'}};
+    const fit = storyFit(['Er geht ins Hotel.', 'Hunde! Hund geht langsam.'], forms, new Set(['er', 'gehen']), ['Hund', 'Haus']);
+    expect(fit.strange).toEqual(['ins', 'langsam']);
+    expect(fit.rare).toEqual(['Haus']);
+    expect(fit.coverage).toBeCloseTo(6 / 8);
+    expect([85, 300, 5000].map(storyLength)).toEqual([97, 140, 170]);
 });

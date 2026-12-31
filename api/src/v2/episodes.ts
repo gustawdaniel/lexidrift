@@ -12,7 +12,7 @@ import {chatJson, langName} from './ai';
 import {type Article, fetchPublic, freshArticles, plainText} from './articles';
 import {lexifyDefine} from './define';
 import type {QueueDoc, QueueLang} from './readest';
-import type {CardDoc} from './srs';
+import {type CardDoc, retrievability} from './srs';
 import {posterior, summarize} from './vocab';
 import {vocabEvidence} from './routes';
 
@@ -37,6 +37,8 @@ export interface EpisodeDoc {
     title: string;
     source: {name: string; title: string; url: string} | null;
     level: number;
+    // odcinek dla początkującego: słowa do poznania przed słuchaniem, pytania w języku ojczystym
+    newWords?: {word: string; translation: string}[];
     sentences: {text: string; translation: string}[];
     words: EpisodeWord[];
     questions: EpisodeQuestion[];
@@ -125,9 +127,9 @@ export function alignWords(sentences: string[], heard: {word: string; start: num
 
 const LEVEL_RANKS = [300, 600, 1000, 1500, 2000, 3000, 4000, 6000, 8000, 12000];
 
-// Do którego miejsca listy częstości użytkownik zna co najmniej połowę słów
+// Do którego miejsca listy częstości użytkownik zna co najmniej połowę słów; 0 = początkujący
 export function levelFrom(curve: {rank: number; mean: number}[]): number {
-    return curve.reduce((rank, c) => (c.mean >= 0.5 ? c.rank : rank), LEVEL_RANKS[0]);
+    return curve.reduce((rank, c) => (c.mean >= 0.5 ? c.rank : rank), 0);
 }
 
 export function levelGuide(level: number): string {
@@ -189,6 +191,121 @@ ${body}`;
     }
 }
 
+// ---------------- Odcinek dla początkującego ----------------
+// Poniżej ~300 słów żaden artykuł nie będzie zrozumiały, więc tekst budujemy ze słów użytkownika i kilku nowych.
+
+const NEW_WORDS = 6;
+const ENOUGH = 0.8; // tyle słów w tekście ma być znanych, nowych z listy albo oczywistych
+
+export const storyLength = (known: number) => Math.min(170, 80 + Math.round(known / 5));
+
+export type Forms = Record<string, {lemma?: string; easy?: boolean}>;
+const form = (w: string) => w.toLowerCase().replace(/^[^\p{L}\p{N}]+|[^\p{L}\p{N}]+$/gu, '');
+
+// Jaka część tekstu jest dla użytkownika czytelna, czego nie zna i których nowych słów użyto za rzadko
+export function storyFit(sentences: string[], forms: Forms, known: Set<string>, fresh: string[]) {
+    const words = sentences.flatMap((s) => s.split(/\s+/)).map(form).filter(Boolean);
+    const freshSet = new Set(fresh.map((w) => w.toLowerCase()));
+    const strange = new Set<string>();
+    const uses = new Map<string, number>();
+    let fine = 0;
+    for (const w of words) {
+        const lemma = (forms[w]?.lemma ?? w).toLowerCase();
+        const isNew = freshSet.has(lemma) ? lemma : freshSet.has(w) ? w : null;
+        if (isNew) uses.set(isNew, (uses.get(isNew) ?? 0) + 1);
+        if (isNew || known.has(w) || known.has(lemma) || forms[w]?.easy) fine++;
+        else strange.add(lemma);
+    }
+    return {coverage: words.length ? fine / words.length : 0, strange: [...strange], rare: fresh.filter((w) => (uses.get(w.toLowerCase()) ?? 0) < 2)};
+}
+
+const easySchema = z.object({
+    title: text,
+    newWords: z.array(z.object({word: text, translation: text})).min(3).max(NEW_WORDS + 2),
+    sentences: z.array(z.object({text, translation: text})).min(6).max(35),
+    questions: z.array(z.object({question: text, expected: text})).min(3),
+});
+type EasyScript = z.infer<typeof easySchema>;
+
+async function wordsFor(db: Db, uid: ObjectId, lang: QueueLang) {
+    const now = new Date();
+    const cards = await db.collection<CardDoc>('srs_cards').find({userId: uid, lang}).toArray();
+    const known = cards.filter((c) => c.state !== 0 && retrievability(c, now) >= 0.7);
+    const mine = new Set(cards.map((c) => c.word.toLowerCase()));
+    const queued = await db.collection<QueueDoc>('user_queue').find({userId: uid, lang, status: 'pending'}).sort({addedAt: 1}).limit(15).toArray();
+    const common = await db.collection<{word: string; rank: number}>('words').find({lang}).sort({rank: 1}).limit(cards.length + 150).toArray();
+    const candidates = [...new Set([...cards.filter((c) => !known.includes(c)), ...queued, ...common.filter((w) => !mine.has(w.word.toLowerCase()))].map((w) => w.word))].slice(0, 60);
+    const hard = known.filter((c) => (c.lapses ?? 0) >= 3).sort((a, b) => (b.lapses ?? 0) - (a.lapses ?? 0)).slice(0, 12).map((c) => c.word);
+    return {known: known.map((c) => c.word), candidates, hard};
+}
+
+// Małe słownictwo kusi model do łamania gramatyki („Ich sagen”), a uczeń by się tego nauczył: osobny redaktor poprawia albo odrzuca
+async function proofread(lang: QueueLang, nativeLang: QueueLang, script: EasyScript): Promise<EasyScript | null> {
+    const L = langName(lang);
+    const res = await chatJson<{good?: boolean; sentences?: unknown}>(`You are a strict native ${L} editor of graded readers. Reply with JSON only.`,
+        `Check this beginner story sentence by sentence: conjugation, cases, gender, articles, plural, word order, spelling, natural phrasing, and that the ${langName(nativeLang)} translation says exactly the same.
+Correct every mistake with the smallest change and keep the vocabulary as simple as it is. Keep the number and order of sentences.
+"good": false if, after your corrections, the story still sounds unnatural to a native speaker or its events do not follow from each other.
+Return JSON: {"good": true, "sentences": [{"text": "", "translation": ""}]}
+${JSON.stringify({title: script.title, sentences: script.sentences, questions: script.questions})}`, {model: config.STORY_MODEL, temperature: null, effort: 'medium'});
+    const fixed = easySchema.shape.sentences.safeParse(res.sentences);
+    return res.good === true && fixed.success && fixed.data.length === script.sentences.length ? {...script, sentences: fixed.data} : null;
+}
+
+async function writeEasyStory(lang: QueueLang, nativeLang: QueueLang, w: Awaited<ReturnType<typeof wordsFor>>, earlier: string[]): Promise<EasyScript> {
+    const L = langName(lang);
+    const N = langName(nativeLang);
+    const length = storyLength(w.known.length);
+    const known = new Set(w.known.map((x) => x.toLowerCase()));
+    let best: {script: EasyScript; coverage: number} | null = null;
+    let notes = '';
+    for (let attempt = 0; attempt < 3; attempt++) {
+        const parsed = easySchema.safeParse(await chatJson('You write tiny listening stories for beginners. Reply with JSON only.', `Write a very simple spoken story in ${L} for an adult beginner whose language is ${N}. About ${length} words.
+- Correct, natural ${L} comes first: conjugate and decline every word, keep the word order, articles and spelling of ${L}, as in a good graded reader. Never leave a verb in the infinitive, a noun without its article or a foreign spelling just to stay within the lists.
+- The beginner knows these ${L} words; use any inflected form of them: ${w.known.join(', ')}.
+- Choose ${NEW_WORDS} new words from this list, useful in daily life and good together in one story: ${w.candidates.join(', ')}. Use each of them at least three times, in different sentences.
+- Apart from those you may use names, small numbers, international words in their real ${L} spelling, and at most eight other very basic words when a sentence needs them. At least four of five words should come from the lists.${w.hard.length ? `
+- These known words are hard for this learner, use some of them if they fit: ${w.hard.join(', ')}.` : ''}
+- One small everyday scene with one or two people, who want something concrete; then a small misunderstanding or surprise; then an ending that follows from it and makes the listener smile. Each sentence must follow from the previous one: the listener should always know who does what and why. For adults, not childish, no filler repetition. Sentences of 3 to 9 words, mostly present tense.
+- Different from these earlier stories: ${JSON.stringify(earlier.slice(0, 15))}.
+- "newWords": the new words in dictionary form, exactly as in the list, with a short ${N} translation that fits the story.
+- "sentences": every sentence with a natural ${N} translation. "questions": 3 questions in ${N} about what happens and why, not yes/no; "expected": short answer in ${N}.
+Return JSON: {"title": "", "newWords": [{"word": "", "translation": ""}], "sentences": [{"text": "", "translation": ""}], "questions": [{"question": "", "expected": ""}]}${notes}`, {model: config.STORY_MODEL, temperature: null, effort: 'medium'}));
+        if (!parsed.success) continue;
+        const script = await proofread(lang, nativeLang, {...parsed.data, questions: parsed.data.questions.slice(0, 3)});
+        if (!script) {
+            notes = '\n\nYour previous version was rejected by a native editor: unnatural language or a story that makes no sense. Write a new one.';
+            continue;
+        }
+        const lines = script.sentences.map((s) => s.text);
+        const uniq = [...new Set(lines.flatMap((s) => s.split(/\s+/)).map(form).filter(Boolean))];
+        const {forms} = await chatJson<{forms?: Forms}>('You are a precise linguist. Reply with JSON only.',
+            `${L} text: ${lines.join(' ')}
+For every word form below give its dictionary form as used in the text ("lemma", lowercase, no article) and "easy": true only for names, numbers and words that a ${N} speaker who does not know ${L} understands at once.
+Return JSON: {"forms": {"form": {"lemma": "", "easy": false}}}
+${JSON.stringify(uniq)}`, {model: config.STORY_MODEL, temperature: null});
+        const fit = storyFit(lines, forms ?? {}, known, script.newWords.map((x) => x.word));
+        if (!best || fit.coverage > best.coverage) best = {script, coverage: fit.coverage};
+        if (fit.coverage >= ENOUGH && fit.rare.length <= 1) break;
+        notes = `\n\nYour previous version was: ${JSON.stringify(lines)}\nFix it. Words the beginner does not know: ${fit.strange.join(', ') || 'none'}.${fit.rare.length ? ` New words used fewer than two times: ${fit.rare.join(', ')}.` : ''}`;
+    }
+    if (!best || best.coverage < 0.75) throw new Error('No story simple enough came out');
+    return best.script;
+}
+
+// Nowe słowa z odcinka od razu czekają w kolejce nauki
+async function queueWords(db: Db, job: EpisodeDoc, title: string, script: EasyScript): Promise<void> {
+    const now = new Date();
+    for (const {word} of script.newWords) {
+        const key = {userId: job.userId, lang: job.lang, word};
+        if (await db.collection('srs_cards').findOne(key, {projection: {_id: 1}})) continue;
+        const sentence = script.sentences.find((s) => s.text.toLowerCase().includes(word.toLowerCase()))?.text;
+        await db.collection<QueueDoc>('user_queue').updateOne(key, {
+            $setOnInsert: {...key, addedAt: now, status: 'pending', source: 'episode', sourceId: job._id!.toHexString(), bookTitle: title, updatedAt: now, ...(sentence ? {contextSentence: sentence} : {})},
+        }, {upsert: true});
+    }
+}
+
 async function openai(path: string, body: FormData | object): Promise<Response> {
     const isForm = body instanceof FormData;
     const res = await fetch(`https://api.openai.com/v1/audio/${path}`, {
@@ -206,7 +323,7 @@ const ACCENT: Partial<Record<QueueLang, string>> = {es: 'Spanish from Spain', en
 async function speak(lang: QueueLang, level: number, script: string): Promise<Buffer> {
     const res = await openai('speech', {
         model: config.TTS_MODEL, voice: 'marin', input: script, response_format: 'mp3',
-        instructions: `Speak ${ACCENT[lang] ?? `standard ${langName(lang)}`} as a native radio host telling a story to one listener: warm, clear, precise word stress, ${level <= 2000 ? 'a slow, calm pace' : 'a calm natural pace'}, a short pause after each sentence.`,
+        instructions: `Speak ${ACCENT[lang] ?? `standard ${langName(lang)}`} as a native radio host telling a story to one listener: warm, clear, precise word stress, ${level < 300 ? 'very slowly for a beginner, every word separate and clear' : level <= 2000 ? 'a slow, calm pace' : 'a calm natural pace'}, a short pause after each sentence.`,
     });
     return Buffer.from(await res.arrayBuffer());
 }
@@ -229,11 +346,22 @@ export async function makeEpisode(db: Db, job: EpisodeDoc): Promise<void> {
         if (!user) throw new Error('User not found');
         await step('Looking for a story');
         const used = new Set((await col.find({userId: job.userId, source: {$ne: null}}, {projection: {'source.url': 1}}).toArray()).map((e) => e.source!.url));
-        const [articles, level] = await Promise.all([freshArticles(used), levelOf(db, job.userId, job.lang)]);
-        if (!articles.length) throw new Error('No fresh stories right now');
-        const {article, text: body} = await pickArticle(articles);
-        await step('Writing the story');
-        const script = await writeScript(job.lang, job.nativeLang, level, article, body);
+        const level = await levelOf(db, job.userId, job.lang);
+        let script: Script;
+        let easy: EasyScript | null = null;
+        let source: EpisodeDoc['source'] = null;
+        if (level < LEVEL_RANKS[0]) {
+            await step('Writing a story from your words');
+            const earlier = await col.find({userId: job.userId, lang: job.lang, status: 'ready'}, {projection: {title: 1}}).sort({createdAt: -1}).limit(15).toArray();
+            script = easy = await writeEasyStory(job.lang, job.nativeLang, await wordsFor(db, job.userId, job.lang), earlier.map((e) => e.title));
+        } else {
+            const articles = await freshArticles(used);
+            if (!articles.length) throw new Error('No fresh stories right now');
+            const {article, text: body} = await pickArticle(articles);
+            source = {name: article.source, title: article.title, url: article.url};
+            await step('Writing the story');
+            script = await writeScript(job.lang, job.nativeLang, level, article, body);
+        }
         await step('Recording');
         const lines = script.sentences.map((s) => s.text);
         const mp3 = await speak(job.lang, level, lines.join('\n'));
@@ -244,9 +372,10 @@ export async function makeEpisode(db: Db, job: EpisodeDoc): Promise<void> {
         if (matched < 0.75) throw new Error(`The recording does not match the text (${Math.round(matched * 100)}%)`);
         const s3Key = `episodes/${job.userId.toHexString()}/${job._id!.toHexString()}.mp3`;
         const {location} = await new S3Adapter().set(s3Key, mp3);
+        if (easy) await queueWords(db, job, script.title, easy);
         await col.updateOne({_id: job._id}, {$set: {
-            status: 'ready', step: '', error: null, level, title: script.title, source: {name: article.source, title: article.title, url: article.url},
-            sentences: script.sentences, questions: script.questions, words, durationSec: heard.duration, audioUrl: location, s3Key, updatedAt: new Date(),
+            status: 'ready', step: '', error: null, level, title: script.title, source,
+            ...(easy ? {newWords: easy.newWords} : {}), sentences: script.sentences, questions: script.questions, words, durationSec: heard.duration, audioUrl: location, s3Key, updatedAt: new Date(),
         }});
     } catch (err) {
         console.error('[episodes] failed:', err);
@@ -293,7 +422,7 @@ export async function addEpisode(db: Db, user: EpisodeUser, lang: QueueLang): Pr
     return {...doc, _id: insertedId};
 }
 
-// Codzienny odcinek tylko dla tych, którzy z nich korzystają: ostatnio skończyli jakiś i nie czeka na nich żaden inny.
+// Codzienny odcinek tylko dla tych, którzy z nich korzystają: ostatnio skończyli jakiś i nie czeka na nich inny z ostatnich 3 dni.
 // Język po kolei: ten, w którym odcinek był najdawniej.
 export async function scheduleDailyEpisodes(db: Db, now = new Date()): Promise<number> {
     const col = await episodes(db);
@@ -305,7 +434,7 @@ export async function scheduleDailyEpisodes(db: Db, now = new Date()): Promise<n
         const local = new Date(now.getTime() - (user.reminder?.tz ?? 0) * 60_000);
         if (local.getUTCHours() < 4) continue;
         const midnight = new Date(now.getTime() - (local.getTime() % 86_400_000));
-        if (await col.findOne({userId: uid, $or: [{createdAt: {$gte: midnight}}, {status: {$in: ['pending', 'rendering']}}, {status: 'ready', result: null}]}, {projection: {_id: 1}})) continue;
+        if (await col.findOne({userId: uid, $or: [{createdAt: {$gte: midnight}}, {status: {$in: ['pending', 'rendering']}}, {status: 'ready', result: null, createdAt: {$gte: new Date(now.getTime() - 3 * 86_400_000)}}]}, {projection: {_id: 1}})) continue;
         const last = new Map((await col.aggregate<{_id: QueueLang; at: Date}>([{$match: {userId: uid}}, {$group: {_id: '$lang', at: {$max: '$createdAt'}}}]).toArray()).map((r) => [r._id, r.at.getTime()]));
         const lang = [...learningOf(user)].sort((a, b) => (last.get(a) ?? 0) - (last.get(b) ?? 0))[0];
         await addEpisode(db, user, lang);
@@ -332,7 +461,7 @@ const summary = (e: EpisodeDoc) => ({
 
 // Oczekiwanych odpowiedzi nie wysyłamy, dopóki użytkownik nie odpowie
 export const publicEpisode = (e: EpisodeDoc) => ({
-    ...summary(e), nativeLang: e.nativeLang, source: e.source, audioUrl: e.audioUrl, sentences: e.sentences, words: e.words, lookups: e.lookups,
+    ...summary(e), nativeLang: e.nativeLang, source: e.source, audioUrl: e.audioUrl, sentences: e.sentences, words: e.words, lookups: e.lookups, newWords: e.newWords ?? [],
     questions: e.questions.map((q) => q.question),
     result: e.result ? {score: e.result.score, answers: e.result.answers.map((a, i) => ({...a, expected: e.questions[i].expected}))} : null,
 });

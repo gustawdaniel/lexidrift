@@ -6,6 +6,7 @@
 	import { LANG_NAME, type Lang } from '#lib/langs.js';
 	import LangBadge from '#lib/ui/LangBadge.svelte';
 	import Mic from '#lib/ui/Mic.svelte';
+	import Speak from '#lib/ui/Speak.svelte';
 
 	// Odcinek: słuchanie z podświetlaniem słowo po słowie → pytania z pamięci (tekst schowany) → ocena i tekst z powrotem.
 	const RATES = [0.7, 0.85, 1, 1.15] as const;
@@ -30,6 +31,8 @@
 	const langs = $derived((session.me?.learningLanguages ?? []) as Lang[]);
 	const waiting = $derived(list.some((e) => e.status === 'pending' || e.status === 'rendering'));
 	const current = $derived(open ? wordAt(open.words, position) : -1);
+	// odcinki dla początkujących mają pytania w języku ojczystym
+	const qLang = $derived(open?.newWords.length ? open.nativeLang : open?.lang);
 	const lines = $derived.by(() => {
 		if (!open) return [];
 		const out = open.sentences.map((s) => ({ translation: s.translation, words: [] as { text: string; index: number }[] }));
@@ -204,10 +207,10 @@
 				<p class="text-muted">Answer from memory, in {LANG_NAME[open.lang]} or {LANG_NAME[open.nativeLang]}. Only understanding counts, not mistakes in the language.</p>
 				{#each open.questions as question, i (i)}
 					<div>
-						<label class="mb-2 block font-medium" for="answer-{i}" lang={open.lang}>{i + 1}. {question}</label>
+						<label class="mb-2 block font-medium" for="answer-{i}" lang={qLang}>{i + 1}. {question}</label>
 						<div class="flex items-start gap-2">
 							<textarea id="answer-{i}" class="field min-h-20 flex-1" rows="2" maxlength="1000" bind:value={answers[i]} disabled={grading}></textarea>
-							<Mic lang={open.lang} disabled={grading} onresult={(t) => (answers[i] = `${answers[i]} ${t}`.trim())} />
+							<Mic lang={qLang ?? open.lang} disabled={grading} onresult={(t) => (answers[i] = `${answers[i]} ${t}`.trim())} />
 						</div>
 					</div>
 				{/each}
@@ -223,13 +226,29 @@
 					<ol class="mt-4 space-y-5">
 						{#each open.result.answers as a, i (i)}
 							<li>
-								<p class="font-medium" lang={open.lang}>{i + 1}. {open.questions[i]}</p>
+								<p class="font-medium" lang={qLang}>{i + 1}. {open.questions[i]}</p>
 								<p class="mt-1 text-muted">{a.answer || 'No answer'}</p>
 								<p class="mt-2"><span class="mr-2 rounded px-2 py-0.5 text-sm font-medium {GRADE[a.points].style}">{GRADE[a.points].label}</span>{a.feedback}</p>
-								{#if a.points < 2}<p class="mt-1 text-sm" lang={open.lang}><span class="text-muted">Expected:</span> {a.expected}</p>{/if}
+								{#if a.points < 2}<p class="mt-1 text-sm" lang={qLang}><span class="text-muted">Expected:</span> {a.expected}</p>{/if}
 							</li>
 						{/each}
 					</ol>
+				</section>
+			{/if}
+
+			{#if open.newWords.length && !open.result}
+				<section class="rounded-2xl border border-line bg-panel p-5">
+					<h3 class="font-semibold">New words in this story</h3>
+					<dl class="mt-3 grid gap-x-8 gap-y-2 sm:grid-cols-2">
+						{#each open.newWords as w (w.word)}
+							<div class="flex items-center gap-2">
+								<Speak lang={open.lang} text={w.word} />
+								<dt class="font-medium" lang={open.lang}>{w.word}</dt>
+								<dd class="text-muted" lang={open.nativeLang}>{w.translation}</dd>
+							</div>
+						{/each}
+					</dl>
+					<p class="mt-3 text-sm text-muted">They also wait for you in Learn.</p>
 				</section>
 			{/if}
 
@@ -320,7 +339,7 @@
 		{#if loading}
 			<div class="h-40 animate-pulse rounded-2xl border border-line bg-panel"></div>
 		{:else if !list.length}
-			<p class="text-muted">No episodes yet. Pick a language above: a two-minute story is ready in about a minute. After your first finished episode, a new one waits for you each day, in the next language.</p>
+			<p class="text-muted">No episodes yet. Pick a language above: a short story made for your level is ready in a few minutes. After your first finished episode, a new one waits for you each day, in the next language.</p>
 		{:else}
 			<ul class="divide-y divide-line rounded-2xl border border-line bg-panel">
 				{#each list as e (e.id)}

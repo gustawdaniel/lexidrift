@@ -211,6 +211,7 @@ export interface Episode extends EpisodeSummary {
 	sentences: { text: string; translation: string }[];
 	words: { text: string; start: number; end: number; sentence: number }[];
 	lookups: Record<string, EpisodeLookup>;
+	newWords: { word: string; translation: string }[];
 	questions: string[];
 	result: { score: number; answers: { answer: string; points: 0 | 1 | 2; feedback: string; expected: string }[] } | null;
 }
