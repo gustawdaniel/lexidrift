@@ -286,6 +286,11 @@ export interface WordMistakes {
 	total: number;
 }
 
+export interface RelatedWords {
+	similar: { word: string; meaning: string; difference: string; example: string; translation: string; learning: boolean }[]; // learning = jest już w kartach ucznia
+	opposite: { word: string; meaning: string; learning: boolean }[];
+}
+
 export interface WordMemoryHistory {
 	points: { at: string; ok: boolean; days: number }[]; // po każdej zaplanowanej powtórce, od najstarszej
 	answers: number;

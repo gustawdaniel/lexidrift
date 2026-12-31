@@ -31,6 +31,7 @@ import {lexifyDefine} from './define';
 import {DEFAULT_MAX_REVIEWS, reviewLoad} from './load';
 import {isProperName} from './names';
 import {type CaseWord, isCaseDuplicate} from './case-duplicates';
+import {ensureRelatedIndexes, relatedWords} from './related';
 import {deleteNote, ensureNoteIndexes, getNote, mistakesQuery, noteBody, noteDeleteQuery, notesFor, putNote, withNotes, memoryHistory, wrongAnswers} from './notes';
 import {chooseWords, FIRST_REVIEW, PROBE, pKnow, posterior, summarize, type Evidence, type Posterior} from './vocab';
 import {type Chunk, type ContrastLesson, cutGap, generateContrast, validGap, generateChunks, generateCloze, assessWriting, judgeAnswer, verifyGapped, judgeMeaning, normalize, quickMatch, transcribe} from './ai';
@@ -93,6 +94,7 @@ async function db(): Promise<Db> {
         await database.collection('writings').createIndex({userId: 1, createdAt: -1});
         await database.collection('writings').createIndex({userId: 1, clientId: 1}, {unique: true});
         await ensureNoteIndexes(database);
+        await ensureRelatedIndexes(database);
         await ensureQueueIndexes(database);
         await ensureSongIndexes(database);
         await ensureListenIndexes(database);
@@ -1542,6 +1544,24 @@ function noteReply(reply: FastifyReply, saved: Awaited<ReturnType<typeof putNote
     return {error: 'The note was changed on another device', note: saved.note};
 }
 
+// Słowa bliskie i przeciwne; `learning` = uczeń ma już to słowo w kartach
+async function getRelated(req: FastifyRequest) {
+    const id = definitionIdOf(req);
+    const database = await db();
+    const uid = userId(req);
+    const [user, def] = await Promise.all([loadUser(database, uid), database.collection<DefinitionDoc>('definitions').findOne({_id: id})]);
+    if (!def) throw Object.assign(new Error('Definition not found'), {statusCode: 404});
+    const {explainVia, nativeLanguage} = settingsOf(user);
+    const nativeLang = explainVia[def.lang] ?? nativeLanguage;
+    const meaning = [def.translation?.[nativeLang], def.definition?.[nativeLang]].filter(Boolean).join('; ') || def.word;
+    const {similar, opposite} = await relatedWords(database, {definitionId: id, word: def.word, lang: def.lang, nativeLang, meaning});
+    // "der Reichtum" w opisie to karta "Reichtum"
+    const bare = (w: string) => (def.lang === 'de' ? w.replace(/^(der|die|das) /, '') : w);
+    const mine = new Set(await database.collection('srs_cards').distinct('word', {userId: uid, lang: def.lang, word: {$in: [...similar, ...opposite].map((w) => bare(w.word))}}));
+    const mark = <T extends {word: string}>(w: T) => ({...w, learning: mine.has(bare(w.word))});
+    return {similar: similar.map(mark), opposite: opposite.map(mark)};
+}
+
 async function getWordMemory(req: FastifyRequest) {
     return memoryHistory(await db(), userId(req), definitionIdOf(req));
 }
@@ -2312,6 +2332,7 @@ export function registerV2(server: FastifyInstance) {
     server.put('/v2/words/:definitionId/note', PROTECTED, wrap(putWordNote));
     server.delete('/v2/words/:definitionId/note', PROTECTED, wrap(deleteWordNote));
     server.get('/v2/words/:definitionId/mistakes', PROTECTED, wrap(getWordMistakes));
+    server.get('/v2/words/:definitionId/related', PROTECTED, wrap(getRelated));
     server.get('/v2/words/:definitionId/memory', PROTECTED, wrap(getWordMemory));
     server.post('/v2/review', PROTECTED, wrap(postReview));
     server.post('/v2/exercise/cloze', PROTECTED, wrap(postCloze));

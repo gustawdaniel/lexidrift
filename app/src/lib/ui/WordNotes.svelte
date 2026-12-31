@@ -3,6 +3,7 @@
 	import { api, errorMessage, type WordMistakes } from '../state/api';
 	import { learn, type Entry } from '../state/learn.svelte';
 	import WordMemory from './WordMemory.svelte';
+	import RelatedWords from './RelatedWords.svelte';
 	import WordProgress from './WordProgress.svelte';
 
 	// Notatka i wcześniejsze pomyłki pod kartą, tylko po odpowiedzi. Po błędzie pomyłki ładują się same, inaczej na życzenie.
@@ -43,4 +44,5 @@
 	onresolve={(keep) => learn.resolveNote(own, keep)}
 	onshowmistakes={() => void loadMistakes()}
 />
+<RelatedWords {id} lang={own.item.lang} />
 <WordProgress {id} lang={own.item.lang} rank={own.item.definition.rank} />
