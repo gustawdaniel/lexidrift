@@ -34,6 +34,7 @@
 		yLabel,
 		ref,
 		band = true,
+		endNames = true, // nazwy serii przy końcach linii (na szerokim ekranie)
 		height = 220,
 		empty = 'not enough data yet'
 	}: {
@@ -50,6 +51,7 @@
 		yLabel?: string;
 		ref?: { type: 'diagonal' } | { type: 'y'; value: number; label?: string };
 		band?: boolean;
+		endNames?: boolean;
 		height?: number;
 		empty?: string;
 	} = $props();
@@ -61,7 +63,7 @@
 	const all = $derived(visible.flatMap((s) => s.points));
 	const lines = $derived(kind !== 'points');
 	// Na wąskich ekranach nie zabieramy 70px po prawej — legenda nad wykresem wystarczy
-	const directLabels = $derived(width >= 480 && lines && visible.length >= 1 && visible.length <= 4 && kind !== 'step');
+	const directLabels = $derived(endNames && width >= 480 && lines && visible.length >= 1 && visible.length <= 4 && kind !== 'step');
 
 	const M = $derived({ l: width < 400 ? 38 : 46, r: directLabels ? 70 : 12, t: 10, b: xLabel ? 36 : 24 });
 	const W = $derived(Math.max(120, width - M.l - M.r));

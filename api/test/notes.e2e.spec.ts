@@ -123,3 +123,20 @@ describe('past mistakes', () => {
         expect((await call(me, 'GET', path('casa', 'mistakes'))).json()).toMatchObject({total: 1, mistakes: [{answer: 'Caza ', expected: 'casa'}]});
     });
 });
+
+describe('memory of a word over time', () => {
+    it('gives my scheduled reviews oldest first and counts every answer', async () => {
+        const row = (user: ObjectId, day: number, extra = {}) => ({
+            userId: user, definitionId: defs.get('libro')!, lang: LANG, word: 'libro', mode: 'produce', event: 'answer', correct: true, committed: true,
+            stabilityAfter: day, reviewedAt: new Date(Date.UTC(2026, 11, day)), ...extra,
+        });
+        await db.collection('srs_reviews').insertMany([
+            row(me.id, 9), row(me.id, 3), row(me.id, 5, {correct: false}),
+            row(me.id, 6, {committed: false}), row(me.id, 7, {event: 'invalid', correct: null}), row(other.id, 8),
+        ]);
+        expect((await call(me, 'GET', path('libro', 'memory'))).json()).toEqual({
+            points: [{at: '2026-12-03T00:00:00.000Z', ok: true, days: 3}, {at: '2026-12-05T00:00:00.000Z', ok: false, days: 5}, {at: '2026-12-09T00:00:00.000Z', ok: true, days: 9}],
+            answers: 4, correct: 3,
+        });
+    });
+});

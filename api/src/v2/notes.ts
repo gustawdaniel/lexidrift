@@ -95,3 +95,15 @@ export async function wrongAnswers(db: Db, userId: ObjectId, definitionId: Objec
     ]);
     return {mistakes: rows.map((r) => ({answer: r.answer, expected: r.expected ?? null, mode: r.mode, at: r.reviewedAt.toISOString()})), total};
 }
+
+// Jak słowo trzymało się w pamięci: stabilność FSRS (po ilu dniach szansa przypomnienia spada do 90%) po każdej zapisanej powtórce, od najstarszej
+export async function memoryHistory(db: Db, userId: ObjectId, definitionId: ObjectId, limit = 300) {
+    const answered = {userId, definitionId, event: 'answer', correct: {$in: [true, false]}};
+    const reviews = db.collection<{correct: boolean; stabilityAfter: number; reviewedAt: Date}>('srs_reviews');
+    const [rows, answers, correct] = await Promise.all([
+        reviews.find({...answered, committed: true, stabilityAfter: {$gt: 0}}, {projection: {correct: 1, stabilityAfter: 1, reviewedAt: 1}}).sort({reviewedAt: -1, _id: -1}).limit(limit).toArray(),
+        reviews.countDocuments(answered),
+        reviews.countDocuments({...answered, correct: true}),
+    ]);
+    return {points: rows.reverse().map((r) => ({at: r.reviewedAt.toISOString(), ok: r.correct, days: r.stabilityAfter})), answers, correct};
+}

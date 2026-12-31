@@ -286,6 +286,12 @@ export interface WordMistakes {
 	total: number;
 }
 
+export interface WordMemoryHistory {
+	points: { at: string; ok: boolean; days: number }[]; // po każdej zaplanowanej powtórce, od najstarszej
+	answers: number;
+	correct: number;
+}
+
 export interface SessionItem {
 	note?: WordNote | null; // nie pokazywać przed odpowiedzią (chyba że jako podpowiedź)
 	kind: 'new' | 'review' | 'practice';

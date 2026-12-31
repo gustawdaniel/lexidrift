@@ -31,7 +31,7 @@ import {lexifyDefine} from './define';
 import {DEFAULT_MAX_REVIEWS, reviewLoad} from './load';
 import {isProperName} from './names';
 import {type CaseWord, isCaseDuplicate} from './case-duplicates';
-import {deleteNote, ensureNoteIndexes, getNote, mistakesQuery, noteBody, noteDeleteQuery, notesFor, putNote, withNotes, wrongAnswers} from './notes';
+import {deleteNote, ensureNoteIndexes, getNote, mistakesQuery, noteBody, noteDeleteQuery, notesFor, putNote, withNotes, memoryHistory, wrongAnswers} from './notes';
 import {chooseWords, FIRST_REVIEW, PROBE, pKnow, posterior, summarize, type Evidence, type Posterior} from './vocab';
 import {type Chunk, type ContrastLesson, cutGap, generateContrast, validGap, generateChunks, generateCloze, assessWriting, judgeAnswer, verifyGapped, judgeMeaning, normalize, quickMatch, transcribe} from './ai';
 import {reportApiError} from '../sentry';
@@ -1535,6 +1535,10 @@ function noteReply(reply: FastifyReply, saved: Awaited<ReturnType<typeof putNote
     return {error: 'The note was changed on another device', note: saved.note};
 }
 
+async function getWordMemory(req: FastifyRequest) {
+    return memoryHistory(await db(), userId(req), definitionIdOf(req));
+}
+
 async function getWordMistakes(req: FastifyRequest) {
     const id = definitionIdOf(req);
     const {limit} = mistakesQuery.parse(req.query);
@@ -2301,6 +2305,7 @@ export function registerV2(server: FastifyInstance) {
     server.put('/v2/words/:definitionId/note', PROTECTED, wrap(putWordNote));
     server.delete('/v2/words/:definitionId/note', PROTECTED, wrap(deleteWordNote));
     server.get('/v2/words/:definitionId/mistakes', PROTECTED, wrap(getWordMistakes));
+    server.get('/v2/words/:definitionId/memory', PROTECTED, wrap(getWordMemory));
     server.post('/v2/review', PROTECTED, wrap(postReview));
     server.post('/v2/exercise/cloze', PROTECTED, wrap(postCloze));
     server.post('/v2/exercise/chunks', PROTECTED, wrap(postChunks));
