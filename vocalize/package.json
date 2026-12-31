@@ -30,6 +30,6 @@
     "@fastify/cors": "^11.4.3",
     "@ilawy/gtts": "npm:@jsr/ilawy__gtts@^1.0.2",
     "@sentry/node": "^11.23.0",
-    "fastify": "^5.12.8"
+    "fastify": "^5.12.10"
   }
 }
