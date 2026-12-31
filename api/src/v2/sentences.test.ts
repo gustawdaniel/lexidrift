@@ -90,4 +90,8 @@ it('a Spanish word that differs only in the accent is another word', () => {
     expect(isTwin('es', 'Si', 'si')).toBe(false);
     expect(isTwin('es', 'quién', 'quien')).toBe(false); // lista frekwencyjna bywa bez akcentów
     expect(isTwin('ru', 'всё', 'все')).toBe(false);
+    expect(isTwin('de', 'Ihr', 'ihr', 'Frau Schneider, ___ Kaffee ist da.')).toBe(true);
+    expect(isTwin('de', 'ihr', 'Ihr', 'Kinder, seid ___ müde?')).toBe(true);
+    expect(isTwin('de', 'Ihr', 'ihr', '___ Bruder ist da.')).toBe(false);
+    expect(isTwin('de', 'Ihr', 'ihr', 'Hallo! ___ seid spät.')).toBe(false);
 });

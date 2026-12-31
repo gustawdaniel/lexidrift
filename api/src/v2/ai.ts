@@ -66,8 +66,12 @@ const addressLine = (lang: string, word: string) => (choosesAddress(lang, word) 
 
 // Hiszpańskie pary różniące się tylko akcentem to osobne słowa: "Sí, quiero ir" nie uczy słowa "si"
 const TWINS = new Set(['si', 'sí', 'tu', 'tú', 'el', 'él', 'mi', 'mí', 'se', 'sé', 'te', 'té', 'de', 'dé', 'mas', 'más', 'que', 'qué', 'como', 'cómo', 'cuando', 'cuándo', 'esta', 'está']);
-export const isTwin = (lang: string, answer: string, word: string) => lang === 'es' && TWINS.has(word.toLowerCase())
-    && answer.toLowerCase() !== word.toLowerCase() && normalize(answer) === normalize(word);
+// Niemieckie "Ihr Kaffee" (Pani) to nie "ihr" (jej); na początku zdania wielka litera nic nie mówi
+export function isTwin(lang: string, answer: string, word: string, gapped = ''): boolean {
+    if (normalize(answer) !== normalize(word)) return false;
+    if (lang === 'es') return TWINS.has(word.toLowerCase()) && answer.toLowerCase() !== word.toLowerCase();
+    return lang === 'de' && ['ihr', 'sie', 'ihnen'].includes(word.toLowerCase()) && answer !== word && !/(^|[.!?:]\s*)[„"»]?___/.test(gapped);
+}
 
 const STRONG = {model: config.STORY_MODEL, temperature: null, effort: 'low'} as const;
 
@@ -80,7 +84,7 @@ export async function generateCloze(word: string, lang: string, nativeLang: stri
             const full = ex.sentence?.replace('___', ex.answer ?? '');
             // formy nieregularne (ser → fue, быть → был): akceptujemy, gdy AI podaje słowo jako formę słownikową
             const lemmaOk = Boolean(ex.lemma) && normalize(ex.lemma!) === normalize(word);
-            if (!validGap(full, ex.sentence, ex.answer, lemmaOk ? ex.answer : word) || isTwin(lang, ex.answer, word)) continue;
+            if (!validGap(full, ex.sentence, ex.answer, lemmaOk ? ex.answer : word) || isTwin(lang, ex.answer, word, ex.sentence)) continue;
             // tłumaczenie z nieprzetłumaczonymi słowami / obcym alfabetem ("Vamos to the park!") — generujemy ponownie
             if ((await findLeaks({source: full!, sourceLang: lang, translation: ex.translation, targetLang: nativeLang, word, known})).length) continue;
             // trudność i powtórki sprawdzamy przed wyborem, żeby odpadła jedna propozycja, a nie całe zadanie
@@ -327,7 +331,7 @@ Return JSON: {"chunks": [...]}.${addressLine(lang, word)}${flavourLines(flavour)
         if (!c.text || !c.translation) return [];
         const aiAnswer = c.answer?.trim();
         const gap = cutGap(c.text, [word, aiAnswer ?? ''].filter(Boolean));
-        if (!gap || isTwin(lang, gap.answer, word)) return [];
+        if (!gap || isTwin(lang, gap.answer, word, gap.gapped)) return [];
         const aiProvidedForm = Boolean(aiAnswer) && aiAnswer!.split(/\s+/).length <= 2 && normalize(gap.answer) === normalize(aiAnswer!);
         const ok = validGap(c.text, gap.gapped, gap.answer, aiProvidedForm ? gap.answer : word);
         return ok ? [{text: c.text, gapped: gap.gapped, answer: gap.answer, translation: c.translation}] : [];
