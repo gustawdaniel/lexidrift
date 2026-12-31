@@ -1,6 +1,7 @@
 import {describe, expect, it} from 'vitest';
 import {ObjectId} from 'mongodb';
 import {orderSentences, ownSentences, tooHard} from './sentences';
+import {isTwin} from './ai';
 import {ladder, type LadderRow, PROMPTS_SINCE} from './ladder';
 
 const DAY = 86_400_000;
@@ -82,4 +83,11 @@ describe('how far a word has come', () => {
         expect(run([row(0, 'recognize', true)]).toUse).toEqual([{lang: 'es', days: 20, done: false}]);
         expect(run([row(0, 'recognize', false)]).toUse).toEqual([]);
     });
+});
+
+it('a Spanish word that differs only in the accent is another word', () => {
+    expect(isTwin('es', 'Sí', 'si')).toBe(true);
+    expect(isTwin('es', 'Si', 'si')).toBe(false);
+    expect(isTwin('es', 'quién', 'quien')).toBe(false); // lista frekwencyjna bywa bez akcentów
+    expect(isTwin('ru', 'всё', 'все')).toBe(false);
 });

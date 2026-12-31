@@ -87,6 +87,9 @@ Return JSON: {"forms": {"en": [], "de": [], "es": [], "pl": [], "ru": []}}.`,
     return personMismatch(e, res.forms ?? {});
 }
 
+// Mocniejszy model od 2026-12-31: gpt-4o uznał za dobre "их" bez "them" i "keine" = "none"
+const STRONG = {model: config.STORY_MODEL, temperature: null, effort: 'low'} as const;
+
 interface Context {siblings: Sibling[]; senses: string[]}
 const about = (e: Entry, {siblings, senses}: Context) => `Word: "${e.word}" (${langName(e.lang)}). Spelling matters, accents included: Spanish "tu" (your) is not "tú" (you), "esta" (this) is not "está" (is); in German capitals count too: "ihnen" (them) is not "Ihnen" (you, formal), "sie" (she, they) is not "Sie" (you, formal).${siblings.length ? `
 The dictionary has separate entries for: ${siblings.map((s) => `"${s.word}" = ${s.en}`).join('; ')}. What belongs to those spellings must not be listed here, even if people often leave the accent out.` : ''}
@@ -105,7 +108,7 @@ ${signs.length ? `Automatic check noticed: ${signs.join(' ')} Decide whether thi
 - an example is ungrammatical, uses the word in a sense not listed, or its translation says something else.
 Not errors: a missing rare sense, style, a better synonym, an example with an inflected form of the same word, a base form instead of an inflected one.
 Return JSON: {"problems": [{"severity": "error"|"minor", "what": "<field and what is false, and the right value>"}]}; an empty list when the entry is right, which is the usual case.`,
-        {model: config.CHECK_MODEL, temperature: 0},
+        STRONG,
     );
     return (res.problems ?? []).filter((p) => p.severity === 'error' && p.what).map((p) => p.what!);
 }
@@ -118,7 +121,7 @@ Entry: ${JSON.stringify(contentOf(e))}
 Errors found: ${problems.map((p) => `- ${p}`).join('\n')}
 Return the whole entry as JSON with the same structure. Correct these errors and whatever depends on them; copy every other field unchanged. Never drop a sense of the old entry that is true for this spelling; add the missing one next to it.
 "translation": the 1 to 3 most frequent senses as short words separated by ", ", most frequent first; in ${langName(e.lang)} give "${e.word}" itself. "definition": the same senses, one short sentence each, in all five languages. "examples": one per sense, each written in all five languages; the ${langName(e.lang)} sentence contains exactly "${e.word}"; "image_prompt" (English) describes a picture of that example.`,
-        {model: config.CHECK_MODEL, temperature: 0},
+        STRONG,
     );
     const parsed = contentSchema.safeParse(raw);
     return parsed.success ? parsed.data : null;

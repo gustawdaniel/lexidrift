@@ -137,6 +137,8 @@
 	const target = $derived(definition.definition[definition.lang] ?? '');
 	// przywołanie: definicja jest pytaniem, więc bez samego słowa w treści (po odpowiedzi pokazujemy pełną)
 	const question = $derived(maskWord(definition.definition[mono ? definition.lang : native] ?? '', definition.word, mono ? definition.lang : native, definition.lang));
+	// samo „has” nie mówi, czy chodzi o tiene, czy ha; przetłumaczony przykład to pokazuje i nie zdradza słowa
+	const context = $derived(!mono && bridge ? (example?.[native] ?? '') : '');
 	const answerLang = $derived<Lang>(mode === 'recognize' && !mono ? via : definition.lang);
 	// tłumaczenie widać od razu w trybie dwujęzycznym, w jednojęzycznym dopiero po 2. podpowiedzi
 	const showTranslation = $derived(!mono || !bridge || hints >= 2);
@@ -170,7 +172,7 @@
 					? (chunk?.gapped ?? '')
 					: mono
 						? question
-						: `${definition.translation[native]} — ${question}`
+						: `${definition.translation[native]} — ${question}${context ? ` (as in: ${context})` : ''}`
 	);
 	// Własna notatka przed odpowiedzią tylko na życzenie. Może zawierać całą odpowiedź, więc kosztuje tyle co obie podpowiedzi.
 	const note = $derived(entry ? learn.noteOf(entry) : null);
@@ -533,6 +535,7 @@
 		{:else}
 			<p class="text-2xl leading-snug font-semibold tracking-tight sm:text-3xl">{definition.translation[native]}</p>
 			<p class="text-muted">{question}</p>
+			{#if context}<p class="text-[15px] text-ink">“{context}”</p>{/if}
 		{/if}
 	{:else if mode === 'cloze' && cloze}
 		<p class="text-2xl leading-snug font-medium">{cloze.sentence}</p>

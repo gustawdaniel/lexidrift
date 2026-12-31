@@ -115,7 +115,7 @@ export async function growSentences(database: Db, p: GrowParams, random = Math.r
         const made = personal ?? await make();
         if (!made) throw new Error(`AI gave only known or too hard sentences for "${p.word}"`);
         await cache.insertOne({
-            definitionId: p.definitionId, nativeLang: p.nativeLang, kind: p.kind, exercise: made.exercise, verified: true, model: personal ? config.CHECK_MODEL : config.AI_MODEL,
+            definitionId: p.definitionId, nativeLang: p.nativeLang, kind: p.kind, exercise: made.exercise, verified: true, model: personal ? config.CHECK_MODEL : config.STORY_MODEL,
             source: personal ? 'interest' : 'everyday', ...(personal ? {userId: p.uid, topic} : {}), requestedBy: p.uid, createdAt: new Date(),
         });
         return made.count;

@@ -1072,7 +1072,7 @@ async function postCloze(req: FastifyRequest) {
     if (next) return {sentence: next.prompt, answer: next.answer, translation: withAddress(definition.lang, nativeLanguage, {...next, sentence: next.prompt}), hint: next.hint, source: next.source, topic: next.topic};
     try {
         const exercise = await generateCloze(definition.word, definition.lang, nativeLanguage, definition.translation[nativeLanguage] ?? definition.definition.en, knownWord(database));
-        await database.collection('ai_exercises').insertOne({definitionId: definition._id, nativeLang: nativeLanguage, kind: 'cloze', exercise, source: 'everyday', verified: true, model: config.AI_MODEL, createdAt: new Date()});
+        await database.collection('ai_exercises').insertOne({definitionId: definition._id, nativeLang: nativeLanguage, kind: 'cloze', exercise, source: 'everyday', verified: true, model: config.STORY_MODEL, createdAt: new Date()});
         return {...exercise, translation: withAddress(definition.lang, nativeLanguage, exercise), source: 'everyday', topic: null};
     } catch (error) {
         // AI niedostępne: zdanie z przykładów definicji, z luką w miejscu słowa
@@ -1098,7 +1098,7 @@ async function postChunks(req: FastifyRequest) {
     try {
         const chunks = await generateChunks(definition.word, definition.lang, nativeLanguage, knownWord(database));
         if (!chunks.length) throw new Error(`AI returned no usable chunks for "${definition.word}" (${definition.lang})`);
-        await database.collection('ai_exercises').insertOne({definitionId: definition._id, nativeLang: nativeLanguage, kind: 'chunks', exercise: {chunks}, source: 'everyday', verified: true, model: config.AI_MODEL, createdAt: new Date()});
+        await database.collection('ai_exercises').insertOne({definitionId: definition._id, nativeLang: nativeLanguage, kind: 'chunks', exercise: {chunks}, source: 'everyday', verified: true, model: config.STORY_MODEL, createdAt: new Date()});
         return {chunks: chunks.map((c) => ({...c, translation: withAddress(definition.lang, nativeLanguage, {...c, sentence: c.gapped}), source: 'everyday', topic: null})), source: 'ai', ordered: true};
     } catch (error) {
         req.log.warn({err: error, word: definition.word, lang: definition.lang}, 'chunks generation failed, trying fallback');

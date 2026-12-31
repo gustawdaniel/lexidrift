@@ -64,6 +64,13 @@ The learner already knows these, so use a clearly different situation: ${avoid.s
 const addressLine = (lang: string, word: string) => (choosesAddress(lang, word) ? `
 "${word}" depends on who is spoken to. Make that obvious from the sentence itself: a friend's first name, a family member or a casual situation for the informal form; a title, a job or a surname (e.g. Spanish "señor", "doctora") for the formal one; a group for the plural.` : '');
 
+// Hiszpańskie pary różniące się tylko akcentem to osobne słowa: "Sí, quiero ir" nie uczy słowa "si"
+const TWINS = new Set(['si', 'sí', 'tu', 'tú', 'el', 'él', 'mi', 'mí', 'se', 'sé', 'te', 'té', 'de', 'dé', 'mas', 'más', 'que', 'qué', 'como', 'cómo', 'cuando', 'cuándo', 'esta', 'está']);
+export const isTwin = (lang: string, answer: string, word: string) => lang === 'es' && TWINS.has(word.toLowerCase())
+    && answer.toLowerCase() !== word.toLowerCase() && normalize(answer) === normalize(word);
+
+const STRONG = {model: config.STORY_MODEL, temperature: null, effort: 'low'} as const;
+
 export async function generateCloze(word: string, lang: string, nativeLang: string, meaning: string, known: KnownWord = nothingKnown, flavour: Flavour = {}): Promise<ClozeExercise> {
     for (let attempt = 0; attempt < 2; attempt++) {
         const options = await generateClozeOnce(word, lang, nativeLang, meaning, flavour);
@@ -73,7 +80,7 @@ export async function generateCloze(word: string, lang: string, nativeLang: stri
             const full = ex.sentence?.replace('___', ex.answer ?? '');
             // formy nieregularne (ser → fue, быть → был): akceptujemy, gdy AI podaje słowo jako formę słownikową
             const lemmaOk = Boolean(ex.lemma) && normalize(ex.lemma!) === normalize(word);
-            if (!validGap(full, ex.sentence, ex.answer, lemmaOk ? ex.answer : word)) continue;
+            if (!validGap(full, ex.sentence, ex.answer, lemmaOk ? ex.answer : word) || isTwin(lang, ex.answer, word)) continue;
             // tłumaczenie z nieprzetłumaczonymi słowami / obcym alfabetem ("Vamos to the park!") — generujemy ponownie
             if ((await findLeaks({source: full!, sourceLang: lang, translation: ex.translation, targetLang: nativeLang, word, known})).length) continue;
             // trudność i powtórki sprawdzamy przed wyborem, żeby odpadła jedna propozycja, a nie całe zadanie
@@ -97,7 +104,7 @@ async function generateClozeOnce(word: string, lang: string, nativeLang: string,
         `Write ${flavour.topic ? 'three different natural, spoken' : 'one natural, everyday'} ${langName(lang)} sentence${flavour.topic ? 's' : ''} (max 14 words) that use${flavour.topic ? '' : 's'} the word "${word}" (meaning: ${meaning}).
 Return JSON: ${flavour.topic ? `{"options": [${one}, ...]}, the best one first` : one}.
 Use simple vocabulary around the target word.${addressLine(lang, word)}${flavourLines(flavour)}`,
-        flavour.topic ? {model: config.CHECK_MODEL, temperature: 0.9} : {},
+        flavour.topic ? {model: config.CHECK_MODEL, temperature: 0.9} : STRONG,
     );
     return (Array.isArray(res.options) ? res.options : [res]).map((ex) => {
         // lukę wycina kod: forma podana przez AI albo samo słowo, jako osobny wyraz
@@ -313,14 +320,14 @@ Do not confuse distinct words (e.g. Spanish "que" vs "qué" when "${word}" is "q
 Every chunk must be fully grammatical as a native speaker would say it. Never force "${word}" into a slot where grammar requires another form (e.g. German "Wo ist den Hund?" is wrong — "sein" takes the nominative "der"; use "den" only where the accusative is required, like "Ich sehe den Hund").
 For each: {"text": "<chunk>", "answer": "<exact word form of '${word}' as it appears in the chunk>", "translation": "<${translationTask(lang, nativeLang, 'the chunk')}>"}.
 Return JSON: {"chunks": [...]}.${addressLine(lang, word)}${flavourLines(flavour)}`,
-        flavour.topic ? {model: config.CHECK_MODEL} : {},
+        flavour.topic ? {model: config.CHECK_MODEL} : STRONG,
     );
     // lukę wycina kod, nie AI: najpierw samo słowo, potem odmieniona forma podana przez AI
     const valid = (res.chunks ?? []).flatMap((c) => {
         if (!c.text || !c.translation) return [];
         const aiAnswer = c.answer?.trim();
         const gap = cutGap(c.text, [word, aiAnswer ?? ''].filter(Boolean));
-        if (!gap) return [];
+        if (!gap || isTwin(lang, gap.answer, word)) return [];
         const aiProvidedForm = Boolean(aiAnswer) && aiAnswer!.split(/\s+/).length <= 2 && normalize(gap.answer) === normalize(aiAnswer!);
         const ok = validGap(c.text, gap.gapped, gap.answer, aiProvidedForm ? gap.answer : word);
         return ok ? [{text: c.text, gapped: gap.gapped, answer: gap.answer, translation: c.translation}] : [];
@@ -338,9 +345,9 @@ Return JSON: {"chunks": [...]}.${addressLine(lang, word)}${flavourLines(flavour)
 // playful = zdanie z tematów ucznia: treść może być absurdalna, oceniamy tylko język
 export async function verifyGapped(lang: string, items: { gapped: string; answer: string; translation: string }[], playful = false): Promise<boolean[]> {
     if (!items.length) return [];
-    // od razu mocniejszy model: kontrola jest jednorazowa na ćwiczenie (cache wspólny dla wszystkich), a tani model
-    // przepuszczał pewnie błędne zdania (test 2026-12-12: mini z eskalacją 25/28, gpt-4o 28/28; "Ich danke dich" → ok)
-    return (await verifyWith(config.CHECK_MODEL, lang, items, playful)).map((r) => r.ok);
+    // kontrola jest jednorazowa na ćwiczenie (cache wspólny dla wszystkich), więc pytamy najmocniejszy model.
+    // Przegląd 2026-12-31: gpt-4o przepuścił "Ich kenne ihr Bruder" i "Ты знаешь, ли я прав?" (złapał 5 z 18 błędnych zdań, ten 12 z 18)
+    return (await verifyWith(config.STORY_MODEL, lang, items, playful)).map((r) => r.ok);
 }
 
 async function verifyWith(model: string, lang: string, items: { gapped: string; answer: string; translation: string }[], playful: boolean): Promise<{ ok: boolean; sure: boolean }[]> {
@@ -349,12 +356,13 @@ async function verifyWith(model: string, lang: string, items: { gapped: string; 
         'You are a strict native-speaker proofreader and grammar teacher. Reply with JSON only.',
         `Check these ${langName(lang)} gap-fill exercises. For each, put the answer into "___" and decide:
 - is the resulting sentence fully grammatical and natural (case, gender, number, agreement, word order)?
-- does it mean what the given meaning says?
+- does it mean what the given meaning says, the way people really use it? An idiom or set phrase translated word for word is wrong ("No pasa nada" is "It's no problem", not "Nothing is happening"; "по дороге" is "on the way", not "on the road").
 - is the answer the form a native speaker would put there (not a different case/gender of the same word)?
-ok = true only if all three hold. Be strict about grammar; do not rationalize errors.${playful ? ' The situations are absurd or cheeky on purpose: judge only the language, never how likely or proper the content is.' : ''} sure = false if you are not certain.
+- would a careful native teacher print it like this? Missing commas or question marks count ("Er kam um zu" needs a comma, "Me puedes ayudar?" needs "¿"); a missing full stop, a small first letter and normal colloquial word order do not.
+ok = true only if all four hold. Be strict about grammar; do not rationalize errors.${playful ? ' The situations are absurd or cheeky on purpose: judge only the language, never how likely or proper the content is.' : ''} sure = false if you are not certain.
 ${list}
 Return JSON: {"results": [{"i": <index>, "ok": true|false, "sure": true|false, "reason": "<short, only if not ok>"}]}.`,
-        {model, temperature: 0},
+        {model, ...(model === config.STORY_MODEL ? {temperature: null, effort: 'low' as const} : {temperature: 0})},
     );
     const byIndex = new Map((res.results ?? []).map((r) => [r.i, {ok: r.ok === true, sure: r.sure !== false}]));
     return items.map((_, i) => byIndex.get(i) ?? {ok: false, sure: false});
