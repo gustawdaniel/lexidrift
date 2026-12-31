@@ -4,6 +4,7 @@ import {getDb} from './db';
 import {startReminderLoop} from './v2/reminders';
 import {startReadestLoop} from './v2/readest';
 import {startListenLoop} from './v2/listen';
+import {startEpisodeLoop} from './v2/episodes';
 import {startAuditLoop} from './v2/audit';
 import {knownWord} from './v2/routes';
 import {lexifyDefine} from './v2/define';
@@ -21,6 +22,7 @@ app.listen(
         startReminderLoop(getDb);
         startReadestLoop(getDb, lexifyDefine);
         startListenLoop(getDb);
+        startEpisodeLoop(getDb);
         startAuditLoop(getDb, knownWord);
     },
 );

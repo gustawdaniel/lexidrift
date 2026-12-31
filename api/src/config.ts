@@ -28,6 +28,9 @@ export const serverVariables = z.object({
     // mocniejszy model do kontroli gramatyki ćwiczeń i oceny odpowiedzi w lukach (mini myli np. der/den)
     CHECK_MODEL: z.string().default('gpt-4o'),
     TRANSCRIBE_MODEL: z.string().default('gpt-4o-mini-transcribe'),
+    // odcinki do słuchania: opowieść, tłumaczenia i pytania (gpt-4o pisał za krótko i mylił znaczenia, np. Droge → droga)
+    STORY_MODEL: z.string().default('gpt-5.4'),
+    TTS_MODEL: z.string().default('gpt-4o-mini-tts'),
     LEXIFY_URL: z.string().default('https://lexify.lexidrift.com'),
     VOCALIZE_URL: z.string().default('https://vocalize.lexidrift.com'),
     // token usługowy dla wywołań API → lexify/vocalize (ten sam SERVICE_TOKEN w ich .env)

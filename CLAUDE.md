@@ -63,6 +63,15 @@ Wcześniejsze złe odpowiedzi czytamy z `srs_reviews` dopiero po ocenie.
 Wszystko, co czeka na wysłanie (odpowiedzi w `outbox.svelte.ts`, notatki), ma właściciela: przed każdym żądaniem sprawdzamy `session.userId`,
 bo `api()` dokłada token konta zalogowanego w tej chwili, a nie tego, które daną zapisało.
 
+## Odcinki do słuchania (`/listen/episodes`)
+
+`api/src/v2/episodes.ts` + `articles.ts`: świeży artykuł → opowieść w języku nauki na poziomie z modelu słownictwa (`STORY_MODEL`) →
+głos (`TTS_MODEL`) → czas każdego słowa z `whisper-1` dopasowany do tekstu (`alignWords`) → 4 pytania, ocena tylko rozumienia, wynik per język.
+Kolekcja `episodes`, MP3 na S3 w `episodes/`. Oczekiwane odpowiedzi wychodzą z API dopiero po odpowiedzi; liczy się pierwsza próba.
+Ten sam artykuł nie wraca w innym języku (pytania sprawdzałyby pamięć). Codzienny odcinek dostaje tylko ktoś, kto skończył jakiś w ostatnich 7 dniach
+i nie ma nieposłuchanego. Adresy artykułów są cudze: pobieraj je wyłącznie przez `fetchPublic` (blokuje sieć serwera).
+Zainteresowań (`interests`) celowo tu nie używamy: służą do żartobliwych zdań i psuły wybór tematów.
+
 ## Pułapki
 
 - `lexify`, `vocalize` i `imagify` wymagają JWT użytkownika albo `X-Service-Token` (moduł `src/adapters/io/guard.ts`, ten sam w trzech usługach) i mają limity per użytkownik/IP (`*_LIMIT_USER`, `*_LIMIT_IP`). Bez `JWT_SECRET` w `.env` usługa nie wystartuje.

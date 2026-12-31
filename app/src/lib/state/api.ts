@@ -74,7 +74,7 @@ export type AnswerMode = Exclude<Mode, 'learn'>;
 
 export interface QueuedMeta {
 	id: string;
-	source: 'readest' | 'song' | 'manual';
+	source: 'readest' | 'song' | 'episode' | 'manual';
 	bookTitle?: string;
 	contextSentence?: string;
 }
@@ -83,7 +83,7 @@ export interface QueueItem {
 	id: string;
 	lang: Lang;
 	word: string;
-	source: 'readest' | 'song' | 'manual';
+	source: 'readest' | 'song' | 'episode' | 'manual';
 	bookTitle: string | null;
 	contextSentence: string | null;
 	status: 'pending' | 'started' | 'dismissed';
@@ -183,6 +183,36 @@ export interface ListenTrack {
 	audioUrl: string | null;
 	timeline: ListenTimelineEntry[];
 	createdAt: string;
+}
+
+export interface EpisodeSummary {
+	id: string;
+	lang: Lang;
+	status: 'pending' | 'rendering' | 'ready' | 'failed';
+	step: string;
+	error: string | null;
+	title: string;
+	durationSec: number;
+	createdAt: string;
+	score: number | null;
+	finishedAt: string | null;
+}
+
+export interface EpisodeLookup {
+	lemma: string;
+	translation: string;
+	queued?: boolean;
+}
+
+export interface Episode extends EpisodeSummary {
+	nativeLang: Lang;
+	source: { name: string; title: string; url: string } | null;
+	audioUrl: string | null;
+	sentences: { text: string; translation: string }[];
+	words: { text: string; start: number; end: number; sentence: number }[];
+	lookups: Record<string, EpisodeLookup>;
+	questions: string[];
+	result: { score: number; answers: { answer: string; points: 0 | 1 | 2; feedback: string; expected: string }[] } | null;
 }
 
 export interface TutorConfusionPair {

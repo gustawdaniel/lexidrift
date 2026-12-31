@@ -22,6 +22,7 @@ import {
 import {
     type ListenTrackDoc, ensureDailyTrack, ensureListenIndexes, formatTrackTitle, triggerListenDrain,
 } from './listen';
+import {episodeRoutes} from './episodes';
 import {buildLearningDiagnostic, renderTutorPrompt} from './tutor';
 import {type ApiTokenDoc, createApiToken, ensureApiTokenIndexes} from './mcp';
 import {S3Adapter} from '../helpers/storage/s3';
@@ -235,7 +236,7 @@ export async function learnCostFor(database: Db, uid: ObjectId, lang: string): P
     return words >= 5 ? rows.length / words : 4;
 }
 
-type QueuedMeta = { id: string; source: 'readest' | 'song' | 'manual'; bookTitle?: string; contextSentence?: string };
+type QueuedMeta = { id: string; source: 'readest' | 'song' | 'episode' | 'manual'; bookTitle?: string; contextSentence?: string };
 
 // Nazwy własne wśród zdefiniowanych słów (emerson, york) — nie uczymy ich; odświeżane jak lista słów
 const nameCache = new Map<string, {at: number; names: Set<string>}>();
@@ -2285,6 +2286,7 @@ export function registerV2(server: FastifyInstance) {
     server.get('/v2/songs/:id/backup', PROTECTED, wrap(getSongBackup));
     server.post('/v2/songs/:id/word', PROTECTED, wrap(postSongWord));
     server.delete('/v2/songs/:id', PROTECTED, wrap(deleteSong));
+    episodeRoutes(server, PROTECTED, wrap);
     server.get('/v2/listen/tracks', PROTECTED, wrap(getListenTracks));
     server.post('/v2/listen/tracks', PROTECTED, wrap(postListenTrack));
     server.delete('/v2/listen/tracks/:id', PROTECTED, wrap(deleteListenTrack));
