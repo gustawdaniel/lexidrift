@@ -67,7 +67,8 @@
 									{#if s.learning}<span class="text-xs text-ok" title="This word is already among your cards">in your cards</span>{/if}
 								</div>
 								<p>{s.difference}</p>
-								<p class="text-[13px] text-muted"><span {lang}>{s.example}</span> · {s.translation}</p>
+								<p class="text-[13px] text-muted"><span {lang}>{s.example}</span> · {s.translation}{#if s.source}
+										· <a class="text-xs text-faint underline underline-offset-2 hover:text-ink" href="https://tatoeba.org/en/sentences/show/{s.source.id}" target="_blank" rel="noreferrer" title="Sentence by {s.source.author}, Tatoeba, CC BY 2.0">{s.source.author} / Tatoeba</a>{/if}</p>
 							</li>
 						{/each}
 					</ul>

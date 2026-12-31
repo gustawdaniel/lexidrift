@@ -287,7 +287,7 @@ export interface WordMistakes {
 }
 
 export interface RelatedWords {
-	similar: { word: string; meaning: string; difference: string; example: string; translation: string; learning: boolean }[]; // learning = jest już w kartach ucznia
+	similar: { word: string; meaning: string; difference: string; example: string; translation: string; learning: boolean; source?: { id: string; author: string } }[]; // source = zdanie z Tatoeba; learning = jest już w kartach ucznia
 	opposite: { word: string; meaning: string; learning: boolean }[];
 }
 

@@ -13,6 +13,7 @@ export interface SimilarWord {
     difference: string; // kiedy to słowo, a kiedy słowo z karty
     example: string;
     translation: string;
+    source?: {id: string; author: string}; // zdanie z Tatoeba (CC BY 2.0): licencja wymaga podania autora
 }
 export interface OppositeWord {word: string; meaning: string}
 export interface Related {similar: SimilarWord[]; opposite: OppositeWord[]}
