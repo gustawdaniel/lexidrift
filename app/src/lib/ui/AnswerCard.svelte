@@ -221,7 +221,7 @@
 	// skąd zdanie: zapisujemy przy odpowiedzi, a po niej mówimy, dlaczego akurat takie
 	const shown = $derived(mode === 'chunk' ? chunk : mode === 'cloze' ? cloze : null);
 	const sentenceSource = $derived(shown ? (chunkSource?.source === 'examples' ? 'examples' : shown.source) : undefined);
-	const origin = $derived(sentenceSource === 'own' ? 'From a text you wrote' : sentenceSource === 'interest' && shown?.topic ? `Your topic: ${shown.topic}` : null);
+	const origin = $derived(sentenceSource === 'own' ? 'From a text you wrote' : null);
 
 	// zdanie w języku nauki z uzupełnioną luką (do przeczytania po odpowiedzi)
 	const fullSentence = $derived(
@@ -232,7 +232,8 @@
 				: example?.[definition.lang]
 	);
 
-	// tłumaczenie tego zdania — czytane po nim, żeby było jasne, co słowo w nim robi
+	// tłumaczenie tego zdania — czytane po nim, żeby było jasne, co słowo w nim robi (przy nauce jednojęzycznej byłoby
+	// to drugi raz to samo zdanie, więc wtedy go nie czytamy)
 	const sentenceTranslation = $derived(
 		mode === 'chunk' && chunk ? chunk.translation : mode === 'cloze' && cloze ? cloze.translation : example?.[native]
 	);
@@ -251,7 +252,7 @@
 		void autoSpeak([
 			{ lang: definition.lang, text: word },
 			{ lang: definition.lang, text: fullSentence },
-			{ lang: native, text: sentenceTranslation }
+			{ lang: native, text: native === definition.lang ? undefined : sentenceTranslation }
 		]);
 	});
 

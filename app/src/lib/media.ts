@@ -44,9 +44,14 @@ let autoToken = 0;
 // Błędy ignorujemy — dźwięk to dodatek, a przeglądarka może zablokować autoodtwarzanie.
 export async function autoSpeak(parts: { lang: Lang; text: string | undefined }[]): Promise<void> {
 	const token = ++autoToken;
+	const said = new Set<string>();
 	for (const part of parts) {
 		if (token !== autoToken) return;
 		if (!part.text) continue;
+		// tego samego tekstu nie czytamy dwa razy z rzędu na jednej karcie (np. zwrot równy słowu)
+		const key = `${part.lang}:${part.text.toLowerCase().replace(/[^\p{L}\p{N}]+/gu, ' ').trim()}`;
+		if (said.has(key)) continue;
+		said.add(key);
 		try {
 			await speak(part.lang, part.text);
 		} catch {
