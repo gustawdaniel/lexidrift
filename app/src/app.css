@@ -318,6 +318,11 @@ kbd {
 	.data-table th button {
 		@apply cursor-pointer hover:text-ink;
 	}
+	/* Główne przyciski karty zostają na ekranie, gdy treść pod odpowiedzią jest dłuższa niż telefon */
+	.actions-bar {
+		@apply sticky bottom-0 z-10 -mx-2 flex gap-2 bg-panel px-2 py-2;
+		padding-bottom: max(0.5rem, env(safe-area-inset-bottom));
+	}
 	.card {
 		@apply rounded-2xl border border-line bg-panel shadow-card;
 	}

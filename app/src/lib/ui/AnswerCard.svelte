@@ -699,7 +699,7 @@
 		</div>
 		{#if entry}<WordNotes {entry} wrong={!verdict.correct} />{/if}
 		{#if sendError}<p class="notice-bad">Could not save the answer: {sendError}</p>{/if}
-		<div class="flex gap-2">
+		<div class="actions-bar">
 			{#if !verdict.correct}
 				<button class="btn h-12 rounded-xl" onclick={() => submit(true)} disabled={sending} title="Count it as correct">I was right</button>
 			{/if}

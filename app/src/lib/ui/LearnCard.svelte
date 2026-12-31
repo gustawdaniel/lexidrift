@@ -180,7 +180,7 @@
 		</div>
 	{/if}
 	{#if entry}<WordNotes {entry} />{/if}
-	<div class="flex gap-2 pt-2">
+	<div class="actions-bar">
 		<button class="btn-primary h-12 flex-1 rounded-xl text-sm" onclick={() => done(false)} disabled={busy}>Got it <Kbd k="⏎" /></button>
 		<button class="btn h-12 flex-1 rounded-xl text-sm" onclick={() => done(true)} disabled={busy}>Already know it <Kbd k="2" /></button>
 	</div>
