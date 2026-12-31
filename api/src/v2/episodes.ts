@@ -504,7 +504,8 @@ export function episodeRoutes(server: FastifyInstance, PROTECTED: RouteShorthand
     server.get('/v2/episodes', PROTECTED, wrap(async (req) => {
         const col = await episodes(await getDb());
         const list = await col.find({userId: uidOf(req)}, {projection: {words: 0, sentences: 0, questions: 0, lookups: 0}}).sort({createdAt: -1}).limit(200).toArray();
-        if (list.some((e) => e.status === 'pending')) trigger();
+        // także 'rendering': po restarcie serwera porzucony odcinek wznawia się, gdy ktoś na niego czeka
+        if (list.some((e) => e.status === 'pending' || e.status === 'rendering')) trigger();
         return {episodes: list.map((e) => summary(e))};
     }));
 
