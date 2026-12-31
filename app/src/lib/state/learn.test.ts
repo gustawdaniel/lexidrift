@@ -192,6 +192,17 @@ describe('queue sync between devices', () => {
 		expect(l.progress).toMatchObject({ done: 1, total: 3 });
 	});
 
+	it('takes over corrected dictionary entries, but not for the card on screen', async () => {
+		server.items = [item('casa'), item('perro')];
+		const l = await started();
+		const fixed = l.queue.map((e) => ({ ...e.item.definition, translation: { ...e.item.definition.translation, en: 'fixed' } }));
+		api.mockResolvedValueOnce({ staleIds: [], stats: { dueTotal: 2 }, today: { total: 0, finished: 0, correct: 0 }, definitions: fixed });
+		await l.syncQueue();
+		const shown = l.current!.item.definition.id;
+		for (const e of l.queue) expect(e.item.definition.translation.en === 'fixed').toBe(e.item.definition.id !== shown);
+		expect(JSON.stringify(saved().queue)).toContain('fixed');
+	});
+
 	it('also cleans a restored queue when the app is opened', async () => {
 		server.items = [item('casa'), item('perro')];
 		await started();

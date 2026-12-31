@@ -4,7 +4,7 @@ import type { Lang } from '../langs';
 import { isTransient, outbox, type ReviewBody } from './outbox.svelte';
 import { notes } from './notes.svelte';
 import type { NoteView } from '../ui/WordMemory.svelte';
-import { api, ApiError, type AnswerMode, type AnswerPayload, type Mode, type ReviewResult, type SessionItem, type SessionResponse, type ContrastLesson, type MixedUp, type MixedUpResponse, type PairPlan, type SessionSync, type Stats, type WordNote } from './api';
+import { api, ApiError, type Definition, type AnswerMode, type AnswerPayload, type Mode, type ReviewResult, type SessionItem, type SessionResponse, type ContrastLesson, type MixedUp, type MixedUpResponse, type PairPlan, type SessionSync, type Stats, type WordNote } from './api';
 
 // ---------------------------------------------------------------------------
 // Sesja nauki: dwa poziomy planowania.
@@ -595,6 +595,18 @@ class LearnState {
 		return true;
 	}
 
+	// Poprawiony wpis słownika podmienia stary w zapisanej kolejce; karta na ekranie zmieni się, gdy wróci następnym razem
+	private correct(definitions: Definition[]) {
+		const shown = this.current?.item.definition.id;
+		const byId = new Map(definitions.filter((d) => d.id !== shown).map((d) => [d.id, d]));
+		const old = this.queue.filter((e) => {
+			const d = byId.get(e.item.definition.id);
+			return d && JSON.stringify(d) !== JSON.stringify(e.item.definition);
+		});
+		for (const e of old) e.item.definition = byId.get(e.item.definition.id)!;
+		if (old.length) this.persist();
+	}
+
 	private syncing = false;
 
 	// Powrót do aplikacji (telefon ↔ komputer): uzgodnij kolejkę z tym, co zrobiono gdzie indziej.
@@ -617,6 +629,7 @@ class LearnState {
 				const shown = this.current?.item.definition.id;
 				for (const id of ids) if (id !== shown) this.setNote(id, notes.fresh(owner, id, res.notes[id] ?? null, mark));
 			}
+			this.correct(res.definitions ?? []);
 			if (this.dropStale(res.staleIds)) this.afterChange();
 		} catch (e) {
 			console.warn('queue sync failed', e);

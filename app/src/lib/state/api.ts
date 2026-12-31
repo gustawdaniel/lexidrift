@@ -321,6 +321,7 @@ export interface SessionResponse {
 }
 
 export interface SessionSync {
+	definitions?: Definition[]; // wpisy słownika poprawione w ostatnich dwóch dniach
 	notes?: Record<string, WordNote>; // notatki kart z kolejki; starsze API ich nie zwraca
 	staleIds: string[];
 	stats: { dueTotal: number; postponed?: number };

@@ -62,6 +62,31 @@ Return JSON: {"senses": [{"sense": "<short English gloss>", "example": "<short $
     return (res.senses ?? []).filter((x) => x.sense).slice(0, 3).map((x) => `${x.sense} (${x.example ?? ''})`);
 }
 
+// Osoba czasownika: "hast" = "has" przeszło przegląd dwa razy, także z wyraźną zasadą, bo definicja była dobra.
+// Model opisuje więc każdą formę osobno, a porównuje kod. Pusta lista = to nie forma osobowa albo pasuje każda.
+const PERSONS = ['1sg', '2sg', '3sg', '1pl', '2pl', '3pl'];
+export function personMismatch(e: Pick<Entry, 'word' | 'lang' | 'translation'>, forms: Record<string, unknown>): string[] {
+    const of = (l: string) => (Array.isArray(forms[l]) ? (forms[l] as unknown[]).filter((x): x is string => PERSONS.includes(x as string)) : []);
+    const own = of(e.lang);
+    if (!own.length) return [];
+    return LANGS.filter((l) => l !== e.lang && of(l).length && !of(l).some((x) => own.includes(x)))
+        .map((l) => `The ${langName(l)} translation "${e.translation[l]}" is a verb form for ${of(l).join(', ')}, but "${e.word}" is ${own.join(', ')}. Replace it with the modern form for that person, with its pronoun if the form alone is ambiguous, and do not keep the old one.`);
+}
+
+export async function wrongPerson(e: Entry): Promise<string[]> {
+    const items = Object.fromEntries(LANGS.map((l) => [l, l === e.lang ? e.word : e.translation[l]]));
+    const res = await chatJson<{forms?: Record<string, unknown>}>(
+        'You are a precise grammarian. Reply with JSON only.',
+        `Five separate texts, each in its own language (key = language code). Judge every text alone, by the grammar of its own language; they may disagree with each other.
+${JSON.stringify(items)}
+For each: if it is a finite verb form (alone or with a pronoun), list ALL grammatical persons it can be used with, from ${PERSONS.join(', ')}. English "have" is 1sg, 2sg, 1pl, 2pl, 3pl; "has" is 3sg; "are" is 2sg, 1pl, 2pl, 3pl; "was" is 1sg, 3sg; "can" and "was able" are all six; "you are" is 2sg, 2pl; German "sind" is 1pl, 3pl. Formal address (Sie, usted, вы, Pan) counts as both its grammatical person and 2sg.
+An empty list for anything else: infinitives (also English "to be"), nouns, pronouns, particles, or a text with several words of different kinds.
+Return JSON: {"forms": {"en": [], "de": [], "es": [], "pl": [], "ru": []}}.`,
+        {model: config.CHECK_MODEL, temperature: 0},
+    );
+    return personMismatch(e, res.forms ?? {});
+}
+
 interface Context {siblings: Sibling[]; senses: string[]}
 const about = (e: Entry, {siblings, senses}: Context) => `Word: "${e.word}" (${langName(e.lang)}). Spelling matters, accents included: Spanish "tu" (your) is not "tú" (you), "esta" (this) is not "está" (is); in German capitals count too: "ihnen" (them) is not "Ihnen" (you, formal), "sie" (she, they) is not "Sie" (you, formal).${siblings.length ? `
 The dictionary has separate entries for: ${siblings.map((s) => `"${s.word}" = ${s.en}`).join('; ')}. What belongs to those spellings must not be listed here, even if people often leave the accent out.` : ''}
@@ -121,13 +146,14 @@ Return JSON: {"A": {"errors": ["..."]}, "B": {"errors": ["..."]}}.`,
 // Sprawdza jeden wpis; niczego nie zapisuje
 export async function auditEntry(e: Entry, siblings: Sibling[], known: KnownWord, random = Math.random): Promise<AuditResult> {
     const ctx = {siblings, senses: await independentSenses(e)};
-    const problems = await review(e, ctx);
+    const person = await wrongPerson(e);
+    const problems = [...person, ...await review(e, ctx)];
     if (!problems.length) return {status: 'ok'};
     let rejected: Extract<AuditResult, {status: 'disputed'}> | undefined;
     for (let attempt = 0; attempt < 2; attempt++) {
         // druga próba zna powód odrzucenia pierwszej ("Esta libro" → "Este libro" to już inne słowo)
         const after = await correct(e, ctx, rejected ? [...problems, `Your previous correction was rejected: ${rejected.why}`] : problems);
-        const why = after ? await objection(e, ctx, after, known, random) : 'the correction had a wrong structure';
+        const why = after ? await objection(e, ctx, after, known, random, person.length > 0) : 'the correction had a wrong structure';
         if (after && !why) return {status: 'fixed', problems, after};
         rejected = {status: 'disputed', problems, after, why: why!};
         if (why === NO_ERROR) break; // stary wpis jest dobry, nie ma czego poprawiać
@@ -167,7 +193,7 @@ export function hasOnlyTwin(sentence: string, word: string, lang: string): boole
 }
 
 const NO_ERROR = 'the second check found no error in the old entry';
-async function objection(e: Entry, ctx: Context, after: Content, known: KnownWord, random: () => number): Promise<string | null> {
+async function objection(e: Entry, ctx: Context, after: Content, known: KnownWord, random: () => number, otherPerson = false): Promise<string | null> {
     const left = contradictions({...e, ...after});
     if (left.length) return left.join(' ');
     // 2026-12-25: "ihnen" dostało na produkcji przykład "Kann ich Ihnen helfen?", czyli inne słowo
@@ -181,7 +207,8 @@ async function objection(e: Entry, ctx: Context, after: Content, known: KnownWor
         const leaks = await findLeaks({source: x[e.lang as keyof Content['translation']], sourceLang: e.lang, translation: x[target], targetLang: target, word: e.word, known});
         if (leaks.length) return `untranslated words in "${x[target]}"`;
     }
-    const lost = await trueSenses(e, ctx, dropped(e, after), after.translation[e.lang === 'en' ? 'de' : 'en']);
+    // zła osoba ("has" przy "hast") ma zniknąć: znaczenie zostaje, zmienia się forma
+    const lost = otherPerson ? [] : await trueSenses(e, ctx, dropped(e, after), after.translation[e.lang === 'en' ? 'de' : 'en']);
     if (lost.length) return `it dropped true senses that must stay in the translation, definition and examples: ${lost.join(', ')}`;
     const {oldWrong, newWrong} = await compare(e, ctx, after, random);
     if (!oldWrong) return NO_ERROR;

@@ -579,6 +579,12 @@ async function staleCardIds(database: Db, uid: ObjectId, ids: string[], dueBy: D
 
 const sessionSyncBody = z.object({ids: z.array(z.string().max(64)).max(500), lang: langSchema.optional(), extra: z.number().int().min(0).max(1000).default(0)});
 
+// Kolejka na urządzeniu żyje cały dzień: wpisy poprawione w tym czasie muszą do niej dotrzeć ("hast" = "has" wracało po poprawce)
+async function correctedDefinitions(database: Db, ids: string[], now: Date) {
+    const changed = await database.collection('definition_revisions').distinct('definitionId', {definitionId: {$in: ids.filter((id) => ObjectId.isValid(id)).map((id) => new ObjectId(id))}, status: 'fixed', at: {$gte: new Date(now.getTime() - 2 * DAY_MS)}});
+    return changed.length ? (await database.collection<DefinitionDoc>('definitions').find({_id: {$in: changed}}).toArray()).map(publicDefinition) : [];
+}
+
 // Lekkie uzgodnienie kolejki po powrocie do aplikacji: bez dobierania nowych kart i bez wywołań AI/lexify
 async function postSessionSync(req: FastifyRequest) {
     const {ids, lang: focusLang, extra} = sessionSyncBody.parse(req.body);
@@ -589,13 +595,14 @@ async function postSessionSync(req: FastifyRequest) {
     const now = new Date();
     const tz = tzOf(req);
     const dueBy = endOfDay(now, tz);
-    const [staleIds, load, today, notes] = await Promise.all([
+    const [staleIds, load, today, notes, definitions] = await Promise.all([
         staleCardIds(database, uid, ids, dueBy),
         reviewLoad(database, uid, {langs: activeLangs, dayStart: startOfDay(now, tz), dayEnd: dueBy, max: maxReviewsPerDay, extra}),
         todayCounters(database, uid, startOfDay(now, tz)),
         notesFor(database, uid, ids),
+        correctedDefinitions(database, ids, now),
     ]);
-    return {staleIds, stats: {dueTotal: load.left, postponed: load.postponed}, today, notes};
+    return {staleIds, stats: {dueTotal: load.left, postponed: load.postponed}, today, notes, definitions};
 }
 
 async function getSession(req: FastifyRequest) {

@@ -2,7 +2,7 @@ import {afterAll, afterEach, beforeEach, describe, expect, it, vi} from 'vitest'
 import {ObjectId, type Db} from 'mongodb';
 import {config} from '../src/config';
 import {closeDb} from '../src/db';
-import {AUDIT_VERSION, auditNext, contradictions, type Content, type Entry, hasOnlyTwin, nextToAudit, OLD_PER_DAY} from '../src/v2/audit';
+import {AUDIT_VERSION, auditNext, contradictions, type Content, type Entry, hasOnlyTwin, nextToAudit, OLD_PER_DAY, personMismatch} from '../src/v2/audit';
 import {resetDb, testApp} from './helpers';
 
 const five = (es: string, en: string) => ({en, de: `${en} (de)`, es, pl: `${en} (pl)`, ru: 'слово'});
@@ -53,6 +53,16 @@ describe('dictionary audit', () => {
         expect(contradictions(e(RIGHT))).toEqual([]);
     });
 
+    it('sees that a translation is a verb form of another person', () => {
+        const hast = {word: 'hast', lang: 'de', translation: {en: 'has', de: 'hast', es: 'tienes', pl: 'masz', ru: 'имеешь'}};
+        const found = personMismatch(hast, {de: ['2sg'], en: ['3sg'], es: ['2sg'], pl: ['2sg'], ru: ['2sg']});
+        expect(found).toHaveLength(1);
+        expect(found[0]).toContain('English translation "has"');
+        // forma pasująca do kilku osób, brak osoby albo śmieci z modelu to nie błąd
+        expect(personMismatch(hast, {de: ['2sg'], en: ['1sg', '2sg'], es: [], pl: null, ru: ['x']})).toEqual([]);
+        expect(personMismatch(hast, {en: ['3sg']})).toEqual([]);
+    });
+
     it('corrects a wrong entry, keeps a copy and removes sentences for the old meaning, but not the learner\'s own', async () => {
         const id = await add('esta', WRONG);
         await add('está', WRONG, {audit: {v: AUDIT_VERSION, at: new Date(), status: 'ok'}});
@@ -60,7 +70,7 @@ describe('dictionary audit', () => {
         const prompts = model({problems: ['it describes está']});
         expect(await auditNext(db, known)).toBe(1);
         expect(await entry(id)).toMatchObject({...RIGHT, audit: {status: 'fixed', v: AUDIT_VERSION}});
-        expect(prompts[1]).toContain('"está" = is'); // kontroler widzi sąsiedni wpis
+        expect(prompts.find((p) => p.includes('Look for real errors'))).toContain('"está" = is'); // kontroler widzi sąsiedni wpis
         const [copy] = await db.collection('definition_revisions').find({}).toArray();
         expect(copy).toMatchObject({definitionId: id, status: 'fixed', before: WRONG, after: RIGHT});
         expect(copy.exercises).toHaveLength(1);

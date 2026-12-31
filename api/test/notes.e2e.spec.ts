@@ -92,6 +92,16 @@ describe('word note', () => {
         const id = defs.get('agua')!.toHexString();
         expect((await call(me, 'POST', '/v2/session/sync', {ids: [id]})).json().notes).toEqual({[id]: {text: 'note agua', rev: 'rev-agua-1'}});
     });
+
+    it('the queue sync brings entries corrected lately, and only those', async () => {
+        const [casa, agua, perro] = ['casa', 'agua', 'perro'].map((w) => defs.get(w)!);
+        await db.collection('definition_revisions').insertMany([
+            {definitionId: casa, status: 'fixed', at: new Date()}, {definitionId: agua, status: 'disputed', at: new Date()},
+            {definitionId: perro, status: 'fixed', at: new Date(Date.now() - 5 * 86_400_000)},
+        ]);
+        const res = await call(me, 'POST', '/v2/session/sync', {ids: [casa, agua, perro].map((x) => x.toHexString()).concat('odd-id')});
+        expect(res.json().definitions.map((d: {word: string}) => d.word)).toEqual(['casa']);
+    });
 });
 
 const WORDS_IN_SESSION = ['que', 'casa', 'perro', 'agua', 'libro'];
