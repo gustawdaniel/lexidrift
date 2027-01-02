@@ -1,7 +1,8 @@
 <script lang="ts">
 	import LangBadge from '#lib/ui/LangBadge.svelte';
+	import DictionaryEntry from '#lib/ui/DictionaryEntry.svelte';
 	import { page } from '$app/state';
-	import { statsWordUrl, wordUrl, type Lang } from '#lib/langs.js';
+	import { statsWordUrl, type Lang } from '#lib/langs.js';
 	import { days, median, pc, secs, wilson, type Answer, signed } from '#lib/stats/log.js';
 	import { stats } from '#lib/stats/state.svelte.js';
 	import { decayRows, estimateDecay, fitDecay, fsrsR, wordStability } from '#lib/stats/science.js';
@@ -151,21 +152,22 @@
 
 <svelte:head><title>{word || 'word'} · Words · lexidrift</title></svelte:head>
 
+<a href="/words" class="mb-3 inline-block text-sm text-accent hover:underline">← All words</a>
+{#key [lang, word].join(':')}
+	<DictionaryEntry {lang} {word} learning={!!card} />
+{/key}
+
 {#if stats.error}
 	<p class="notice-bad">{stats.error}</p>
 {:else if !log}
 	<div class="h-80 animate-pulse rounded-2xl bg-sunken"></div>
 {:else if wi < 0}
-	<p class="text-sm text-muted">No answers or card for “{word}” ({lang}). <a class="text-accent hover:underline" href="/words">Back to words</a></p>
+	<p class="text-sm text-muted">No answers or card for “{word}” ({lang}).</p>
 {:else}
 	<div class="space-y-4">
 		<div class="flex flex-wrap items-end justify-between gap-3">
 			<div>
-				<a href="/words" class="text-[13px] text-muted hover:text-ink">All words</a>
-				<h1 class="mt-1 text-2xl font-semibold">
-					<LangBadge lang={lang as Lang} /> {word}
-					<a href={wordUrl(lang, word)} target="_blank" rel="noopener noreferrer" class="ml-1 align-middle text-sm font-normal text-faint hover:text-accent" title="Open definition on lexidrift.com">definition ↗</a>
-				</h1>
+				<h2 class="text-xl font-semibold">Learning history · {word}</h2>
 				<p class="text-xs text-faint">rank {rank ?? '—'} in spoken {lang} · first seen {answers.length ? dateFmt(answers[0].t) : '—'}</p>
 			</div>
 			{#if card}

@@ -6,7 +6,7 @@
 	import Filters from '#lib/ui/stats/Filters.svelte';
 	let { children }: { children: Snippet } = $props();
 	const tabs = $derived<Tab[]>([
-		{ href: '/words', label: 'All words', about: 'Every word you have started, with its history and memory.' },
+		{ href: '/words', label: 'All words', about: 'Explore the dictionary and review your learning history.' },
 		{ href: '/words/mix-ups', label: 'Mix-ups', about: 'Pairs you confuse, and a plan to keep them apart for good.', badge: learn.duePairs.length },
 		{ href: '/words/map', label: 'Frequency map', about: 'How much of the everyday language you already cover.' },
 		{ href: '/words/queue', label: 'Queue', about: 'Words from your books and songs that enter your sessions first.' }

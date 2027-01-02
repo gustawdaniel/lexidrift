@@ -1,12 +1,18 @@
 <script lang="ts">
 	import LangBadge from '#lib/ui/LangBadge.svelte';
-	import { statsWordUrl, wordUrl, type Lang } from '#lib/langs.js';
+	import DictionarySearch from "#lib/ui/DictionarySearch.svelte";
+	import { LANGS, statsWordUrl, wordUrl, type Lang } from '#lib/langs.js';
 	import { calib, days, groupBy, median, num, pc, secs, signed, type CardRow } from '#lib/stats/log.js';
 	import WithLog from '#lib/ui/stats/WithLog.svelte';
 	import { stats } from '#lib/stats/state.svelte.js';
 
 	// Każde słowo osobno: odpowiedzi w wybranym okresie + aktualny stan FSRS.
 	let query = $state('');
+	let languages = $state<Lang[]>([...LANGS]);
+	export const snapshot = {
+		capture: () => ({query, languages: [...languages]}),
+		restore: (state: {query: string; languages: Lang[]}) => { query = state.query; languages = state.languages; }
+	};
 	let sortKey = $state<string>('wrong');
 	let asc = $state(false);
 	let limit = $state(100);
@@ -108,10 +114,11 @@
 	};
 </script>
 
+<DictionarySearch bind:query bind:languages />
 <WithLog>
 <a class="btn-quiet mb-3 inline-flex" href="/grammar">Grammar practice · Pronouns and German particles</a>
 <div class="mb-3 flex flex-wrap items-center gap-2">
-	<input class="field h-9 w-full text-sm sm:h-8 sm:max-w-60" placeholder="Search a word" bind:value={query} />
+	<h2 class="font-semibold">Your learning history</h2>
 	<span class="text-xs text-faint sm:ml-auto">{shown.length} words. Click a column to sort, a word to open its history.</span>
 </div>
 
@@ -151,7 +158,7 @@
 					<td>{dueFmt(r.due)}</td>
 				</tr>
 			{:else}
-				<tr><td colspan="13" class="py-6 text-center text-faint">No word matches your search.</td></tr>
+				<tr><td colspan="13" class="py-6 text-center text-faint">No matching words in your learning history.</td></tr>
 			{/each}
 		</tbody>
 	</table>
