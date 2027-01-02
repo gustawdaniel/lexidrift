@@ -152,7 +152,7 @@
 {#if result}
 	<div class="card space-y-6 p-5 sm:p-7">
 		<h2 class="font-semibold">{result.topic}</h2>
-		<WritingResult writing={result} />
+		<WritingResult writing={result} meanings={task?.targets.map(t => t.meaning)} />
 		<div class="flex flex-wrap gap-2 border-t border-line pt-5">
 			<button type="button" class="btn-primary h-11 px-6" onclick={newTask} disabled={loading}>{loading ? 'Preparing…' : 'Write another'}</button>
 			<a href="/stats/active" class="btn h-11 px-5">See your active words</a>

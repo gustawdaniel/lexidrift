@@ -1,11 +1,13 @@
 <script lang="ts">
 	import { api, ApiError, errorMessage, type Writing } from '#lib/state/api.js';
+	import { session } from '../state/session.svelte';
+	import CopyReview from '../ui/CopyReview.svelte';
+	import { KIND, writingReview } from './writingReview';
 	import { markErrors } from './mark.js';
 
-	let { writing }: { writing: Writing } = $props();
+	let { writing, meanings }: { writing: Writing; meanings?: string[] } = $props();
 	const a = $derived(writing.assessment);
 	const parts = $derived(markErrors(writing.text, a.errors));
-	const KIND = { word: 'Wrong word', form: 'Wrong form', order: 'Word order', missing: 'Missing or extra word', spelling: 'Spelling' };
 	const used = $derived(a.targets.filter((t) => t.used));
 	const left = $derived(a.targets.filter((t) => !t.used));
 
@@ -23,6 +25,7 @@
 
 <div class="space-y-6">
 	<div>
+		<CopyReview label="Copy writing and feedback for ChatGPT" review={() => writingReview(writing, session.me?.nativeLanguage ?? 'en', meanings)} />
 		<h3 class="mb-1.5 text-[13px] text-muted">Your text</h3>
 		<p class="max-w-prose text-[17px] leading-relaxed whitespace-pre-wrap" lang={writing.lang}>
 			{#each parts as p, i (i)}{#if p.error}<mark class="rounded bg-bad-soft px-0.5 text-bad" title={p.error.fix}>{p.text}</mark>{:else}{p.text}{/if}{/each}
