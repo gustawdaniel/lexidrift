@@ -1100,6 +1100,13 @@ async function saveReview(uid: ObjectId, body: z.infer<typeof reviewBody>) {
             : existing && existing.state !== State.New ? retrievability(existing, now) : null,
         elapsedDaysBefore: existing?.last_review ? (now.getTime() - existing.last_review.getTime()) / 86_400_000 : null,
         stabilityBefore: existing?.stability ?? null, difficultyBefore: existing?.difficulty ?? null,
+        difficultyAfter: card?.difficulty ?? null,
+        ...(dual && body.commit && body.event === 'answer' && card?.dual ? {
+            skillChanges: Object.fromEntries((['active', 'passive'] as const).map(skill => {
+                const before = memory[skill], after = card.dual?.[skill];
+                return [skill, [before?.stability ?? null, after?.stability ?? null, before?.difficulty ?? null, after?.difficulty ?? null]];
+            })),
+        } : {}),
         stabilityAfter: card?.stability ?? null, dueAfter: card?.due ?? null, reviewedAt: now,
         ...(body.clientEventId ? {clientEventId: body.clientEventId, delayed: body.delayed ?? false} : {}),
     });

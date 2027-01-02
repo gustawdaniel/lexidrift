@@ -1,4 +1,5 @@
 <script lang="ts">
+	import Daily from '#lib/ui/stats/Daily.svelte';
 	import { onDestroy, onMount } from 'svelte';
 	import { errorMessage, type AnswerMode, type AnswerPayload } from '#lib/state/api.js';
 	import { learn, type Entry } from '#lib/state/learn.svelte.js';
@@ -177,11 +178,15 @@
 			{#if learn.postponed}
 				<button class="btn h-11 px-5" onclick={() => learn.reviewMore(20)}>Review {Math.min(20, learn.postponed)} more</button>
 			{/if}
+			<a href="/stats/day" class="btn-primary h-11 px-5">Full daily review</a>
 			<button class="btn h-11 px-5" onclick={() => learn.practice('today')}>Drill today's weak words</button>
 			{#if learn.focusLang}
 				<button class="btn h-11 px-5" onclick={() => learn.setFocusLang(null)}>Show all languages</button>
 			{/if}
 		</div>
+		{#if learn.today.answers}
+			<Daily compact />
+		{/if}
 		<div class="flex flex-wrap items-center justify-between gap-3 border-t border-line pt-6">
 			<div>
 				<h2 class="font-semibold">Now use them</h2>

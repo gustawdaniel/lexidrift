@@ -2028,6 +2028,11 @@ it('replays old reviews on opt-in and records both predictions before the answer
     expect(card?.due).toEqual(card?.dual.active.due);
     const saved = await db.collection('srs_reviews').findOne({userId:id, mode:'produce'});
     expect(saved?.forecast).toEqual({model:'dual-v1', passive:expect.any(Number), active:null});
+    const log = (await app.inject({url:'/v2/stats/log', headers:auth})).json();
+    expect(log.rows[1][log.columns.indexOf('Da')]).toBeCloseTo(card?.difficulty, 3);
+    expect(log.skillChanges[1].active).toEqual([null,card?.dual.active.stability,null,card?.dual.active.difficulty]);
+    expect(log.skillChanges[1].passive[0]).toBeGreaterThan(0);
+    expect(log.skillChanges[1].passive[3]).toBe(card?.dual.passive.difficulty);
     expect((await answer('chunk',false)).statusCode).toBe(200);
     expect(await cards.findOne({userId:id})).toEqual(card);
     expect((await db.collection('srs_reviews').findOne({userId:id, mode:'chunk'}))?.forecast.active).toBeGreaterThan(0);

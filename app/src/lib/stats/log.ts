@@ -1,7 +1,10 @@
 // Surowy log odpowiedzi (/v2/stats/log) + narzędzia statystyczne liczone w przeglądarce.
 import type { Lang } from '#lib/langs.js';
 
+export type MemoryChange = [number | null, number | null, number | null, number | null];
+type SkillChanges = Record<'active' | 'passive', MemoryChange>;
 export interface LogResponse {
+	skillChanges?: Record<number, SkillChanges>;
 	generatedAt: string;
 	columns: string[];
 	modes: string[];
@@ -33,6 +36,8 @@ export interface Answer {
 	S: number | null;
 	Sa: number | null;
 	D: number | null;
+	Da?: number | null;
+	skillChanges?: SkillChanges;
 	stateBefore: number | null;
 	rating: number | null;
 	source: AnswerSource;
@@ -78,8 +83,8 @@ const SOURCES: AnswerSource[] = ['new', 'review', 'relearn', 'drill'];
 
 export function decodeLog(res: LogResponse): Log {
 	const col = (name: string) => res.columns.indexOf(name);
-	const ix = Object.fromEntries(['t', 'w', 'm', 'ok', 'ms', 'med', 'h', 'R', 'c', 'sc', 'el', 'S', 'D', 'att', 'gap', 'len', 'shown', 'ans', 'wall', 'pms', 'pcnt', 'Sa', 'st', 'rat', 'src', 'err', 'cw'].map((k) => [k, col(k)]));
-	const answers = res.rows.map((r): Answer => {
+	const ix = Object.fromEntries(['t', 'w', 'm', 'ok', 'ms', 'med', 'h', 'R', 'c', 'sc', 'el', 'S', 'D', 'att', 'gap', 'len', 'shown', 'ans', 'wall', 'pms', 'pcnt', 'Sa', 'st', 'rat', 'src', 'err', 'cw', 'Da'].map((k) => [k, col(k)]));
+	const answers = res.rows.map((r, i): Answer => {
 		const wi = r[ix.w] as number;
 		const [word, lang, rank] = res.words[wi];
 		const rawSrc = ix.src >= 0 ? r[ix.src] : null;
@@ -106,6 +111,8 @@ export function decodeLog(res: LogResponse): Log {
 			S,
 			Sa: ix.Sa >= 0 ? r[ix.Sa] : null,
 			D: r[ix.D],
+			Da: r[ix.Da] ?? null,
+			skillChanges: res.skillChanges?.[i],
 			stateBefore: ix.st >= 0 ? r[ix.st] : null,
 			rating: ix.rat >= 0 ? r[ix.rat] : null,
 			source: typeof rawSrc === 'number' && SOURCES[rawSrc] ? SOURCES[rawSrc] : fallbackSrc,

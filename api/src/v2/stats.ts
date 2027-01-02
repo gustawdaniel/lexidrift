@@ -260,6 +260,7 @@ export const LOG_COLUMNS = [
     'src', // źródło: 0=new, 1=review, 2=relearn, 3=drill (dogrywka)
     'err', // klasa błędu (indeks w `errorClasses`: blank/typo/form/confusion/other/meaning), null = dobrze
     'cw', // przy pomyłce z innym słowem: indeks tamtego słowa w `words`
+    'Da', // trudność po odpowiedzi
 ] as const;
 
 const LOG_LIMIT = 100_000;
@@ -267,6 +268,7 @@ const LOG_LIMIT = 100_000;
 export async function statsLog(database: Db, uid: ObjectId) {
     const rows = await database.collection<ReviewRow & {
         medianLatency?: number | null; answerLength?: number | null; stabilityBefore?: number | null; difficultyBefore?: number | null;
+        difficultyAfter?: number | null; skillChanges?: Record<'active' | 'passive', (number | null)[]>;
         stabilityAfter?: number | null; stateBefore?: number | null; practice?: boolean | null; sessionId?: string | null;
         shownAt?: Date | null; answeredAt?: Date | null; wallTimeMs?: number | null; pausedMs?: number | null; pauseCount?: number | null;
         answer?: string | null; expected?: string | null;
@@ -330,7 +332,10 @@ export async function statsLog(database: Db, uid: ObjectId) {
         if (key && !known.get(r.lang)!.has(key)) known.get(r.lang)!.set(key, wi);
     }
 
-    const data = rows.map((r) => {
+    // Tylko nowe, zaplanowane powtórki w modelu dual mają oba pomiary.
+    const skillChanges: Record<number, NonNullable<typeof rows[number]['skillChanges']>> = {};
+    const data = rows.map((r, index) => {
+        if (r.skillChanges) skillChanges[index] = r.skillChanges;
         const defHex = r.definitionId.toHexString();
         const src = classify(r, defHex);
         const wi = idxOf(defHex, r.word, r.lang);
@@ -365,6 +370,7 @@ export async function statsLog(database: Db, uid: ObjectId) {
             src,
             err ? ERROR_CLASSES.indexOf(err.cls) : null,
             err?.confusedWith ?? null,
+            r3(r.difficultyAfter),
         ];
     });
 
@@ -377,7 +383,7 @@ export async function statsLog(database: Db, uid: ObjectId) {
 
     return {
         generatedAt: now.toISOString(),
-        columns: LOG_COLUMNS, modes, words, rows: data, errorClasses: ERROR_CLASSES, truncated: rows.length >= LOG_LIMIT,
+        columns: LOG_COLUMNS, modes, words, rows: data, skillChanges, errorClasses: ERROR_CLASSES, truncated: rows.length >= LOG_LIMIT,
         cardColumns: ['w', 'S', 'D', 'state', 'due', 'reps', 'lapses', 'R', 'created'],
         cards: cardRows,
     };
