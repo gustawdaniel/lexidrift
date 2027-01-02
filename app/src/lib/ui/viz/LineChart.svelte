@@ -192,7 +192,7 @@
 		<div class="mb-2 flex flex-wrap gap-x-3 gap-y-1 text-[11px] tabular-nums text-muted">
 			{#each visible as s (s.key)}
 				<span class="inline-flex items-center gap-1.5">
-					{#if lines}<span class="inline-block h-[2px] w-3.5 rounded" style="background:{s.color}"></span>{:else}<span class="inline-block h-2 w-2 rounded-full" style="background:{s.color}"></span>{/if}
+					{#if lines && s.line !== false}<span class="inline-block h-[2px] w-3.5 rounded" style="background:{s.color}"></span>{:else}<span class="inline-block h-2 w-2 rounded-full" style="background:{s.color}"></span>{/if}
 					{s.label}
 				</span>
 			{/each}

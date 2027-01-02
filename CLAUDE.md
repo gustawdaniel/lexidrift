@@ -69,8 +69,9 @@ Cel nauki: Σ częstość × szansa, że słowo znasz, osobno dla rozumienia i u
 (`gainOf`) wynika wybór pytania (`question` w `dual.ts`; bez stałego progu), kolejność powtórek i nowe słowa (`chooseWords`). Znajomość języka licz
 zawsze przez `coverage` + model z `/words/map` (`vocab.ts`), nigdy z samych `srs_cards`: one obejmują tylko słowa zaczęte w aplikacji.
 Krzywa używania = krzywa rozumienia przesunięta o lukę ≥ 0. Uczą ją tylko quick checks użycia (`srs_reviews.probeSkill: 'active'`); nie zmieniają one krzywej rozumienia.
-Raz dziennie na język sesja (dual) dokłada jedno sprawdzenie ponad limit nowych słów (`dailyCheck`): słowo i umiejętność, które najbardziej zmniejszą
-niewiedzę modelu (`informativeChecks`). `GET /v2/stats/known` (`knownWords`) podaje, ile i których słów uczeń rozumie i umie użyć; to źródło mapy słów.
+Krzywa słownictwa uczy się tylko z szybkich sprawdzeń i mówi o słowach spoza nauki; słowa z nauki liczy ich własna pamięć. Nie dodawaj do krzywej powtórek:
+mierzą naukę w apce, nie wcześniejszą wiedzę. Sesja (dual) dokłada sprawdzenia ponad limit nowych słów (`dailyCheck`, po jednym, do 5 dziennie na język):
+słowo i umiejętność, które najbardziej zmniejszą niewiedzę modelu (`informativeChecks`), a po pierwszym tylko, gdy pytanie dużo wniesie. `GET /v2/stats/known` (`knownWords`) podaje, ile i których słów uczeń rozumie i umie użyć; to źródło mapy słów.
 
 ## Plan dnia (`studyPlan.ts`)
 

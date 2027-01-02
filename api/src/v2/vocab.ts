@@ -7,19 +7,18 @@
 import {asksUse, bestGain, gainOf} from './knowledge';
 
 // Dowód o znajomości słowa z jawnym modelem pomiaru: P(ok | znał) = a, P(ok | nie znał) = b.
-// - quick check (nowe słowo jako pytanie przed nauką): a = 0.95, b = 0.05 — mocny dowód,
-// - pierwsza zaplanowana powtórka (≥ 1 dzień po nauce): a = 0.88 (szum ćwiczeń, ε z Memory science), b = 0.5
-//   (typowa retencja świeżo nauczonego słowa) — słaby dowód, ale z Twojej prawdziwej historii.
+// quick check (nowe słowo jako pytanie przed nauką): a = 0.95, b = 0.05.
+// Pierwszej powtórki po nauce nie bierzemy (do 2027-01-02 tak): mierzy, czy zapamiętałeś słowo z apki, a nie czy je znałeś. Po hiszpańsku
+// słowa z prognozą 57% wychodziły w 95%, a z prognozą 66% w 35%. Nauczone słowa liczy ich własna pamięć (knowledge.ts), nie krzywa.
 export interface Evidence {
     rank: number;
     ok: boolean;
     a: number;
     b: number;
-    kind: 'probe' | 'first-review';
+    kind: 'probe';
     skill?: 'active'; // sprawdzono użycie, nie samo znaczenie
 }
 export const PROBE = {a: 0.95, b: 0.05};
-export const FIRST_REVIEW = {a: 0.88, b: 0.5};
 
 // zgodność wsteczna: próba jako dowód
 export interface Probe {

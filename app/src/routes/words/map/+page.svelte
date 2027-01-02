@@ -3,7 +3,7 @@
 	import { api } from '#lib/state/api.js';
 	import { days, pc, type CardRow } from '#lib/stats/log.js';
 	import { stats } from '#lib/stats/state.svelte.js';
-	import { knowledgeOf, type KnownLang } from '#lib/stats/known.js';
+	import { groupChecks, knowledgeOf, type KnownLang } from '#lib/stats/known.js';
 	import KnownWords from '#lib/ui/stats/KnownWords.svelte';
 	import Coverage from '#lib/ui/stats/sections/Coverage.svelte';
 	import Segmented from '#lib/ui/Segmented.svelte';
@@ -39,8 +39,8 @@
 		unseen: { mean: number; lo: number; hi: number };
 		n: number;
 		observed: { started: number; recalledNow: number };
-		evidenceSummary: Record<'probe' | 'firstReview', { n: number; ok: number; maxRank: number }>;
-		evidence: { rank: number; ok: boolean; kind: 'probe' | 'first-review'; skill?: 'active' }[];
+		evidenceSummary: Record<'probe', { n: number; ok: number; maxRank: number }>;
+		evidence: { rank: number; ok: boolean; kind: 'probe'; skill?: 'active' }[];
 		use?: { curve: { rank: number; mean: number; lo: number; hi: number }[]; n: number; ok: number };
 	}
 	// ile i których słów znasz
@@ -63,17 +63,17 @@
 				.catch((e) => (error = String(e)));
 		}
 	});
-	function modelSeries(m: VocabModel): Series[] {
-		const pts = (kind: string, ok: boolean) => m.evidence.filter((e) => e.kind === kind && e.ok === ok && !e.skill).map((e) => ({ x: e.rank, y: ok ? 1 : 0, note: kind }));
+	// Kropka = słowo z nauki na wysokości własnej szansy. Wąsy = odsetek dobrych szybkich sprawdzeń w grupie podobnie częstych słów.
+	function modelSeries(m: VocabModel, learned: KnownLang['learned']): Series[] {
+		const own = (at: 2 | 3) => learned.flatMap((w) => (w[at] === null ? [] : [{ x: w[1], y: w[at], note: w[0] }]));
+		const checks = (use: boolean) => groupChecks(m.evidence.filter((e) => (e.skill === 'active') === use));
 		return [
-			{ key: 'model', label: 'you understand it', color: 'var(--viz-pos)', markers: false, points: m.curve.map((c) => ({ x: c.rank, y: c.mean, lo: c.lo, hi: c.hi })) },
-			{ key: 'use', label: 'you can use it', color: 'var(--stage-young)', markers: false, dashed: true, points: (m.use?.curve ?? []).map((c) => ({ x: c.rank, y: c.mean, note: `10–90%: ${pc(c.lo)}–${pc(c.hi)}` })) },
-			{ key: 'use-ok', label: 'quick check: could use it', color: viridis(0.9), line: false, points: m.evidence.filter((e) => e.skill && e.ok).map((e) => ({ x: e.rank, y: 1, note: 'use' })) },
-			{ key: 'use-no', label: 'quick check: could not use it', color: viridis(0.3), line: false, points: m.evidence.filter((e) => e.skill && !e.ok).map((e) => ({ x: e.rank, y: 0, note: 'use' })) },
-			{ key: 'rev-ok', label: 'first review ≥1d: kept', color: viridis(0.75), line: false, points: pts('first-review', true) },
-			{ key: 'rev-no', label: 'first review ≥1d: forgot', color: viridis(0.1), line: false, points: pts('first-review', false) },
-			{ key: 'probe-ok', label: 'quick check: known', color: 'var(--stage-mature)', line: false, points: pts('probe', true) },
-			{ key: 'probe-no', label: 'quick check: new', color: 'var(--stage-fragile)', line: false, points: pts('probe', false) }
+			{ key: 'model', label: 'estimate: understand', color: 'var(--viz-pos)', markers: false, points: m.curve.map((c) => ({ x: c.rank, y: c.mean })) },
+			{ key: 'use', label: 'estimate: can use', color: 'var(--stage-young)', markers: false, dashed: true, points: (m.use?.curve ?? []).map((c) => ({ x: c.rank, y: c.mean, note: `10–90%: ${pc(c.lo)}–${pc(c.hi)}` })) },
+			{ key: 'own-understand', label: 'word you learn: understand now', color: 'color-mix(in srgb, var(--viz-pos) 55%, var(--panel))', line: false, r: 3, points: own(2) },
+			{ key: 'own-use', label: 'word you learn: can use now', color: 'color-mix(in srgb, var(--stage-young) 55%, var(--panel))', line: false, r: 3, points: own(3) },
+			{ key: 'checks', label: 'quick checks: share right', color: 'var(--stage-mature)', line: false, r: 5, points: checks(false) },
+			{ key: 'checks-use', label: 'quick checks of use: share right', color: 'var(--stage-fragile)', line: false, r: 5, points: checks(true) }
 		].filter((x) => x.points.length);
 	}
 	const fmtRank = (v: number) => (v >= 1000 ? `${Math.round(v / 1000)}k` : String(Math.round(v)));
@@ -172,27 +172,27 @@
 			finding={`${s.started} of the ${limit} most frequent words started, ${s.mature} of them lasting three weeks or more.${s.front ? ` You cover at least 80% of the list up to rank ${s.front}.` : ''}`}
 			guide={{
 				why: 'Shows your vocabulary against the frequency list of spoken language, and the model that picks your next new words.',
-				read: 'Curve: Bayesian estimate of P(you know a word) by rank — logistic in log-rank, fitted to your quick checks (band = 10–90% credible interval). Squares: each word in frequency order (column = 10 ranks, row-block = 1000 words), colour = memory stage, grey = not started.',
+				read: 'Curve: Bayesian estimate of P(you know a word) by rank — logistic in log-rank, fitted only to your quick checks, so it is about words the app has not taught you. Small dots: words you learn, each at its own chance from your answers. Large dots: share of quick checks you got right among similarly frequent words, with a 95% range. Squares: each word in frequency order (column = 10 ranks, row-block = 1000 words), colour = memory stage, grey = not started.',
 				action: 'Each new word is the one with the highest expected value of learning it: what you are missing / rank. The slider in Settings says how much using the word counts next to understanding it. Words you missed in a quick check have a high value, so they come back to be taught first. A word starts as a quick check only when P(known) × (answers a new word costs you) > 1.'
 			}}
 		>
 			{#if models[l]}
 				{@const m = models[l]}
 				{@const ev = m.evidenceSummary}
-				{@const reach = Math.max(ev.probe.maxRank, ev.firstReview.maxRank)}
+				{@const reach = ev.probe.maxRank}
 				<div class="mb-3 grid gap-2 text-sm sm:grid-cols-2">
 					<div class="rounded-xl bg-sunken p-2.5">
 						<p class="mb-1 font-medium">Observed</p>
 						<p><strong>{m.observed.started}</strong> words started in the app · <strong>≈{Math.round(m.observed.recalledNow)}</strong> recalled right now <span class="text-faint">(Σ FSRS recall probability)</span></p>
 						<p class="mt-1 text-xs text-muted">
-							first review after ≥1 day: {ev.firstReview.ok}/{ev.firstReview.n} kept ({ev.firstReview.n ? pc(ev.firstReview.ok / ev.firstReview.n) : '—'}) · quick checks: {ev.probe.ok}/{ev.probe.n} known
+							quick checks: {ev.probe.ok}/{ev.probe.n} known
 						</p>
 					</div>
 					<div class="rounded-xl bg-sunken p-2.5">
 						<p class="mb-1 font-medium">Estimated for words not seen yet</p>
 						<p>≈<strong>{Math.round(m.unseen.mean).toLocaleString()}</strong> of the unseen top-50k already known <span class="text-faint">(90% CI {Math.round(m.unseen.lo).toLocaleString()}–{Math.round(m.unseen.hi).toLocaleString()})</span></p>
 						<p class="mt-1 text-xs text-muted">
-							50% point θ ≈ rank {fmtRank(m.theta.median)} (CI {fmtRank(m.theta.lo)}–{fmtRank(m.theta.hi)}) · evidence only up to rank {reach ? fmtRank(reach) : '—'}{reach < 5000 ? ' — beyond that it is extrapolation until quick checks reach there' : ''}
+							50% point θ ≈ rank {fmtRank(m.theta.median)} (CI {fmtRank(m.theta.lo)}–{fmtRank(m.theta.hi)}) · {!reach ? 'no quick checks yet, so this is only a starting guess' : `evidence only up to rank ${fmtRank(reach)}${reach < 5000 ? ', beyond that it is extrapolation until quick checks reach there' : ''}`}
 						</p>
 					</div>
 				</div>
@@ -202,8 +202,9 @@
 					</p>
 				{/if}
 				<LineChart
-					series={modelSeries(m)}
+					series={modelSeries(m, knownShown.find((k) => k.lang === l)?.learned ?? [])}
 					kind="linepoints"
+					endNames={false}
 					xScale="log"
 					xDomain={[1, 50000]}
 					xTicks={[1, 10, 100, 1000, 10000, 50000]}

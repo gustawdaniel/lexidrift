@@ -438,7 +438,7 @@ describe('recall targets', () => {
         expect((await card())!.due).toEqual(later);
     });
 
-    it('asks one quick check a day outside the limit of new words, the same one until it is answered', async () => {
+    it('asks quick checks outside the limit of new words, one at a time, and stops after a few a day', async () => {
         const {app, id, headers} = await setup();
         await app.inject({method: 'PUT', url: '/v2/settings', headers, payload: {newPerDayByLang: {[LANG]: 0}}});
         type Item = {kind: string; probe?: boolean; probeSkill?: 'active'; definition: {id: string; word: string}};
@@ -453,10 +453,18 @@ describe('recall targets', () => {
         const res = await app.inject({method: 'POST', url: '/v2/review', headers, payload: {definitionId: check.definition.id, mode: 'recognize', correct: false, commit: false, probe: true, probeSkill: check.probeSkill, answer: 'x', expected: check.definition.word}});
         expect(res.statusCode).toBe(200);
         expect(await db.collection('srs_reviews').countDocuments({userId: id, probe: true})).toBe(1);
-        expect(await fresh()).toEqual([]); // na dziś wystarczy
         const after = await known();
         expect(after.checks.meaning + after.checks.use).toBe(before.checks.meaning + before.checks.use + 1);
         expect(after.active.mean).toBeLessThan(before.active.mean);
+        expect(after.learned).toEqual([['casa', 2, expect.any(Number), expect.any(Number)]]); // nauczone słowo ma własną szansę
+        const asked = [check.definition.id];
+        for (let [next] = await fresh(); next; [next] = await fresh()) {
+            expect(asked).not.toContain(next.definition.id);
+            asked.push(next.definition.id);
+            await app.inject({method: 'POST', url: '/v2/review', headers, payload: {definitionId: next.definition.id, mode: 'recognize', correct: false, commit: false, probe: true, probeSkill: next.probeSkill, answer: 'x', expected: next.definition.word}});
+        }
+        expect(asked.length).toBeGreaterThan(1);
+        expect(asked.length).toBeLessThanOrEqual(5);
     });
 
     it('a quick check of use teaches the use curve and leaves the understanding estimate alone', async () => {

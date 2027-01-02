@@ -52,5 +52,5 @@
 			</section>
 		{/each}
 	</div>
-	<p class="mt-6 text-[13px] text-muted">Each day your session asks one quick check per language, about the word that makes these numbers most certain. It does not take the place of a new word.</p>
+	<p class="mt-6 text-[13px] text-muted">Your sessions ask up to five quick checks a day per language, about the words that make these numbers most certain, and fewer once more checks would change little. They do not take the place of new words.</p>
 </Panel>

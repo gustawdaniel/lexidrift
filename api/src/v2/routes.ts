@@ -41,7 +41,7 @@ import {isProperName} from './names';
 import {type CaseWord, isCaseDuplicate} from './case-duplicates';
 import {ensureRelatedIndexes, relatedWords} from './related';
 import {deleteNote, ensureNoteIndexes, getNote, mistakesQuery, noteBody, noteDeleteQuery, notesFor, putNote, withNotes, memoryHistory, wrongAnswers} from './notes';
-import {informativeChecks, chooseWords, FIRST_REVIEW, PROBE, pKnow, posterior, jointPosterior, useCurve, summarize, type Evidence, type Posterior} from './vocab';
+import {informativeChecks, chooseWords, PROBE, pKnow, posterior, jointPosterior, useCurve, summarize, type Evidence, type Posterior} from './vocab';
 import {type Chunk, type ContrastLesson, cutGap, generateContrast, validGap, generateChunks, generateCloze, assessWriting, judgeAnswer, verifyGapped, judgeMeaning, normalize, quickMatch, transcribe} from './ai';
 import {reportApiError} from '../sentry';
 import {skillsOf, vocabularyReport} from './skills';
@@ -257,38 +257,19 @@ export async function wordList(database: Db, lang: string) {
     return words;
 }
 
-// Dowody o znajomości słów z historii użytkownika (z aktualnymi rangami):
-// - quick check: pierwsze zetknięcie ze słowem jako pytanie (mocny dowód),
-// - pierwsza zaplanowana powtórka ≥ 1 dzień po nauce nowego słowa (słaby dowód: znane wcześniej słowa przeżywają ją częściej).
+// Dowody o znajomości słów, których uczeń nie miał jeszcze w apce: szybkie sprawdzenia, pierwsze dla każdego słowa (z aktualnymi rangami)
 export async function vocabEvidence(database: Db, uid: ObjectId, lang: string): Promise<(Evidence & {word: string})[]> {
     const rows = await database.collection('srs_reviews')
-        .find({userId: uid, lang, correct: {$in: [true, false]}},
-            {projection: {definitionId: 1, word: 1, correct: 1, hintLevel: 1, committed: 1, stateBefore: 1, practice: 1, probe: 1, probeSkill: 1, elapsedDaysBefore: 1}})
+        .find({userId: uid, lang, probe: true, correct: {$in: [true, false]}}, {projection: {definitionId: 1, word: 1, correct: 1, hintLevel: 1, probeSkill: 1}})
         .sort({reviewedAt: 1}).toArray();
     if (!rows.length) return [];
     const rankOf = new Map((await wordList(database, lang)).map((w) => [w.word, w.rank]));
-    const byDef = new Map<string, typeof rows>();
-    for (const r of rows) {
-        const k = String(r.definitionId);
-        if (!byDef.has(k)) byDef.set(k, []);
-        byDef.get(k)!.push(r);
-    }
-    const out: (Evidence & {word: string})[] = [];
-    for (const list of byDef.values()) {
-        const rank = rankOf.get(list[0].word);
-        if (!rank) continue;
-        const probe = list.find((r) => r.probe);
-        if (probe) {
-            out.push({rank, word: probe.word, ok: probe.correct === true && !(probe.hintLevel > 0), ...PROBE, kind: 'probe', ...(probe.probeSkill === 'active' ? {skill: 'active' as const} : {})});
-            continue;
-        }
-        const normal = list.filter((r) => !r.practice);
-        if (!normal.length || normal[0].stateBefore !== 0) continue; // słowo nie zaczęte od zera w aplikacji
-        const learnedAt = normal.findIndex((r) => r.committed);
-        const first = learnedAt < 0 ? undefined : normal.slice(learnedAt + 1).find((r) => r.committed && (r.elapsedDaysBefore ?? 0) >= 0.9);
-        if (first) out.push({rank, word: first.word, ok: first.correct === true, ...FIRST_REVIEW, kind: 'first-review'});
-    }
-    return out;
+    const first = new Map<string, (typeof rows)[number]>();
+    for (const r of rows) if (!first.has(String(r.definitionId))) first.set(String(r.definitionId), r);
+    return [...first.values()].flatMap((r) => {
+        const rank = rankOf.get(r.word);
+        return rank ? [{rank, word: r.word as string, ok: r.correct === true && !(r.hintLevel > 0), ...PROBE, kind: 'probe' as const, ...(r.probeSkill === 'active' ? {skill: 'active' as const} : {})}] : [];
+    });
 }
 
 // Ile odpowiedzi kosztuje nauka nowego słowa w tym języku (z historii; od pierwszej odpowiedzi do zapisania do FSRS).
@@ -351,16 +332,20 @@ async function spellingVariants(database: Db, lang: Lang, list: {word: string}[]
     return new Map(defs.map((d) => [d.word, {word: d.word, examples: d.examples ?? []}]));
 }
 
-// Codzienne sprawdzenie: jedno pytanie na język o słowo, które najwięcej powie modelowi, ile znasz. Kolejka i mały limit nowych
+// Codzienne sprawdzenia: pytania o słowa, które najwięcej powiedzą modelowi, ile znasz, po jednym naraz, bo każda odpowiedź zmienia następny wybór.
+// Pierwsze jest zawsze, kolejne tylko, gdy dużo wniosą: w symulacji wartość pytania spada poniżej MIN_INFO po 5–15 odpowiedziach w języku. Kolejka i mały limit nowych
 // słów potrafiły przez tygodnie nie zostawić miejsca na żadne sprawdzenie (2027-01-02: zero sprawdzeń użycia we wszystkich językach).
-// Wybór pamiętamy do końca dnia, więc ponowne pobranie sesji nie dokłada drugiego pytania.
+// Wybór pamiętamy, dopóki nie ma odpowiedzi, więc ponowne pobranie sesji nie dokłada drugiego pytania.
+const MAX_CHECKS = 5; // dziennie na język
+const MIN_INFO = 0.05; // naty
 interface DailyCheck {def: DefinitionDoc; skill?: 'active'}
 const dailyChecks = new Map<string, DailyCheck>();
-async function dailyCheck(database: Db, uid: ObjectId, lang: Lang, today: Date, budget: {lexifyCalls: number}, excluded: string[], asksUseAt: (rank: number) => boolean): Promise<DailyCheck | null> {
+async function dailyCheck(database: Db, uid: ObjectId, lang: Lang, today: Date, budget: {lexifyCalls: number}, excluded: string[], done: Set<string>, asksUseAt: (rank: number) => boolean): Promise<DailyCheck | null> {
     const cards = database.collection<CardDoc>('srs_cards');
     const key = `${uid}:${lang}:${+today}`;
     const ready = dailyChecks.get(key);
-    if (ready && !(await cards.findOne({userId: uid, definitionId: ready.def._id}, {projection: {_id: 1}}))) return ready;
+    if (done.size >= MAX_CHECKS) return null;
+    if (ready && !done.has(String(ready.def._id)) && !(await cards.findOne({userId: uid, definitionId: ready.def._id}, {projection: {_id: 1}}))) return ready;
     const [list, evidence, names, started, queued, onDevice] = await Promise.all([
         wordList(database, lang), vocabEvidence(database, uid, lang), properNames(database, lang),
         cards.find({userId: uid, lang}, {projection: {word: 1}}).toArray(),
@@ -377,6 +362,7 @@ async function dailyCheck(database: Db, uid: ObjectId, lang: Lang, today: Date, 
     }))];
     let prepared = false;
     for (const pick of informativeChecks(jointPosterior(evidence), ranks, asksUseAt).slice(0, 12)) {
+        if (done.size && pick.info < MIN_INFO) return null;
         // sąsiednie rangi mówią prawie to samo, więc bierzemy najbliższe słowo z gotową definicją
         const near = [...free].sort((a, b) => Math.abs(a.rank - pick.rank) - Math.abs(b.rank - pick.rank)).slice(0, 20).filter((w) => Math.abs(Math.log(w.rank / pick.rank)) < 0.3);
         const defs = new Map((await database.collection<DefinitionDoc>('definitions').find({lang, style: 'wordup', word: {$in: near.map((w) => w.word)}}).toArray()).map((d) => [d.word, d]));
@@ -717,7 +703,13 @@ async function getKnownWords(req: FastifyRequest) {
         const {known, post, list, evidence} = await knownOf(database, uid, lang, remembered.filter((c) => c.lang === lang), plan, now);
         const checks = evidence.filter((e) => e.kind === 'probe');
         const use = checks.filter((e) => e.skill === 'active').length;
-        return {lang, checks: {meaning: checks.length - use, use}, ...knownWords(post, list, known)};
+        // słowa z nauki z ich własną szansą, na wykres obok krzywej
+        const rankOf = new Map(list.map((w) => [w.word, w.rank]));
+        const learned = remembered.filter((c) => c.lang === lang).flatMap((c): [string, number, number | null, number | null][] => {
+            const rank = rankOf.get(c.word), k = known.get(c.word);
+            return rank && k ? [[c.word, rank, k.passive ?? null, k.active ?? null]] : [];
+        });
+        return {lang, checks: {meaning: checks.length - use, use}, ...knownWords(post, list, known), learned};
     }))};
 }
 
@@ -940,12 +932,12 @@ async function getSession(req: FastifyRequest) {
             + await database.collection('srs_reviews').countDocuments({userId: uid, lang, probe: true, correct: false, reviewedAt: {$gte: today}});
         const langLimit = newPerDayByLang[lang] ?? newPerDay;
         const useWeightAt = (rank: number) => (goal({lang, rank}) === 'use' ? useWeight(user.balanceByLang?.[lang]) : 0);
-        const checkedToday = dualSession && await database.collection('srs_reviews').countDocuments({userId: uid, lang, probe: true, reviewedAt: {$gte: today}}, {limit: 1}) > 0;
-        const check = dualSession && !checkedToday ? await dailyCheck(database, uid, lang, today, budget, excluded, (rank) => useWeightAt(rank) > 0) : null;
+        const checked = new Set(dualSession ? (await database.collection('srs_reviews').distinct('definitionId', {userId: uid, lang, probe: true, reviewedAt: {$gte: today}})).map(String) : []);
+        const check = dualSession ? await dailyCheck(database, uid, lang, today, budget, excluded, checked, (rank) => useWeightAt(rank) > 0) : null;
         const checkWaits = check !== null && excluded.includes(check.def._id.toHexString()); // już w kolejce na urządzeniu
         if (check && !checkWaits) freshDefs.push({def: check.def, probe: true, ...(check.skill ? {probeSkill: check.skill} : {})});
-        // pierwsze sprawdzenie dnia nie zabiera miejsca nowym słowom
-        const pending = Math.max(0, introducedToday + (pendingNew[lang] ?? 0) - (checkedToday || checkWaits ? 1 : 0));
+        // sprawdzenia nie zabierają miejsca nowym słowom
+        const pending = Math.max(0, introducedToday + (pendingNew[lang] ?? 0) - Math.min(MAX_CHECKS, checked.size) - (checkWaits ? 1 : 0));
         const allowance = dualSession ? Math.max(0, Math.round(langLimit * throttle) - pending)
             : Math.floor(Math.max(0, langLimit - pending) * throttle);
         newLeft[lang] = allowance;
@@ -1843,7 +1835,7 @@ async function getVocabModel(req: FastifyRequest) {
         lang,
         ...summarize(posterior(evidence), CURVE_RANKS, started),
         observed: {started: cards.length, recalledNow},
-        evidenceSummary: {probe: count('probe'), firstReview: count('first-review')},
+        evidenceSummary: {probe: count('probe')},
         evidence: evidence.map(({rank, ok, kind, skill}) => ({rank, ok, kind, ...(skill ? {skill} : {})})),
         use: {
             curve: summarize(useCurve(jointPosterior(evidence)), CURVE_RANKS, started).curve,
