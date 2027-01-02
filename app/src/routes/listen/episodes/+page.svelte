@@ -2,7 +2,7 @@
 	import { onMount } from 'svelte';
 	import { api, errorMessage, type Episode, type EpisodeLookup, type EpisodeSummary } from '#lib/state/api.js';
 	import { session } from '#lib/state/session.svelte.js';
-	import { scoreTrend, wordAt } from '#lib/episodes.js';
+	import { scoreTrend, splitEpisodes, wordAt } from '#lib/episodes.js';
 	import { page } from '$app/state';
 	import { trackTime } from '#lib/studyTime.js';
 	import { LANG_NAME, type Lang } from '#lib/langs.js';
@@ -48,6 +48,7 @@
 			return trend ? [{ lang, scores: scores.slice(-20), ...trend }] : [];
 		})
 	);
+	const groups = $derived(splitEpisodes(list));
 	const time = (s: number) => `${Math.floor(s / 60)}:${String(Math.floor(s % 60)).padStart(2, '0')}`;
 
 	async function load() {
@@ -199,6 +200,10 @@
 	];
 </script>
 
+{#snippet del(e: EpisodeSummary)}
+	<button type="button" class="btn-quiet text-sm" aria-label="Delete {e.title}" onclick={() => remove(e.id)}>Delete</button>
+{/snippet}
+
 <div class="space-y-5">
 	{#if error}<p class="notice-bad" role="alert">{error}</p>{/if}
 
@@ -348,22 +353,51 @@
 		{:else if !list.length}
 			<p class="text-muted">No episodes yet. Pick a language above: a short story made for your level is ready in a few minutes. After your first finished episode, a new one waits for you each day, in the next language.</p>
 		{:else}
-			<ul class="divide-y divide-line rounded-2xl border border-line bg-panel">
-				{#each list as e (e.id)}
-					<li class="flex flex-wrap items-center gap-3 px-4 py-3">
-						<LangBadge lang={e.lang} />
-						{#if e.status === 'ready'}
-							<button type="button" class="min-w-0 flex-1 cursor-pointer text-left font-medium hover:text-accent-ink" onclick={() => show(e.id)}>{e.title}</button>
-							<span class="text-sm tabular-nums text-muted">{e.score === null ? time(e.durationSec) : `${e.score}%`}</span>
-						{:else if e.status === 'failed'}
-							<span class="min-w-0 flex-1 text-bad">Not made: {e.error}</span>
-						{:else}
-							<span class="min-w-0 flex-1 animate-pulse text-muted" role="status">{e.step || 'Starting'}…</span>
-						{/if}
-						{#if e.status === 'ready' || e.status === 'failed'}<button type="button" class="btn-quiet text-sm" aria-label="Delete {e.title}" onclick={() => remove(e.id)}>Delete</button>{/if}
-					</li>
-				{/each}
-			</ul>
+			<section aria-labelledby="to-listen">
+				<h2 id="to-listen" class="mb-2 font-semibold">To listen <span class="ml-1 font-normal tabular-nums text-muted">{groups.ready}</span></h2>
+				{#if groups.open.length}
+					<ul class="divide-y divide-line rounded-2xl border border-line bg-panel">
+						{#each groups.open as e (e.id)}
+							<li class="flex items-center gap-3 px-4 py-3">
+								<LangBadge lang={e.lang} />
+								{#if e.status === 'ready'}
+									<button type="button" class="min-w-0 flex-1 cursor-pointer text-left hover:text-accent-ink" onclick={() => show(e.id)}>
+										<span class="block font-semibold" lang={e.lang}>{e.title}</span>
+										<span class="text-sm tabular-nums text-muted">{time(e.durationSec)} min</span>
+									</button>
+									{@render del(e)}
+									<button type="button" class="btn-primary" aria-label="Listen to {e.title}" onclick={() => show(e.id)}>Listen</button>
+								{:else if e.status === 'failed'}
+									<span class="min-w-0 flex-1 text-bad">Not made: {e.error}</span>
+									{@render del(e)}
+								{:else}
+									<span class="min-w-0 flex-1 animate-pulse text-muted" role="status">{e.step || 'Starting'}…</span>
+								{/if}
+							</li>
+						{/each}
+					</ul>
+				{:else}
+					<p class="text-muted">You have finished them all. Pick a language above for a new one.</p>
+				{/if}
+			</section>
+			{#if groups.finished.length}
+				<section aria-labelledby="finished">
+					<h2 id="finished" class="mb-2 font-semibold">Finished <span class="ml-1 font-normal tabular-nums text-muted">{groups.finished.length}</span></h2>
+					<ul class="divide-y divide-line rounded-2xl border border-line">
+						{#each groups.finished as e (e.id)}
+							<li class="flex items-center gap-3 px-4 py-3">
+								<LangBadge lang={e.lang} />
+								<button type="button" class="min-w-0 flex-1 cursor-pointer text-left text-muted hover:text-ink" onclick={() => show(e.id)}>
+									<span class="block" lang={e.lang}>{e.title}</span>
+									<span class="text-sm">{new Date(e.finishedAt!).toLocaleDateString('en-GB', { day: 'numeric', month: 'short' })}</span>
+								</button>
+								{@render del(e)}
+								<span class="shrink-0 text-right"><span class="block font-semibold tabular-nums">{e.score}%</span><span class="text-sm text-muted">understood</span></span>
+							</li>
+						{/each}
+					</ul>
+				</section>
+			{/if}
 		{/if}
 	{/if}
 </div>

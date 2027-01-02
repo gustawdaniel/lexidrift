@@ -76,7 +76,7 @@ Krzywa używania = krzywa rozumienia przesunięta o lukę ≥ 0. Uczą ją tylko
 6 dni rozkładają się na kolejne (najwyżej dwukrotność dnia), dni sprzed `since` nie są zaległością. Język wynika z `coverage` i suwaka, nie z ustawień.
 Limit powtórek = czas na słówka / własne tempo z 4 tygodni (`reviewLimit`), nigdy powyżej `maxReviewsPerDay`; używaj go wszędzie zamiast samego ustawienia.
 Czas pisania i słuchania mierzy aplikacja (`trackTime`) i wysyła do `study_time` jako rosnący licznik (`$max`), więc ponowienie nic nie dubluje.
-Piosenki są tylko dodatkiem: nie wypełniają planu słuchania, bo nie sprawdzamy rozumienia.
+Piosenki wliczają się do słuchania, a jeden odcinek skończony z pytaniami zamyka słuchanie na cały dzień, niezależnie od minut.
 
 ## Notatki i pomyłki na karcie słowa
 

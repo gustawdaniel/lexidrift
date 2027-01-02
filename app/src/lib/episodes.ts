@@ -17,3 +17,10 @@ export function scoreTrend(scores: number[]): { recent: number; before: number |
 	const before = scores.slice(-10, -5);
 	return { recent: mean(scores.slice(-5)), before: before.length >= 3 ? mean(before) : null };
 }
+
+// Lista odcinków: najpierw te, które czekają (albo się robią), osobno skończone, od ostatnio skończonego
+export function splitEpisodes<E extends { status: string; finishedAt: string | null }>(list: E[]): { open: E[]; finished: E[]; ready: number } {
+	const open = list.filter((e) => !e.finishedAt);
+	const finished = list.filter((e) => e.finishedAt).sort((a, b) => b.finishedAt!.localeCompare(a.finishedAt!));
+	return { open, finished, ready: open.filter((e) => e.status === 'ready').length };
+}

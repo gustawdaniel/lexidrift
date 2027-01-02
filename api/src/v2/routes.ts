@@ -677,8 +677,12 @@ export async function languageNeeds(database: Db, uid: ObjectId, day: string) {
 
 export async function dayPlan(database: Db, uid: ObjectId, studyPlan: StudyPlan, tz: number, now = new Date()) {
     const today = dayOf(now, tz);
-    const [spent, need] = await Promise.all([spentSince(database, uid, dayOf(new Date(now.getTime() - 14 * DAY_MS), tz)), languageNeeds(database, uid, today)]);
-    return planDay(studyPlan, spent, today, need);
+    const since = new Date(now.getTime() - 14 * DAY_MS);
+    const [spent, need, finished] = await Promise.all([
+        spentSince(database, uid, dayOf(since, tz)), languageNeeds(database, uid, today),
+        database.collection<EpisodeDoc>('episodes').find({userId: uid, 'result.finishedAt': {$gte: since}}, {projection: {'result.finishedAt': 1}}).toArray(),
+    ]);
+    return planDay(studyPlan, spent, today, need, finished.map((e) => dayOf(e.result!.finishedAt, tz)));
 }
 
 async function getPlan(req: FastifyRequest) {
@@ -688,10 +692,13 @@ async function getPlan(req: FastifyRequest) {
     const tz = tzOf(req);
     const now = new Date();
     const day = await dayPlan(database, user._id, user.studyPlan, tz, now);
-    // najpierw odcinek, który już czeka w tym języku
-    const waiting = await database.collection<EpisodeDoc>('episodes').find({userId: user._id, lang: day.listen.lang as Lang, status: 'ready', result: null}, {projection: {title: 1}}).sort({createdAt: -1}).limit(1).next();
+    // odcinek, który już czeka: najpierw w języku z planu, potem tam, gdzie słuchanie da najwięcej. Nowy tylko wtedy, gdy nie ma żadnego.
+    const need = (await languageNeeds(database, user._id, dayOf(now, tz))).listen;
+    const wanted = (lang: string) => (lang === day.listen.lang ? Infinity : need[lang]);
+    const waiting = (await database.collection<EpisodeDoc>('episodes').find({userId: user._id, lang: {$in: settingsOf(user).learningLanguages}, status: 'ready', result: null}, {projection: {title: 1, lang: 1}}).sort({createdAt: -1}).toArray())
+        .reduce<{_id?: ObjectId; title: string; lang: string} | null>((best, e) => (!best || wanted(e.lang) > wanted(best.lang) ? e : best), null);
     return {plan: {
-        ...day, listen: {...day.listen, episode: waiting ? {id: String(waiting._id), title: waiting.title} : null},
+        ...day, listen: {...day.listen, lang: waiting?.lang ?? day.listen.lang, episode: waiting ? {id: String(waiting._id), title: waiting.title} : null},
         reviews: await reviewLimit(database, user, settingsOf(user).maxReviewsPerDay, startOfDay(now, tz)),
     }};
 }

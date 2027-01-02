@@ -15,11 +15,19 @@ it('spreads a missed day over the next days and never more than doubles a day', 
     expect(minutesToday(0, [0, 5])).toBe(0);
 });
 
-it('does not treat days before the plan as missed, and counts songs apart', () => {
+it('does not treat days before the plan as missed, and counts songs as listening', () => {
     const first = planDay(plan, [], '2027-01-01', need);
     expect(first).toMatchObject({words: 30, write: {minutes: 10, done: 0}, listen: {minutes: 10, done: 0}, songs: 0});
     const spent: Spent = [{day: '2027-01-02', kind: 'songs', lang: 'de', minutes: 9}, {day: '2027-01-02', kind: 'listen', lang: 'de', minutes: 4}];
-    expect(planDay(plan, spent, '2027-01-02', need)).toMatchObject({write: {minutes: 12}, listen: {minutes: 12, done: 4}, songs: 9});
+    expect(planDay(plan, spent, '2027-01-02', need)).toMatchObject({write: {minutes: 12}, listen: {minutes: 12, done: 13, finished: false}, songs: 9});
+});
+
+it('one finished episode is enough listening for its day (reported: 2 min left after an episode)', () => {
+    const spent: Spent = [{day: '2027-01-02', kind: 'listen', lang: 'de', minutes: 3}, {day: '2027-01-03', kind: 'listen', lang: 'de', minutes: 3}];
+    expect(planDay(plan, spent, '2027-01-03', need, ['2027-01-03']).listen).toMatchObject({finished: true, done: 3});
+    const owed = (finished: string[]) => planDay({...plan, since: '2027-01-02'}, spent, '2027-01-03', need, finished).listen.minutes;
+    expect(owed(['2027-01-02'])).toBe(10); // bez zaległości
+    expect(owed([])).toBe(11);
 });
 
 it('gives each language time in proportion to what it needs, and keeps the choice during the day', () => {

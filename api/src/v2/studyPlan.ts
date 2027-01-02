@@ -8,7 +8,7 @@ import {State} from './srs';
 const DAY = 86_400_000;
 export const KINDS = ['write', 'listen', 'songs'] as const;
 export type Kind = (typeof KINDS)[number];
-type Planned = 'write' | 'listen'; // piosenki są dodatkiem: nie sprawdzamy, czy je rozumiesz
+type Planned = 'write' | 'listen'; // piosenki wliczają się do słuchania
 
 export interface StudyPlan {minutes: number; words: number; write: number; listen: number; since: string} // udziały sumują się do 1; since = pierwszy dzień planu
 export const studyPlanSchema = z.object({
@@ -72,20 +72,21 @@ export function pickLang<L extends string>(need: Record<L, number>, minutes: Par
     return langs.reduce((a, b) => (owed(b) > owed(a) ? b : a));
 }
 
-export function planDay<L extends string>(plan: StudyPlan, spent: Spent, today: string, need: Record<Planned, Record<L, number>>) {
+export function planDay<L extends string>(plan: StudyPlan, spent: Spent, today: string, need: Record<Planned, Record<L, number>>, finished: string[] = []) {
+    // finished: dni z odcinkiem skończonym razem z pytaniami. Jeden taki odcinek wystarcza na cały dzień słuchania.
     const days = Array.from({length: WEEK}, (_, i) => shift(today, -i - 1)).filter((d) => d >= plan.since);
-    const minutes = (kind: Kind, on: (day: string) => boolean, lang?: string) => spent.filter((s) => s.kind === kind && on(s.day) && (!lang || s.lang === lang)).reduce((s, x) => s + x.minutes, 0);
+    const minutes = (kind: Kind, on: (day: string) => boolean, lang?: string) => spent.filter((s) => (s.kind === kind || (kind === 'listen' && s.kind === 'songs')) && on(s.day) && (!lang || s.lang === lang)).reduce((s, x) => s + x.minutes, 0);
     const one = (kind: Planned) => {
         const daily = plan.minutes * plan[kind];
         const langs = Object.keys(need[kind]) as L[];
         const recent = Object.fromEntries(langs.map((l) => [l, minutes(kind, (d) => d < today, l)])) as Record<L, number>;
         return {
-            minutes: Math.round(minutesToday(daily, days.map((d) => minutes(kind, (x) => x === d)))),
+            minutes: Math.round(minutesToday(daily, days.map((d) => Math.max(minutes(kind, (x) => x === d), kind === 'listen' && finished.includes(d) ? daily : 0)))),
             done: minutes(kind, (d) => d === today),
             lang: pickLang(need[kind], recent, daily),
         };
     };
-    return {words: Math.round(plan.minutes * plan.words), write: one('write'), listen: one('listen'), songs: minutes('songs', (d) => d === today)};
+    return {words: Math.round(plan.minutes * plan.words), write: one('write'), listen: {...one('listen'), finished: finished.includes(today)}, songs: minutes('songs', (d) => d === today)};
 }
 
 // ---- ile powtórek mieści się w czasie na słówka ----

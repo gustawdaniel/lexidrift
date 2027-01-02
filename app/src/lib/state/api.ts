@@ -399,8 +399,8 @@ export interface DayPlan {
 	words: number;
 	reviews: number; // tyle powtórek mieści się w czasie na słówka
 	write: PlanPart;
-	listen: PlanPart & { episode: { id: string; title: string } | null };
-	songs: number;
+	listen: PlanPart & { finished: boolean; episode: { id: string; title: string } | null };
+	songs: number; // z tego piosenki; są już w listen.done
 }
 
 export interface Me {

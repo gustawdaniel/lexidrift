@@ -324,7 +324,9 @@ describe('day plan', () => {
 
         await db.collection('episodes').insertOne({userId: id, lang: LANG, status: 'ready', result: null, title: 'Un gato', createdAt: new Date()});
         const after = (await get('/v2/plan')).plan;
-        expect(after).toMatchObject({songs: 1, write: {done: 2}, listen: {done: 0, episode: {title: 'Un gato'}}});
+        expect(after).toMatchObject({songs: 1, write: {done: 2}, listen: {done: 1, finished: false, episode: {title: 'Un gato'}}});
+        await db.collection('episodes').updateOne({userId: id}, {$set: {result: {score: 80, answers: [], finishedAt: new Date()}}});
+        expect((await get('/v2/plan')).plan.listen).toMatchObject({finished: true, episode: null});
         expect((await put(null)).json().studyPlan).toBeNull();
         expect((await get('/v2/session?limit=5')).stats).toMatchObject({dueTotal: 30, postponed: 0});
     });

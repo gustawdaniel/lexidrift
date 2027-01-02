@@ -41,7 +41,8 @@
 	$effect(() => {
 		if (session.me?.studyPlan) void dayPlan.load(); // dopiero gdy wiadomo, czyje to konto
 	});
-	const leftOf = (p: PlanPart) => Math.max(0, Math.ceil(p.minutes - p.done));
+	const closed = (p: PlanPart & { finished?: boolean }) => Boolean(p.finished) || Math.round(p.done) >= p.minutes; // tak samo zaokrąglone jak na pasku
+	const leftOf = (p: PlanPart & { finished?: boolean }) => (closed(p) ? 0 : Math.max(1, p.minutes - Math.round(p.done)));
 	const writeUrl = $derived(`/write?lang=${plan?.write.lang}`);
 	const listenUrl = $derived(plan?.listen.episode ? `/listen/episodes?open=${plan.listen.episode.id}` : '/listen/episodes');
 
@@ -87,8 +88,8 @@
 		</div>
 	</div>
 {/snippet}
-{#snippet part(name: string, p: PlanPart, href: string, hint: string)}
-	<a {href} class="block rounded hover:text-ink">{@render meter(name, `${Math.round(p.done)} / ${p.minutes} min`, p.minutes ? Math.min(1, p.done / p.minutes) : 1, 'bg-test', hint)}</a>
+{#snippet part(name: string, p: PlanPart & { finished?: boolean }, href: string, hint: string)}
+	<a {href} class="block rounded hover:text-ink">{@render meter(name, p.finished ? 'Done' : `${Math.round(p.done)} / ${p.minutes} min`, closed(p) ? 1 : p.done / p.minutes, 'bg-test', hint)}</a>
 {/snippet}
 {#if learn.practiceCount > 0 || learn.today.answers || learn.progress.total}
 	{@const drill = learn.practiceCount > 0}
@@ -210,7 +211,7 @@
 					<li class="flex flex-wrap items-center justify-between gap-3">
 						<div class="min-w-0">
 							<h2 class="font-semibold">Listen in {LANG_NAME[plan.listen.lang]}</h2>
-							<p class="mt-0.5 text-muted">{leftOf(plan.listen)} min left{plan.listen.episode ? `: ${plan.listen.episode.title}` : '. Make a new episode first'}{#if Math.round(plan.songs)}. Songs today: {Math.round(plan.songs)} min extra{/if}</p>
+							<p class="mt-0.5 text-muted">{plan.listen.episode ? `“${plan.listen.episode.title}” is enough for today` : 'One episode is enough for today'}, or {leftOf(plan.listen)} more min of songs</p>
 						</div>
 						<a href={listenUrl} class="btn-primary h-11 px-5">{plan.listen.episode ? 'Listen' : 'New episode'}</a>
 					</li>
