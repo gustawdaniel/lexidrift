@@ -2,7 +2,7 @@
 	import { LANG_NAME, statsWordUrl } from '#lib/langs.js';
 	import { pc, wilson } from '#lib/stats/log.js';
 	import { stats } from '#lib/stats/state.svelte.js';
-	import { BANDS, byBand, countLevels, difference, goalFor, historyOf, inGoal, LEVELS, MIN_COMPARE, type Rate, split, sumRates, timeToUse, toActivate, writingSummary } from '#lib/stats/vocabulary.js';
+	import { BANDS, byBand, countLevels, difference, goalFor, gapsOf, historyOf, inGoal, LEVELS, MIN_COMPARE, type Rate, split, sumRates, timeToUse, toActivate, writingSummary } from '#lib/stats/vocabulary.js';
 	import { vocabulary } from '#lib/stats/vocabulary.svelte.js';
 	import LangBadge from '#lib/ui/LangBadge.svelte';
 	import Bars from '#lib/ui/stats/Bars.svelte';
@@ -22,6 +22,10 @@
 	const all = $derived(split(words));
 	const goal = $derived(split(v ? inGoal(v, words) : []));
 	const bands = $derived(byBand(words));
+	let view = $state('Both');
+	const gaps = $derived(gapsOf(v?.history ?? [], langs));
+	const overlap = (s: ReturnType<typeof split>) => Math.max(0, s.understand - s.onlyUnderstand - s.untested);
+	const dual = $derived(v?.memoryModel === 'dual-v1');
 	const history = $derived(historyOf(v?.history ?? [], langs));
 	const next = $derived(v ? toActivate(v, words, 24) : []);
 	const perLang = $derived(v ? langs.map((lang) => {
@@ -78,8 +82,8 @@
 
 	const gapFinding = $derived.by(() => {
 		if (goal.understand < 1) return null;
-		const tested = goal.use + goal.onlyUnderstand;
-		const start = `Of about ${n(goal.understand)} frequent words you understand, you can use about ${n(goal.use)} yourself.`;
+		const tested = overlap(goal) + goal.onlyUnderstand;
+		const start = `Of about ${n(goal.understand)} frequent words you understand, you can use about ${n(overlap(goal))} yourself.`;
 		return goal.untested > tested ? `${start} Most of the rest was never tested in use, so the real number may be higher.` : start;
 	});
 	const trend = $derived.by(() => {
@@ -101,11 +105,32 @@
 	{:else}
 		<div class="space-y-4">
 			<div class="metrics">
-				<Metric label="You understand" value={n(all.understand)} sub="of {all.started} words started" help="Sum of the chances that you know the meaning now" />
-				<Metric label="You can use" value={n(all.use)} sub={all.understand ? `${pc(all.use / all.understand)} of what you understand` : undefined} help="Sum of the chances that you can produce the word from memory now" />
-				<Metric label="Only understand" value={n(all.onlyUnderstand)} sub="{n(goal.onlyUnderstand)} of them frequent" help="Tested in use, and the word usually did not come" />
+				<Metric label="Passive" value={n(all.understand)} sub="of {all.started} words started" help="Sum of the chances that you know the meaning now" />
+				<Metric label="Active" value={n(all.use)} sub={all.understand ? `${pc(overlap(all) / all.understand)} of what you understand` : undefined} help="Sum of the chances that you can produce the word from memory now" />
+				<Metric label="Tested gap" value={n(all.onlyUnderstand)} sub="{n(goal.onlyUnderstand)} of them frequent" help="Sum of the positive differences between passive and active recall for words tested in use" />
 				<Metric label="Not tested in use" value={n(all.untested)} sub="{n(goal.untested)} of them frequent" help="Asked only for the meaning, or produced only on the day you met the word" />
 			</div>
+
+			<Panel title="Is the gap closing?" finding={trend} sub={view === 'Gap' ? 'The tested gap counts only words with both estimates. Untested words are shown separately.' : dual ? 'Dual FSRS · Estimated words over 42 days, including earlier answers replayed with this model.' : 'Estimated words over 42 days.'}>
+				<div class="mb-3 flex flex-wrap gap-2">
+					{#each gaps.length ? ['Both', 'Active', 'Passive', 'Gap'] : ['Both', 'Active', 'Passive'] as option}
+						<button type="button" class="btn-quiet" class:font-bold={option === view} aria-pressed={option === view} onclick={() => view = option}>{option}</button>
+					{/each}
+				</div>
+				<LineChart
+					series={view === 'Gap' ? [
+						{ key: 'gap', label: 'Tested gap', color: 'var(--stage-young)', points: gaps.map(h => ({ x: h.t, y: h.gap })) },
+						{ key: 'untested', label: 'Untested in use', dashed: true, color: 'var(--effort-review)', points: gaps.map(h => ({ x: h.t, y: h.untested })) }
+					] : [
+						{ key: 'understand', label: 'Passive', color: 'var(--effort-review)', points: history.map((h) => ({ x: h.t, y: h.understand })) },
+						{ key: 'use', label: 'Active', color: 'var(--stage-mature)', points: history.map((h) => ({ x: h.t, y: h.use })) }
+					].filter(s => view === 'Both' || s.key === (view === 'Active' ? 'use' : 'understand'))}
+					xScale="time"
+					xFormat={short}
+					yFormat={n}
+					height={200}
+				/>
+			</Panel>
 
 			<Panel
 				title="How far has each word come?"
@@ -130,10 +155,10 @@
 					read: 'Each column is what you understand. The solid part you can also produce from memory.',
 					action: 'Close the gap on the left. On the right a gap is normal and costs you nothing.'
 				}}
-				method="Two memories are rebuilt from your answers with the same FSRS model. Giving the meaning counts for understanding. Producing the word (translation, gap, phrase, own text) counts for both, and failing to produce it lowers only use. The first answer of a day counts, and a word is tested in use only once you produced it on a later day than you met it. Numbers are sums of recall chances, only for words practised here, so words you know from elsewhere are missing."
+				method={dual ? 'Two FSRS states estimate recognition and production separately. Each scheduled answer updates the tested skill and can also affect the other. We replay earlier answers with the same model. Active estimates appear after a production attempt on a later day.' : 'Figures sum estimated recall probabilities. Active recall is shown after a production attempt on a later day.'}
 			>
 				<StackedBars
-					items={bands.map((b) => ({ label: b.label, values: { use: b.use, only: b.onlyUnderstand, untested: b.untested }, note: `${b.started} started` }))}
+					items={bands.map((b) => ({ label: b.label, values: { use: overlap(b), only: b.onlyUnderstand, untested: b.untested }, note: `${b.started} started` }))}
 					segments={[{ key: 'use', label: 'Can use', color: 'var(--stage-mature)' }, { key: 'only', label: 'Only understand', color: 'var(--stage-young)' }, { key: 'untested', label: 'Not tested in use', color: 'var(--viz-axis)' }]}
 					format={n}
 					height={190}
@@ -153,18 +178,6 @@
 				{/if}
 			</Panel>
 
-			<Panel title="Is the gap closing?" finding={trend} sub="Words you understand and words you can use, day by day.">
-				<LineChart
-					series={[
-						{ key: 'understand', label: 'Understand', color: 'var(--effort-review)', points: history.map((h) => ({ x: h.t, y: h.understand })) },
-						{ key: 'use', label: 'Can use', color: 'var(--stage-mature)', points: history.map((h) => ({ x: h.t, y: h.use })) }
-					]}
-					xScale="time"
-					xFormat={short}
-					yFormat={n}
-					height={200}
-				/>
-			</Panel>
 
 			<Panel
 				title="Do you know the word, or only the sentence?"
@@ -218,7 +231,7 @@
 									<td>{n(l.all.understand)}</td>
 									<td>{n(l.all.use)}</td>
 									<td class="text-muted">first {l.goal}</td>
-									<td>{l.aim.understand >= 1 ? pc(l.aim.use / l.aim.understand) : '—'}</td>
+									<td>{l.aim.understand >= 1 ? pc(overlap(l.aim) / l.aim.understand) : '—'}</td>
 									<td class="text-muted">{n(l.all.untested)}</td>
 								</tr>
 							{/each}

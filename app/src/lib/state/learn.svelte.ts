@@ -85,10 +85,11 @@ export function confusable(a: string, b: string): boolean {
 	return levenshtein(x, y) <= (Math.max(x.length, y.length) >= 6 ? 2 : 1);
 }
 
-const understandOnly = (e: Entry) => e.item.goal === 'understand' && !e.item.definition.functionWord;
+const understandOnly = (e: Entry) => e.item.dualRecall ? e.isNew || e.mode === 'recognize' : e.item.goal === 'understand' && !e.item.definition.functionWord;
 
 // Kolejność trybów dla nowego słowa: rozpoznanie → przywołanie → zdanie z luką; rzadkie słowo tylko rozpoznajemy
 function newWordMode(entry: Entry): AnswerMode {
+	if (entry.item.dualRecall) return 'recognize';
 	if (entry.item.definition.functionWord) return 'chunk';
 	if (understandOnly(entry)) return 'recognize';
 	return (['recognize', 'produce', 'cloze'] as const)[Math.min(entry.streak, 2)];
@@ -653,7 +654,7 @@ class LearnState {
 		return {
 			key: `${item.definition.id}:${this.seq++}`,
 			item,
-			mode: item.kind === 'new' && item.probe ? (item.definition.functionWord ? 'chunk' : 'recognize') : item.mode,
+			mode: item.kind === 'new' && item.probe ? (!item.dualRecall && item.definition.functionWord ? 'chunk' : 'recognize') : item.mode,
 			isNew: item.kind === 'new',
 			isProbe: item.kind === 'new' && Boolean(item.probe),
 			isPractice: item.kind === 'practice',
@@ -838,13 +839,15 @@ class LearnState {
 				gap,
 				committed: entry.committed || commit,
 				// po błędzie łatwiejsze pytanie; nowe słowo idzie dalej ścieżką rozpoznanie → przywołanie → luka
-				mode: entry.item.definition.functionWord
-					? 'chunk'
-					: !p.correct
-						? 'recognize'
-						: entry.isNew
-							? newWordMode({ ...entry, streak })
-							: entry.item.mode
+				mode: entry.item.dualRecall
+					? 'recognize'
+					: entry.item.definition.functionWord
+						? 'chunk'
+						: !p.correct
+							? 'recognize'
+							: entry.isNew
+								? newWordMode({ ...entry, streak })
+								: entry.item.mode
 			};
 			this.reinsert(rest, next, gap);
 		}

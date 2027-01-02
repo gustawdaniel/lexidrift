@@ -298,6 +298,7 @@ export interface WordMemoryHistory {
 }
 
 export interface SessionItem {
+	dualRecall?: boolean;
 	note?: WordNote | null; // nie pokazywać przed odpowiedzią (chyba że jako podpowiedź)
 	kind: 'new' | 'review' | 'practice';
 	lang: Lang;

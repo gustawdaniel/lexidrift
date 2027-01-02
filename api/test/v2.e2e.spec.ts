@@ -223,6 +223,11 @@ describe('daily review limit', () => {
         return {id, app, headers, get, answer};
     }
 
+    it('scales the opt-in daily allowance with postponed reviews relative to the user limit', async () => {
+        const {get} = await backlog({memoryModel:'dual-v1', newPerDay:10, maxReviewsPerDay:3});
+        expect((await get()).stats.newLeft[LANG]).toBe(6);
+    });
+
     it('gives the words closest to being forgotten and postpones the rest', async () => {
         const {get} = await backlog();
         const res = await get();
@@ -1941,4 +1946,26 @@ describe('case duplicates', () => {
             });
         });
     });
+});
+
+it('replays old reviews on opt-in and records both predictions before the answer', async () => {
+    const app = await testApp();
+    const {id, auth} = await seedUser(db);
+    const definitionId = defs.get('casa')!;
+    const answer = (mode: string, commit = true) => app.inject({method:'POST', url:'/v2/review', headers:auth,
+        payload:{definitionId:String(definitionId), mode, correct:true, rating:3, timeTakenMs:2000, commit}});
+    expect((await answer('recognize')).statusCode).toBe(200);
+    const cards = db.collection('srs_cards');
+    expect((await cards.findOne({userId:id}))?.dual).toBeUndefined();
+    await db.collection('users').updateOne({_id:id}, {$set:{memoryModel:'dual-v1'}});
+    expect((await answer('produce')).statusCode).toBe(200);
+    const card = await cards.findOne({userId:id});
+    expect(card?.dual.passive.reps).toBe(2);
+    expect(card?.dual.active.reps).toBe(1);
+    expect(card?.due).toEqual(card?.dual.active.due);
+    const saved = await db.collection('srs_reviews').findOne({userId:id, mode:'produce'});
+    expect(saved?.forecast).toEqual({model:'dual-v1', passive:expect.any(Number), active:null});
+    expect((await answer('chunk',false)).statusCode).toBe(200);
+    expect(await cards.findOne({userId:id})).toEqual(card);
+    expect((await db.collection('srs_reviews').findOne({userId:id, mode:'chunk'}))?.forecast.active).toBeGreaterThan(0);
 });

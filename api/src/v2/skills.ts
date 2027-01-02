@@ -3,6 +3,7 @@
 import type {Db, ObjectId} from 'mongodb';
 import {createEmptyCard, Rating, type Card, type Grade} from 'ts-fsrs';
 import {type CardDoc, recallAfter, scheduler} from './srs';
+import {dualVersion, replayStep, type Pair, type Observation} from './dual';
 import {ladder, type LadderRow, PROMPTS_SINCE} from './ladder';
 
 const DAY = 86_400_000;
@@ -61,7 +62,7 @@ export function replay(rows: SkillRow[], tz = 0): Map<string, Skills> {
 // Szansa przypomnienia w danej chwili; null = ta umiejętność nie była jeszcze sprawdzana
 export function recallAt(memory: Memory, t: number): number | null {
     const state = [...memory].reverse().find((m) => m.at <= t);
-    return state ? recallAfter(state.stability, (t - state.at) / DAY) : null;
+    return state ? recallAfter(state.stability, (t - +(state.card.last_review ?? state.at)) / DAY) : null;
 }
 
 export const useAt = (s: Skills, t: number) => (s.testedAt !== null && s.testedAt <= t ? recallAt(s.active, t) : null);
@@ -69,12 +70,33 @@ export const useAt = (s: Skills, t: number) => (s.testedAt !== null && s.testedA
 const r3 = (v: number | null) => (v === null ? null : Math.round(v * 1000) / 1000);
 
 export async function skillsOf(database: Db, uid: ObjectId, tz = 0): Promise<{rows: LadderRow[]; cards: CardDoc[]; skills: Map<string, Skills>}> {
-    const [rows, cards] = await Promise.all([
-        database.collection<LadderRow>('srs_reviews')
-            .find({userId: uid, event: {$in: ['answer', null]}} as object, {projection: {_id: 0, definitionId: 1, mode: 1, correct: 1, hintLevel: 1, committed: 1, reviewedAt: 1, lang: 1, prompt: 1, sentenceSource: 1}}).toArray(),
+    const [user, rows, cards] = await Promise.all([
+        database.collection('users').findOne({_id:uid}, {projection:{memoryModel:1}}),
+        database.collection<LadderRow & Observation>('srs_reviews')
+            .find({userId: uid, event: {$in: ['answer', null]}} as object, {projection: {_id: 0, definitionId: 1, mode: 1, correct: 1, hintLevel: 1, rating: 1, committed: 1, reviewedAt: 1, lang: 1, prompt: 1, sentenceSource: 1}}).sort({reviewedAt:1, _id:1}).toArray(),
         database.collection<CardDoc>('srs_cards').find({userId: uid}).toArray(),
     ]);
-    return {rows, cards, skills: replay(rows, tz)};
+    if (user?.memoryModel !== dualVersion) return {rows, cards, skills: replay(rows, tz)};
+    const skills = new Map<string, Skills>();
+    const states = new Map<string, Pair>();
+    for (const r of rows) {
+        const id = String(r.definitionId);
+        const prev = states.get(id) ?? {};
+        const next = replayStep(prev, r);
+        if (next === prev) continue;
+        states.set(id, next);
+        const s: Skills = skills.get(id) ?? {passive: [], active: [], testedAt: null};
+        const t = +r.reviewedAt;
+        for (const key of ['passive','active'] as const) {
+            const card = next[key];
+            if (card && card !== prev[key]) s[key].push({at:t, stability:card.stability, card});
+        }
+        const start = Math.min(s.passive[0]?.at ?? Infinity, s.active[0]?.at ?? Infinity);
+        const day = (ms:number) => Math.floor((ms - tz * 60000) / DAY);
+        if (PRODUCTIVE.has(r.mode) && day(t) > day(start)) s.testedAt ??= t;
+        skills.set(id, s);
+    }
+    return {rows, cards, skills};
 }
 
 export async function vocabularyReport(database: Db, uid: ObjectId, tz: number, known: Awaited<ReturnType<typeof skillsOf>>, inTexts: (c: CardDoc) => boolean, now = Date.now()) {
@@ -91,16 +113,20 @@ export async function vocabularyReport(database: Db, uid: ObjectId, tz: number, 
         return {id: c.definitionId.toHexString(), word: c.word, lang: c.lang, rank: c.rank, passive: r3(recallAt(s.passive, now)), active: r3(useAt(s, now)), level: levels.get(c.definitionId.toHexString()) ?? 'met'};
     });
     const history = Array.from({length: HISTORY_DAYS}, (_, i) => now - (HISTORY_DAYS - 1 - i) * DAY).flatMap((t) => {
-        const sums = new Map<string, {passive: number; active: number}>();
+        const sums = new Map<string, {passive: number; active: number; gap:number; untested:number}>();
         for (const c of cards) {
             const s = skills.get(c.definitionId.toHexString());
             if (!s) continue;
-            const sum = sums.get(c.lang) ?? {passive: 0, active: 0};
-            sum.passive += recallAt(s.passive, t) ?? 0;
-            sum.active += useAt(s, t) ?? 0;
+            const sum = sums.get(c.lang) ?? {passive: 0, active: 0, gap:0, untested:0};
+            const passive = recallAt(s.passive, t) ?? 0;
+            const active = useAt(s, t);
+            sum.passive += passive;
+            sum.active += active ?? 0;
+            if (active === null) sum.untested += passive;
+            else sum.gap += Math.max(0, passive - active);
             sums.set(c.lang, sum);
         }
-        return [...sums].map(([lang, s]) => ({t, lang, passive: Math.round(s.passive * 10) / 10, active: Math.round(s.active * 10) / 10}));
+        return [...sums].map(([lang, s]) => ({t, lang, gap: r3(s.gap)!, untested: r3(s.untested)!, passive: Math.round(s.passive * 10) / 10, active: Math.round(s.active * 10) / 10}));
     });
     return {words, history, novelty, sources, toUse: toUse.map((x) => ({...x, days: Math.round(x.days * 10) / 10}))};
 }

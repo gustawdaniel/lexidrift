@@ -58,3 +58,10 @@ it('time to use follows Kaplan–Meier: waiting words count until today', () => 
 	expect(timeToUse([waiting(3), waiting(5)])).toMatchObject({ median: null });
 	expect(timeToUse([]).curve).toHaveLength(1);
 });
+
+it('keeps passive independent when active recall is stronger and separates untested words', async () => {
+    const {gapsOf} = await import('./vocabulary');
+    expect(split([w('uno',1,.4,.9)])).toMatchObject({understand:.4, use:.9, onlyUnderstand:0});
+    const day = {t:1, passive:4, active:2, gap:1, untested:1};
+    expect(gapsOf([{...day,lang:'es'},{...day,lang:'de'}],['es'])).toEqual([{t:1,gap:1,untested:1}]);
+});

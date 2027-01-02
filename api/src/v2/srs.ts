@@ -17,12 +17,13 @@ const schedulerFor = (retention: number) => fsrs(generatorParameters({
 // Rzadsze wystarczy rozumieć: pytamy o znaczenie przy 80%, więc wracają rzadziej i zostaje czas na więcej słów.
 export type Goal = 'use' | 'understand';
 export const RETENTION: Record<Goal, number> = {use: 0.9, understand: 0.8};
-const schedulers = {use: schedulerFor(RETENTION.use), understand: schedulerFor(RETENTION.understand)};
+export const schedulers = {use: schedulerFor(RETENTION.use), understand: schedulerFor(RETENTION.understand)};
 export const scheduler = schedulers.use;
 export const DEFAULT_ACTIVE_GOAL = 2000; // tyle najczęstszych słów chcę sam używać
 export const goalOf = (rank: number, activeGoal: number): Goal => (rank <= activeGoal ? 'use' : 'understand');
 
 export interface CardDoc {
+    dual?: import('./dual').Pair;
     userId: ObjectId;
     definitionId: ObjectId; // ten sam typ co definitions._id i srs_reviews.definitionId (migracja 2026-12-12)
     lang: string;

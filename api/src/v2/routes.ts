@@ -9,8 +9,9 @@ import {config} from '../config';
 import type {Grade} from 'ts-fsrs';
 import {
     type CardDoc, DEFAULT_MEDIAN_LATENCY, isFunctionWord, modeFor, normalizedLatency, Rating, ratingFromScore,
-    DEFAULT_ACTIVE_GOAL, type Goal, goalOf, RETENTION, retrievability, review, scoreAnswer, State,
+    DEFAULT_ACTIVE_GOAL, type Goal, goalOf, RETENTION, retrievability, review, scoreAnswer, State, toFsrsCard,
 } from './srs';
+import {dualVersion, fitted, probability, question, productive, replayStep, step, type Observation, type Pair} from './dual';
 import {detailedStats, statsLog} from './stats';
 import {type PushSubscriptionDoc, type Reminder, parseTime, pushConfigured, sendToUser} from './reminders';
 import {
@@ -95,6 +96,7 @@ type Lang = z.infer<typeof langSchema>;
 const MAX_LEXIFY_CALLS_PER_SESSION = 3;
 
 interface UserDoc {
+    memoryModel?: string;
     _id: ObjectId;
     email: string;
     fullName: string;
@@ -612,6 +614,7 @@ const sessionQuery = z.object({
 });
 
 type SessionItem = {
+    dualRecall?: boolean;
     kind: 'review' | 'new' | 'practice'; lang: string; mode: string; goal: Goal; dueAt?: string;
     card?: { state: number; stability: number; reps: number; lapses: number; retrievability: number };
     explain: { via: Lang; mono: boolean };
@@ -696,14 +699,32 @@ async function getSession(req: FastifyRequest) {
     const dueCandidates = allDue.filter((c) => !excludedIds.has(c.definitionId.toHexString()));
     // powtórki czekające już w kolejce na urządzeniu też mieszczą się w limicie
     const reviewSlots = Math.max(0, load.left - (allDue.length - dueCandidates.length));
+    const dualSession = user.memoryModel === dualVersion;
+    if (dualSession) {
+        const missing = dueCandidates.filter(c => !c.dual);
+        const byId = new Map(missing.map(c => [String(c.definitionId), c]));
+        if (missing.length) {
+            const rows = database.collection<Observation & {definitionId:ObjectId}>('srs_reviews').find(
+                {userId:uid, committed:true, definitionId:{$in:missing.map(c => c.definitionId)}} as object,
+                {projection:{definitionId:1, mode:1, reviewedAt:1, rating:1, committed:1}},
+            ).sort({reviewedAt:1, _id:1});
+            for await (const row of rows) {
+                const c = byId.get(String(row.definitionId))!;
+                c.dual = replayStep(c.dual ?? {}, row, goal(c));
+            }
+        }
+    }
     const dueCards = dueCandidates
-        .map((c) => ({c, r: retrievability(c, now)}))
-        // względem celu: rzadkie słowo z 80% jest dopiero na czas, częste z 80% już spóźnione
-        .sort((a, b) => a.r / RETENTION[goal(a.c)] - b.r / RETENTION[goal(b.c)])
+        .map(c => {
+            const q = dualSession && c.dual ? question(c.dual, now, goal(c), false) : undefined;
+            return {c, r:q?.r ?? retrievability(c, now), target:q?.mode === 'recognize' ? RETENTION.understand : RETENTION[goal(c)]};
+        })
+        .sort((a,b) => a.r / a.target - b.r / b.target || a.c.rank - b.c.rank)
         .slice(0, Math.min(limit, reviewSlots));
 
-    // nowych mniej, gdy zaległości rosną (liczą się wszystkie, także odłożone przez limit)
-    const throttle = load.waiting > 100 ? 0 : load.waiting > 50 ? 0.5 : 1;
+    // W eksperymencie zaległość mierzymy w dniach powtórek przy limicie użytkownika.
+    const throttle = dualSession ? maxReviewsPerDay / (maxReviewsPerDay + load.postponed)
+        : load.waiting > 100 ? 0 : load.waiting > 50 ? 0.5 : 1;
     const budget = {lexifyCalls: MAX_LEXIFY_CALLS_PER_SESSION};
     const newLeft: Record<string, number> = {};
     const freshDefs: {def: DefinitionDoc; probe: boolean; queued?: QueuedMeta}[] = [];
@@ -713,7 +734,9 @@ async function getSession(req: FastifyRequest) {
         const introducedToday = await cards.countDocuments({userId: uid, lang, createdAt: {$gte: today}})
             + await database.collection('srs_reviews').countDocuments({userId: uid, lang, probe: true, correct: false, reviewedAt: {$gte: today}});
         const langLimit = newPerDayByLang[lang] ?? newPerDay;
-        const allowance = Math.floor(Math.max(0, langLimit - introducedToday - (pendingNew[lang] ?? 0)) * throttle);
+        const pending = introducedToday + (pendingNew[lang] ?? 0);
+        const allowance = dualSession ? Math.max(0, Math.round(langLimit * throttle) - pending)
+            : Math.floor(Math.max(0, langLimit - pending) * throttle);
         newLeft[lang] = allowance;
         const defs = await nextNewDefinitions(database, uid, lang, Math.min(allowance, perLangSlots), budget, excluded);
         freshDefs.push(...defs.filter((d) => !excluded.includes(d.def._id.toHexString())).slice(0, Math.min(allowance, perLangSlots)));
@@ -727,14 +750,16 @@ async function getSession(req: FastifyRequest) {
         const def = dueDefs.get(c.definitionId.toHexString());
         if (!def) return [];
         return [{
-            kind: 'review' as const, lang: c.lang, mode: modeFor(c, isFunctionWord(def.examples), goal(c)), goal: goal(c), dueAt: c.due.toISOString(),
+            kind: 'review' as const, dualRecall: dualSession, lang: c.lang, mode: dualSession && c.dual
+                ? question(c.dual, now, goal(c), isFunctionWord(def.examples)).mode
+                : modeFor(c, isFunctionWord(def.examples), goal(c)), goal: goal(c), dueAt: c.due.toISOString(),
             card: {state: c.state, stability: c.stability, reps: c.reps, lapses: c.lapses, retrievability: r},
             explain: explainFor(c.lang as Lang, explainVia[c.lang as Lang], c, mature[c.lang] ?? 0),
             definition: publicDefinition(def),
         }];
     });
     const newItems = freshDefs.map(({def: d, probe, queued}) => ({
-        kind: 'new' as const, lang: d.lang, mode: 'learn' as const, goal: goal(d), probe,
+        kind: 'new' as const, dualRecall: dualSession, lang: d.lang, mode: 'learn' as const, goal: goal(d), probe,
         ...(queued ? {queued} : {}),
         explain: explainFor(d.lang, explainVia[d.lang], null, mature[d.lang] ?? 0),
         definition: publicDefinition(d),
@@ -997,13 +1022,32 @@ async function saveReview(uid: ObjectId, body: z.infer<typeof reviewBody>) {
     const existing = await cards.findOne({userId: uid, definitionId: definitionOid});
     const now = reviewTime(body, existing?.last_review);
     let card: CardDoc | null = existing;
+    const user = await loadUser(database, uid);
+    const dual = user.memoryModel === dualVersion;
+    const {activeGoalByLang} = settingsOf(user);
+    const goal = goalOf(definition.rank, activeGoalByLang[definition.lang] ?? DEFAULT_ACTIVE_GOAL);
+    let memory: Pair = existing?.dual ?? {};
+    // Pierwsza odpowiedź po włączeniu modelu odtwarza historię bez masowej migracji.
+    if (dual && existing && !existing.dual) {
+        const rows = await database.collection<Observation>('srs_reviews').find(
+            {userId: uid, definitionId: definitionOid, committed: true} as object,
+            {projection: {mode:1, reviewedAt:1, rating:1, committed:1}},
+        ).sort({reviewedAt:1, _id:1}).toArray();
+        for (const row of rows) memory = replayStep(memory, row, goal);
+        if (!memory.active && !memory.passive) memory = {passive: toFsrsCard(existing, now), active: toFsrsCard(existing, now)};
+    }
+    const forecast = dual ? {model: dualVersion, passive: probability(memory.passive, now), active: probability(memory.active, now)} : undefined;
     if (body.commit && body.event === 'answer') {
-        const {activeGoalByLang} = settingsOf(await loadUser(database, uid));
-        const next = review(existing, rating, now, goalOf(definition.rank, activeGoalByLang[definition.lang] ?? DEFAULT_ACTIVE_GOAL));
+        // Jeden termin na słowo, wyznaczony przez faktycznie ćwiczoną kompetencję.
+        const updated = dual ? step(memory, body.mode, rating, now, goal, fitted) : undefined;
+        const next = updated ? updated[productive(body.mode) ? 'active' : 'passive']! : review(existing, rating, now, goal);
         const doc: Omit<CardDoc, 'createdAt'> = {
+            ...(updated ? {dual: updated} : {}),
             userId: uid, definitionId: definitionOid, lang: definition.lang, word: definition.word, rank: definition.rank,
             due: next.due, stability: next.stability, difficulty: next.difficulty, scheduled_days: next.scheduled_days,
-            learning_steps: next.learning_steps, reps: next.reps, lapses: next.lapses,
+            learning_steps: next.learning_steps,
+            reps: dual ? (existing?.reps ?? 0) + 1 : next.reps,
+            lapses: dual ? (existing?.lapses ?? 0) + Number(!!existing && rating === Rating.Again) : next.lapses,
             state: next.state, last_review: next.last_review, updatedAt: now,
         };
         await cards.updateOne({userId: uid, definitionId: definitionOid}, {$set: doc, $setOnInsert: {createdAt: now}}, {upsert: true});
@@ -1022,6 +1066,7 @@ async function saveReview(uid: ObjectId, body: z.infer<typeof reviewBody>) {
     }
     await database.collection('srs_reviews').insertOne({
         userId: uid, definitionId: new ObjectId(body.definitionId), lang: definition.lang, word: definition.word,
+        ...(forecast ? {forecast} : {}),
         mode: body.mode, event: body.event, correct: body.correct ?? null, hintLevel: body.hintLevel, answer: body.answer ?? null, expected: body.expected ?? null,
         timeTakenMs: body.timeTakenMs, answerLength, latencyNorm: body.correct ? normalizedLatency(body.timeTakenMs, answerLength) : null,
         shownAt: body.shownAt ? new Date(body.shownAt) : null,
@@ -1035,7 +1080,8 @@ async function saveReview(uid: ObjectId, body: z.infer<typeof reviewBody>) {
         gapMs: body.gapMs ?? null, variant: body.variant ?? null, prompt: body.prompt ?? null, shownTranslation: body.shownTranslation ?? null, sentenceSource: body.sentenceSource ?? null, probe: body.probe ?? false,
         stateBefore: existing?.state ?? State.New, stateAfter: card?.state ?? State.New,
         // przewidywana przez FSRS szansa przypomnienia w chwili pytania (do wykresu kalibracji)
-        retrievabilityBefore: existing && existing.state !== State.New ? retrievability(existing, now) : null,
+        retrievabilityBefore: forecast ? (productive(body.mode) ? forecast.active : forecast.passive)
+            : existing && existing.state !== State.New ? retrievability(existing, now) : null,
         elapsedDaysBefore: existing?.last_review ? (now.getTime() - existing.last_review.getTime()) / 86_400_000 : null,
         stabilityBefore: existing?.stability ?? null, difficultyBefore: existing?.difficulty ?? null,
         stabilityAfter: card?.stability ?? null, dueAfter: card?.due ?? null, reviewedAt: now,
@@ -1424,7 +1470,7 @@ async function getVocabulary(req: FastifyRequest) {
     }));
     const report = await vocabularyReport(database, uid, tzOf(req), known, (c) => usedInTexts.has(`${c.lang}:${c.word.toLowerCase()}`));
     return {
-        ...report, goals: settingsOf(user).activeGoalByLang,
+        ...report, memoryModel: user.memoryModel, goals: settingsOf(user).activeGoalByLang,
         texts: docs.map((d) => ({
             t: d.createdAt.getTime(), lang: d.lang, words: d.words, ms: d.activeMs, errors: d.assessment.errors.length,
             used: d.used.flatMap((w): [string, number][] => { const rank = ranks.get(d.lang)?.get(w); return rank ? [[w, rank]] : []; }),

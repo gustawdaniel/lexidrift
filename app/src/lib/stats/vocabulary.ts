@@ -1,5 +1,5 @@
 // Luka między słownictwem biernym (rozumiem) i czynnym (sam użyję). Wszystkie liczby to suma szans przypomnienia,
-// więc dodają się: użyję + tylko rozumiem + niesprawdzone = rozumiem.
+// Część wspólna to mniejsza z dwóch prognoz. Czynna może przewyższać bierną.
 import type { Lang } from '#lib/langs.js';
 import { groupBy } from './log';
 
@@ -27,8 +27,9 @@ export interface TextRow {
 	used: [string, number][];
 }
 export interface Vocabulary {
+	memoryModel?: string;
 	words: VocabWord[];
-	history: { t: number; lang: Lang; passive: number; active: number }[];
+	history: { t: number; lang: Lang; passive: number; active: number; gap?: number; untested?: number }[];
 	goals: Partial<Record<Lang, number>>;
 	texts: TextRow[];
 	novelty: { lang: Lang; fresh: Rate; seen: Rate }[];
@@ -51,13 +52,14 @@ export function split(words: VocabWord[]): Split {
 	const s: Split = { started: words.length, use: 0, onlyUnderstand: 0, untested: 0, understand: 0 };
 	for (const w of words) {
 		const passive = w.passive ?? 0;
+		s.understand += passive;
 		if (w.active === null) s.untested += passive;
 		else {
 			s.use += w.active;
 			s.onlyUnderstand += Math.max(0, passive - w.active);
 		}
 	}
-	s.understand = s.use + s.onlyUnderstand + s.untested;
+
 	return s;
 }
 
@@ -85,6 +87,12 @@ export function writingSummary(texts: TextRow[]) {
 		different: used.size,
 		bands: BANDS.map(([lo, hi, label]) => ({ label, n: [...used.values()].filter((r) => r >= lo && r <= hi).length }))
 	};
+}
+
+export function gapsOf(rows: Vocabulary['history'], langs: Lang[]) {
+	return [...groupBy(rows.filter(r => langs.includes(r.lang) && r.gap != null && r.untested != null), r => r.t)]
+		.map(([t, day]) => ({ t, gap: day.reduce((s,d) => s + d.gap!, 0), untested: day.reduce((s,d) => s + d.untested!, 0) }))
+		.sort((a,b) => a.t - b.t);
 }
 
 export function historyOf(rows: Vocabulary['history'], langs: Lang[]) {

@@ -579,8 +579,8 @@ describe('mixed-up pairs', () => {
 	});
 
 	it('a rare word is only recognised, twice; a frequent one goes on to be produced', async () => {
-		const run = async (goal: 'use' | 'understand') => {
-			server = { ...server, items: [{ ...item('nuevo', 'new'), goal }], dueTotal: 0 };
+		const run = async (goal: 'use' | 'understand', dualRecall = false) => {
+			server = { ...server, items: [{ ...item('nuevo', 'new'), goal, dualRecall }], dueTotal: 0 };
 			const l = await started();
 			await l.learned(l.queue[0], false);
 			const modes: string[] = [];
@@ -591,6 +591,7 @@ describe('mixed-up pairs', () => {
 			}
 			return modes;
 		};
+		expect(await run('use', true)).toEqual(['recognize', 'recognize']);
 		expect(await run('understand')).toEqual(['recognize', 'recognize']);
 		expect(await run('use')).toEqual(['recognize', 'produce', 'cloze']);
 	});
