@@ -757,7 +757,11 @@
 				{#if bridge}<p class="text-muted">{example[native]}</p>{/if}
 			{/if}
 			{#if definition.lang === 'es' && [definition.word, ...(answerLang === 'es' ? [answer, expected, verdict.correctForm] : [])].some(w => /^(su|sus)$/i.test(w?.trim() ?? ''))}
-				<a href="/grammar?topic=su-sus" target="_blank" rel="noopener" class="text-sm text-accent-ink">Practice su vs. sus ↗</a>
+				{#if /^(us|our|ours|we|nos|nas|nam)$/i.test(answer.trim())}
+					<a href="/grammar?topic=sus-nos" target="_blank" rel="noopener" class="text-sm text-accent-ink">Their or us? · Practice sus vs. nos ↗</a>
+				{:else}
+					<a href="/grammar?topic=su-sus" target="_blank" rel="noopener" class="text-sm text-accent-ink">Practice su vs. sus ↗</a>
+				{/if}
 			{/if}
 			{#if breakdown}
 				<div class="space-y-1 rounded-xl bg-sunken p-3 text-sm">

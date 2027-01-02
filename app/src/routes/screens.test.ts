@@ -106,3 +106,21 @@ it('opens su/sus directly without unrelated drills or tables', () => {
 		where.url = previous;
 	}
 });
+
+it('separates the sus/nos lesson from number agreement and other topics', () => {
+	const previous = where.url;
+	try {
+		const grammar = pages['./grammar/+page.svelte'].default;
+		where.url = new URL('https://app.lexidrift.com/grammar');
+		const home = render(grammar).body;
+		expect(home).toContain('topic=sus-nos');
+		expect(home).not.toContain('<table');
+		where.url.search = '?topic=sus-nos';
+		const html = text(render(grammar).body);
+		for (const part of ['nos ven', 'sus libros', 'nuestros libros', 'Ana y Luis buscan ___ libros.']) expect(html).toContain(part);
+		expect(html).not.toContain('María lee');
+		expect(html).not.toContain('Bruder');
+	} finally {
+		where.url = previous;
+	}
+});
