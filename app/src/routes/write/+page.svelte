@@ -7,6 +7,8 @@
 	import { load, save } from '#lib/state/storage.js';
 	import { vocabulary } from '#lib/stats/vocabulary.svelte.js';
 	import Segmented from '#lib/ui/Segmented.svelte';
+	import { trackTime } from '#lib/studyTime.js';
+	import { page } from '$app/state';
 	import { countWords } from '#lib/write/mark.js';
 	import WritingResult from '#lib/write/WritingResult.svelte';
 
@@ -55,7 +57,9 @@
 			({ task, text, revealed, activeMs, clientId, count } = d);
 			lang = d.task.lang;
 		} else {
-			lang = me.learningLanguages[0];
+			// język z planu dnia
+			const wanted = page.url.searchParams.get('lang') as Lang;
+			lang = me.learningLanguages.includes(wanted) ? wanted : me.learningLanguages[0];
 			void newTask();
 		}
 	});
@@ -122,7 +126,11 @@
 	let listening = $state<Listening | null>(null);
 	onMount(() => {
 		canSpeak = speechSupported();
-		return stopListening;
+		const stopTime = trackTime('write', () => task?.lang, () => listening !== null);
+		return () => {
+			stopListening();
+			stopTime();
+		};
 	});
 	function stopListening() {
 		listening?.stop();

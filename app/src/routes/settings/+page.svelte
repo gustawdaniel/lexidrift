@@ -1,10 +1,13 @@
 <script lang="ts">
 	import { goto } from '$app/navigation';
-	import { api, errorMessage, type Me, type Targets } from '#lib/state/api.js';
+	import { api, errorMessage, type Me, type StudyMix, type Targets } from '#lib/state/api.js';
 	import { session } from '#lib/state/session.svelte.js';
 	import { vocabulary } from '#lib/stats/vocabulary.svelte.js';
 	import { learn } from '#lib/state/learn.svelte.js';
 	import { DEFAULT_GOAL } from '#lib/stats/vocabulary.js';
+	import { prefs } from '#lib/state/prefs.svelte.js';
+	import { dayPlan } from '#lib/state/plan.svelte.js';
+	import StudyMixPicker from '#lib/ui/StudyMix.svelte';
 	import RecallTargets from '#lib/ui/RecallTargets.svelte';
 	import TopicPicker from '#lib/ui/TopicPicker.svelte';
 	import { LANG_FLAG, LANG_NAME, LANGS, type Lang } from '#lib/langs.js';
@@ -17,6 +20,7 @@
 	let activeGoal = $state<Partial<Record<Lang, number>>>({});
 	let targets = $state<Targets>({});
 	let balance = $state<Partial<Record<Lang, number>>>({});
+	let mix = $state<StudyMix | null>(null);
 	let targetsKey = $state(0); // po zapisie suwaki liczą się od nowa
 	let interests = $state<string[]>([]);
 	let tone = $state('');
@@ -35,6 +39,7 @@
 		activeGoal = { ...me.activeGoalByLang };
 		targets = { ...me.targetByLang };
 		balance = { ...me.balanceByLang };
+		mix = me.studyPlan ? { minutes: me.studyPlan.minutes, words: me.studyPlan.words, write: me.studyPlan.write, listen: me.studyPlan.listen } : null;
 		interests = [...(me.interests ?? [])];
 		tone = me.tone ?? '';
 		explainVia = { ...me.explainVia };
@@ -65,6 +70,7 @@
 					activeGoalByLang: Object.fromEntries(learning.map((l) => [l, Math.max(0, Math.min(20_000, Math.round(activeGoal[l] ?? DEFAULT_GOAL)))])),
 					targetByLang: $state.snapshot(targets),
 					balanceByLang: $state.snapshot(balance),
+					studyPlan: $state.snapshot(mix),
 					interests: $state.snapshot(interests),
 					tone: tone.trim(),
 					explainVia: Object.fromEntries(learning.map((l) => [l, explainVia[l] ?? native]))
@@ -72,6 +78,7 @@
 			});
 			learn.reset();
 			targetsKey++;
+			void dayPlan.load();
 			vocabulary.data = null; // cele się zmieniły
 			message = { ok: true, text: 'Saved.' };
 		} catch (e) {
@@ -148,10 +155,12 @@
 		</div>
 	{/if}
 
+	<StudyMixPicker bind:mix usual={prefs.dailyMinutes} />
+
 	<div>
 		<label class="label-caps mb-2 block" for="max-reviews">Reviews per day, all languages together</label>
 		<input id="max-reviews" type="number" min="10" max="1000" step="5" class="field w-24" bind:value={maxReviews} />
-		<p class="mt-2 text-[13px] text-muted">Words closest to being forgotten come first; the rest moves to the next days. You can always ask for more after a session.</p>
+		<p class="mt-2 text-[13px] text-muted">{#if mix}Never more than this, even when your plan has room.{' '}{/if}{session.me?.memoryModel ? 'Words you gain the most from come first' : 'Words closest to being forgotten come first'}; the rest moves to the next days. You can always ask for more after a session.</p>
 	</div>
 
 	{#key targetsKey}<RecallTargets bind:targets bind:balance limit={maxReviews} />{/key}

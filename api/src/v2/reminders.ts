@@ -4,7 +4,8 @@ import webpush from 'web-push';
 import {ObjectId, type Db} from 'mongodb';
 import {config} from '../config';
 import {Sentry} from '../sentry';
-import {reviewLoad} from './load';
+import {DEFAULT_MAX_REVIEWS, reviewLoad} from './load';
+import {reviewLimit, type StudyPlan} from './studyPlan';
 
 export interface Reminder {
     enabled: boolean;
@@ -68,6 +69,7 @@ interface UserForReminder {
     defaultLanguageToLearn?: string;
     newPerDay?: number;
     maxReviewsPerDay?: number;
+    studyPlan?: StudyPlan | null;
 }
 
 function startOfLocalDay(now: Date, tz: number): Date {
@@ -81,8 +83,9 @@ export async function reminderCounts(db: Db, user: UserForReminder, now: Date, t
     const dayStart = startOfLocalDay(now, tz);
     const dayEnd = new Date(dayStart.getTime() + 86_400_000);
     const cards = db.collection('srs_cards');
+    const max = await reviewLimit(db, user, user.maxReviewsPerDay ?? DEFAULT_MAX_REVIEWS, dayStart);
     const [load, introduced, answeredToday] = await Promise.all([
-        reviewLoad(db, user._id, {langs, dayStart, dayEnd, max: user.maxReviewsPerDay}),
+        reviewLoad(db, user._id, {langs, dayStart, dayEnd, max}),
         cards.countDocuments({userId: user._id, lang: {$in: langs}, createdAt: {$gte: dayStart}}),
         db.collection('srs_reviews').countDocuments({userId: user._id, reviewedAt: {$gte: dayStart}, correct: {$in: [true, false]}}),
     ]);

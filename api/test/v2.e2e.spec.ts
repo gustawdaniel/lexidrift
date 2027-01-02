@@ -288,6 +288,48 @@ describe('daily review limit', () => {
     });
 });
 
+describe('day plan', () => {
+    it('is off until set, limits reviews to the time for words, and counts time once', async () => {
+        const app = await testApp();
+        const {id, auth} = await seedUser(db, {memoryModel: 'dual-v1', maxReviewsPerDay: 200});
+        const tz = noonOffset();
+        const headers = {...auth, 'x-tz-offset': String(tz)};
+        const get = async (url: string) => (await app.inject({method: 'GET', url, headers})).json();
+        const put = (studyPlan: object | null) => app.inject({method: 'PUT', url: '/v2/settings', headers, payload: {studyPlan}});
+        expect(await get('/v2/plan')).toEqual({plan: null});
+
+        // 60 powtórek wczoraj po 30 s
+        const yesterday = new Date(Date.now() - 86_400_000);
+        await db.collection('srs_reviews').insertMany(Array.from({length: 60}, () => ({userId: id, definitionId: new ObjectId(), lang: LANG, mode: 'cloze', correct: true, committed: true, stateBefore: 2, timeTakenMs: 30_000, reviewedAt: yesterday})));
+        const mix = {words: 0.5, write: 0.25, listen: 0.25};
+        expect((await put({minutes: 2, ...mix})).statusCode).toBe(400);
+        expect((await put({minutes: 20, ...mix})).json().studyPlan).toMatchObject({minutes: 20, words: 0.5});
+        const {plan} = await get('/v2/plan');
+        expect(plan).toMatchObject({words: 10, reviews: 20, songs: 0, write: {minutes: 5, done: 0, lang: LANG}, listen: {minutes: 5, done: 0, lang: LANG, episode: null}});
+
+        // 30 zaległych słów: mieści się 20
+        const due = Array.from({length: 30}, (_, i) => ({userId: id, definitionId: new ObjectId(), lang: LANG, word: `w${i}`, rank: i + 10, due: yesterday, state: 2, stability: 5, difficulty: 5, reps: 2, lapses: 0, scheduled_days: 5, learning_steps: 0, last_review: yesterday, createdAt: yesterday, updatedAt: yesterday}));
+        await db.collection('srs_cards').insertMany(due);
+        expect((await get('/v2/session?limit=5')).stats).toMatchObject({dueTotal: 20, postponed: 10});
+
+        const day = new Date(Date.now() - tz * 60_000).toISOString().slice(0, 10);
+        const body = {session: '7f7c1f0e-3c5b-4d52-9d7e-0c6a1f0b2a11', day, kind: 'write', lang: LANG, ms: 120_000};
+        const send = (payload: object) => app.inject({method: 'POST', url: '/v2/study-time', headers, payload});
+        for (const ms of [60_000, 120_000, 120_000, 90_000]) expect((await send({...body, ms})).statusCode).toBe(200);
+        expect((await send({...body, day: '2020-01-01'})).statusCode).toBe(400);
+        await send({...body, kind: 'songs', ms: 60_000});
+        const other = await seedUser(db, {email: 'other@example.com', studyPlan: {minutes: 20, ...mix, since: day}});
+        const theirs = (await app.inject({method: 'GET', url: '/v2/plan', headers: {...headers, ...other.auth}})).json();
+        expect(theirs.plan.write.done).toBe(0);
+
+        await db.collection('episodes').insertOne({userId: id, lang: LANG, status: 'ready', result: null, title: 'Un gato', createdAt: new Date()});
+        const after = (await get('/v2/plan')).plan;
+        expect(after).toMatchObject({songs: 1, write: {done: 2}, listen: {done: 0, episode: {title: 'Un gato'}}});
+        expect((await put(null)).json().studyPlan).toBeNull();
+        expect((await get('/v2/session?limit=5')).stats).toMatchObject({dueTotal: 30, postponed: 0});
+    });
+});
+
 describe('recall targets', () => {
     const DAY = 86_400_000;
     async function setup() {
@@ -739,7 +781,7 @@ describe('own texts', () => {
         expect(rows.map(r=>[r.word,r.committed])).toEqual([['casa',true]]);
     });
 
-    it('using a word closes its review only when it was due and not revealed; a retry changes nothing', async () => {
+    it('using a word strengthens its memory also before its review, unless it was revealed or practised today; a retry changes nothing', async () => {
         const {id, get, send, calls} = await setup(good);
         const before = (await get('/v2/vocabulary')).words;
         expect(before.every((w: {active: number | null; passive: number}) => w.active === null && w.passive > 0.5)).toBe(true);
@@ -748,7 +790,7 @@ describe('own texts', () => {
         expect((await send()).json()).toEqual(first.json());
         expect(calls()).toBe(1);
         const reviews = await db.collection('srs_reviews').find({userId: id, mode: 'write'}).sort({_id: 1}).toArray();
-        expect(reviews.map((r) => [r.word, r.correct, r.committed, r.hintLevel])).toEqual([['casa', true, true, 0], ['perro', true, false, 0], ['agua', true, false, 1]]);
+        expect(reviews.map((r) => [r.word, r.correct, r.committed, r.hintLevel])).toEqual([['casa', true, true, 0], ['perro', true, true, 0], ['agua', true, false, 1]]);
         const after = await get('/v2/vocabulary');
         expect(after.words.every((w: {active: number | null}) => w.active! > 0.9)).toBe(true);
         expect(after.goals).toEqual({es: 2000});

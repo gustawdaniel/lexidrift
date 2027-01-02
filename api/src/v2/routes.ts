@@ -1,5 +1,7 @@
 import {dictionary, lookup} from './dictionary';
 import {calibrationFor, dueFor, mergeTargets, planFor, realChance, requiredChance, reschedule, chancesOf, gainFor, type Plan, TARGET_MAX, TARGET_MIN, targetGroups, type Targets, useShares, withMemory} from './targets';
+import type {EpisodeDoc} from './episodes';
+import {dayOf, ensureStudyIndexes, needOf, planDay, reviewLimit, saveStudyTime, spentSince, type StudyPlan, studyPlanSchema, studyTimeSchema} from './studyPlan';
 import {BALANCE_DEFAULT, BALANCE_MAX, BALANCE_MIN, bestGain, type Coverage, coverage, type KnownWord, useWeight} from './knowledge';
 import {COMMENT_MAX, ensureFeedbackIndexes, verdictKey} from './feedback';
 // API v2 dla app.lexidrift.com: jedna sesja, w której nowe słowa i powtórki z kilku języków są przemieszane,
@@ -115,6 +117,7 @@ interface UserDoc {
     activeGoalByLang?: Partial<Record<Lang, number>>; // tyle najczęstszych słów chcę sam używać
     balanceByLang?: Partial<Record<Lang, number>>; // 0 = liczy się rozumienie, 1 = używanie; brak = środek
     targetByLang?: Targets; // cele pamiętania; brak = zwykły FSRS
+    studyPlan?: StudyPlan | null; // plan dnia; brak = same słówka, bez planu
     interests?: string[]; // tematy, o których mogą być zdania
     tone?: string; // ton tych zdań, np. absurdalny humor
     reminder?: Reminder;
@@ -149,6 +152,7 @@ async function db(): Promise<Db> {
         await database.collection('writings').createIndex({userId: 1, createdAt: -1});
         await database.collection('writings').createIndex({userId: 1, clientId: 1}, {unique: true});
         await ensureFeedbackIndexes(database);
+        await ensureStudyIndexes(database);
         await ensureNoteIndexes(database);
         await ensureRelatedIndexes(database);
         await ensureQueueIndexes(database);
@@ -189,6 +193,7 @@ function settingsOf(user: UserDoc) {
         activeGoalByLang: Object.fromEntries(learning.map((l) => [l, user.activeGoalByLang?.[l] ?? DEFAULT_ACTIVE_GOAL])) as Record<Lang, number>,
         targetByLang: user.targetByLang ?? {},
         balanceByLang: user.balanceByLang ?? {},
+        studyPlan: user.studyPlan ?? null,
         interests: user.interests ?? [],
         tone: user.tone ?? '',
         newPerDayByLang: Object.fromEntries(learning.map((l) => [l, user.newPerDayByLang?.[l] ?? fallbackNew])) as Record<Lang, number>,
@@ -591,6 +596,7 @@ const settingsBody = z.object({
     activeGoalByLang: z.partialRecord(langSchema, z.number().int().min(0).max(20_000)).optional(),
     balanceByLang: z.partialRecord(langSchema, z.number().min(BALANCE_MIN).max(BALANCE_MAX)).optional(),
     targetByLang: z.partialRecord(langSchema, z.object({active: targetSchema, passive: targetSchema})).optional(),
+    studyPlan: studyPlanSchema.nullable().optional(), // null = wyłączony
     interests: z.array(z.string().trim().min(2).max(40)).max(MAX_INTERESTS).optional(),
     tone: z.string().trim().max(120).optional(),
 });
@@ -610,6 +616,11 @@ async function putSettings(req: FastifyRequest) {
     if (body.maxReviewsPerDay !== undefined) set.maxReviewsPerDay = body.maxReviewsPerDay;
     if (body.activeGoalByLang) set.activeGoalByLang = body.activeGoalByLang;
     for (const [lang, balance] of Object.entries(body.balanceByLang ?? {})) set[`balanceByLang.${lang}`] = balance;
+    if (body.studyPlan !== undefined) {
+        // dni sprzed planu nie są zaległością
+        const since = (await loadUser(database, uid)).studyPlan?.since ?? dayOf(new Date(), tzOf(req));
+        set.studyPlan = body.studyPlan && {...body.studyPlan, since};
+    }
     if (body.explainVia) set.explainVia = body.explainVia;
     if (body.tone !== undefined) set.tone = body.tone;
     if (body.interests) set.interests = body.interests.filter((t, i, all) => all.findIndex((x) => normalize(x) === normalize(t)) === i);
@@ -639,6 +650,55 @@ async function knowledgeOf(database: Db, uid: ObjectId, lang: Lang, cards: CardD
     }
     const use = evidence.filter((e) => e.skill === 'active');
     return {coverage: coverage(jointPosterior(evidence), await wordList(database, lang), known), useChecks: {n: use.length, ok: use.filter((e) => e.ok).length}};
+}
+
+// Potrzeby języków liczymy raz dziennie: wymagają odtworzenia pamięci wszystkich słów
+const needs = new Map<string, Record<'write' | 'listen', Record<string, number>>>();
+export async function languageNeeds(database: Db, uid: ObjectId, day: string) {
+    const user = await loadUser(database, uid);
+    const {learningLanguages, activeGoalByLang} = settingsOf(user);
+    const key = JSON.stringify([String(uid), day, learningLanguages, user.balanceByLang ?? {}]);
+    const ready = needs.get(key);
+    if (ready) return ready;
+    const now = new Date();
+    const cards = await database.collection<CardDoc>('srs_cards').find({userId: uid, lang: {$in: learningLanguages}}).toArray();
+    const goal = (c: CardDoc) => goalOf(c.rank, activeGoalByLang[c.lang as Lang] ?? DEFAULT_ACTIVE_GOAL);
+    const remembered = user.memoryModel === dualVersion ? await withMemory(database, uid, cards, goal) : cards;
+    const plan = await planFor(database, user);
+    const out: Record<'write' | 'listen', Record<string, number>> = {write: {}, listen: {}};
+    for (const lang of learningLanguages) {
+        const {coverage: known} = await knowledgeOf(database, uid, lang, remembered.filter((c) => c.lang === lang), plan, now);
+        for (const kind of ['write', 'listen'] as const) out[kind][lang] = needOf(kind, known, user.balanceByLang?.[lang]);
+    }
+    if (needs.size > 1000) needs.clear();
+    needs.set(key, out);
+    return out;
+}
+
+export async function dayPlan(database: Db, uid: ObjectId, studyPlan: StudyPlan, tz: number, now = new Date()) {
+    const today = dayOf(now, tz);
+    const [spent, need] = await Promise.all([spentSince(database, uid, dayOf(new Date(now.getTime() - 14 * DAY_MS), tz)), languageNeeds(database, uid, today)]);
+    return planDay(studyPlan, spent, today, need);
+}
+
+async function getPlan(req: FastifyRequest) {
+    const database = await db();
+    const user = await loadUser(database, userId(req));
+    if (!user.studyPlan) return {plan: null};
+    const tz = tzOf(req);
+    const now = new Date();
+    const day = await dayPlan(database, user._id, user.studyPlan, tz, now);
+    // najpierw odcinek, który już czeka w tym języku
+    const waiting = await database.collection<EpisodeDoc>('episodes').find({userId: user._id, lang: day.listen.lang as Lang, status: 'ready', result: null}, {projection: {title: 1}}).sort({createdAt: -1}).limit(1).next();
+    return {plan: {
+        ...day, listen: {...day.listen, episode: waiting ? {id: String(waiting._id), title: waiting.title} : null},
+        reviews: await reviewLimit(database, user, settingsOf(user).maxReviewsPerDay, startOfDay(now, tz)),
+    }};
+}
+
+async function postStudyTime(req: FastifyRequest) {
+    await saveStudyTime(await db(), userId(req), studyTimeSchema.parse(req.body), dayOf(new Date(), tzOf(req)));
+    return {ok: true};
 }
 
 // Suwaki celów: ile powtórek dziennie oznacza każdy cel i jak trafne są prognozy
@@ -728,11 +788,13 @@ async function postSessionSync(req: FastifyRequest) {
     const {ids, lang: focusLang, extra} = sessionSyncBody.parse(req.body);
     const database = await db();
     const uid = userId(req);
-    const {learningLanguages, maxReviewsPerDay} = settingsOf(await loadUser(database, uid));
+    const user = await loadUser(database, uid);
+    const {learningLanguages} = settingsOf(user);
     const activeLangs = focusLang && learningLanguages.includes(focusLang) ? [focusLang] : learningLanguages;
     const now = new Date();
     const tz = tzOf(req);
     const dueBy = endOfDay(now, tz);
+    const maxReviewsPerDay = await reviewLimit(database, user, settingsOf(user).maxReviewsPerDay, startOfDay(now, tz));
     const [staleIds, load, today, notes, definitions] = await Promise.all([
         staleCardIds(database, uid, ids, dueBy),
         reviewLoad(database, uid, {langs: activeLangs, dayStart: startOfDay(now, tz), dayEnd: dueBy, max: maxReviewsPerDay, extra}),
@@ -756,7 +818,7 @@ async function getSession(req: FastifyRequest) {
         const sync = syncReadestForUser(database, uid, user.email).catch((e) => req.log.warn({err: e}, 'readest sync failed'));
         await Promise.race([sync, new Promise((resolve) => setTimeout(resolve, 1000))]);
     }
-    const {learningLanguages, nativeLanguage, newPerDay, newPerDayByLang, explainVia, maxReviewsPerDay, activeGoalByLang} = settingsOf(user);
+    const {learningLanguages, nativeLanguage, newPerDay, newPerDayByLang, explainVia, activeGoalByLang} = settingsOf(user);
     const goal = (c: {lang: string; rank: number}) => goalOf(c.rank, activeGoalByLang[c.lang as Lang] ?? DEFAULT_ACTIVE_GOAL);
     const activeLangs = focusLang && learningLanguages.includes(focusLang) ? [focusLang] : learningLanguages;
     const mature = await maturePerLang(database, uid);
@@ -767,6 +829,7 @@ async function getSession(req: FastifyRequest) {
 
     // zaległe (wszystko z dzisiejszą datą); najpierw te najbliższe zapomnienia (najniższe R wg FSRS)
     const today = startOfDay(now, tz);
+    const maxReviewsPerDay = await reviewLimit(database, user, settingsOf(user).maxReviewsPerDay, today);
     const load = await reviewLoad(database, uid, {langs: activeLangs, dayStart: today, dayEnd: dueBy, max: maxReviewsPerDay, extra});
     const excludedIds = new Set(excluded);
     const allDue = await cards.find({userId: uid, lang: {$in: activeLangs}, due: {$lt: dueBy}}).toArray();
@@ -788,7 +851,7 @@ async function getSession(req: FastifyRequest) {
         .slice(0, Math.min(limit, reviewSlots));
 
     // W eksperymencie zaległość mierzymy w dniach powtórek przy limicie użytkownika.
-    const throttle = dualSession ? maxReviewsPerDay / (maxReviewsPerDay + load.postponed)
+    const throttle = dualSession ? maxReviewsPerDay / Math.max(1, maxReviewsPerDay + load.postponed)
         : load.waiting > 100 ? 0 : load.waiting > 50 ? 0.5 : 1;
     const budget = {lexifyCalls: MAX_LEXIFY_CALLS_PER_SESSION};
     const newLeft: Record<string, number> = {};
@@ -947,7 +1010,7 @@ async function todayCounters(database: Db, uid: ObjectId, today: Date) {
         reviews.countDocuments({userId: uid, reviewedAt: {$gte: today}, correct: {$in: [true, false]}}),
         reviews.countDocuments({userId: uid, reviewedAt: {$gte: today}, correct: true}),
         database.collection('srs_cards').countDocuments({userId: uid, createdAt: {$gte: today}}),
-        reviews.distinct('definitionId', {userId: uid, reviewedAt: {$gte: today}, committed: true}).then((ids) => ids.length),
+        reviews.distinct('definitionId', {userId: uid, reviewedAt: {$gte: today}, committed: true, mode: {$ne: 'write'}}).then((ids) => ids.length),
         reviews.aggregate<{ ms: number }>([
             {$match: {userId: uid, reviewedAt: {$gte: today}, correct: {$in: [true, false]}, mode: {$ne: 'write'}}},
             {$group: {_id: null, ms: {$sum: {$min: ['$timeTakenMs', 120_000]}}}},
@@ -1532,15 +1595,16 @@ async function postWriting(req: FastifyRequest) {
         userId: uid, clientId: body.clientId, lang: body.lang, topic: body.topic, text: body.text, createdAt: new Date(), activeMs: body.activeMs,
         targets, assessment, words, used: usedCorrectly(body.text, assessment.corrected, (w) => listed.has(w)),
     };
-    // słowo użyte we własnym zdaniu to najmocniejszy dowód czynnej znajomości; jeśli czekało na powtórkę, jest zrobione.
+    // słowo użyte we własnym zdaniu to najmocniejszy dowód czynnej znajomości, więc wzmacnia pamięć także przed terminem powtórki.
+    // Nie dotyczy słów ćwiczonych już dzisiaj: to byłaby pamięć sprzed kilku minut.
     // Pominięcie słowa nic nie znaczy, a błąd nie skraca odstępu (ocenia model, więc nie karzemy na jego słowo).
     const dueBy = endOfDay(new Date(), tzOf(req));
-    const due = new Set((await database.collection<CardDoc>('srs_cards').find({userId: uid, definitionId: {$in: ids}, due: {$lt: dueBy}}).toArray()).map((c) => c.definitionId.toHexString()));
+    const fresh = new Set((await database.collection<CardDoc>('srs_cards').find({userId: uid, definitionId: {$in: ids}, $or: [{due: {$lt: dueBy}}, {last_review: {$lt: today}}]}).toArray()).map((c) => c.definitionId.toHexString()));
     for (const [i, t] of targets.entries()) {
         const found = assessment.targets.find((a) => a.word === t.word);
         if (!found?.used) continue;
         const correct = found.problem !== 'meaning';
-        const commit = correct && !found.problem && !t.revealed && due.has(t.definitionId);
+        const commit = correct && !found.problem && !t.revealed && fresh.has(t.definitionId);
         await saveReview(uid, reviewBody.parse({
             definitionId: t.definitionId, mode: 'write', correct, hintLevel: t.revealed ? 1 : found.problem === 'form' ? 0.5 : 0,
             answer: found.used.slice(0, 300), expected: t.word, prompt: body.topic, timeTakenMs: Math.round(body.activeMs / Math.max(1, words)),
@@ -2567,6 +2631,8 @@ export function registerV2(server: FastifyInstance) {
     server.put('/v2/reminder', PROTECTED, wrap(putReminder));
     server.put('/v2/settings', PROTECTED, wrap(putSettings));
     server.get('/v2/targets', PROTECTED, wrap(getTargets));
+    server.get('/v2/plan', PROTECTED, wrap(getPlan));
+    server.post('/v2/study-time', PROTECTED, wrap(postStudyTime));
     server.get('/v2/queue', PROTECTED, wrap(getQueue));
     server.post('/v2/queue', PROTECTED, wrap(postQueue));
     server.post('/v2/queue/sync', PROTECTED, wrap(postQueueSync));

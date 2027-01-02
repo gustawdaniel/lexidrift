@@ -14,7 +14,8 @@ import {lexifyDefine} from './define';
 import type {QueueDoc, QueueLang} from './readest';
 import {type CardDoc, retrievability} from './srs';
 import {posterior, summarize} from './vocab';
-import {vocabEvidence} from './routes';
+import {dayPlan, vocabEvidence} from './routes';
+import type {StudyPlan} from './studyPlan';
 
 export const EPISODES_PER_DAY = 6;
 const QUESTIONS = 4;
@@ -50,7 +51,7 @@ export interface EpisodeDoc {
     createdAt: Date;
     updatedAt: Date;
 }
-interface EpisodeUser {_id: ObjectId; language?: QueueLang; defaultLanguageToLearn?: QueueLang; learningLanguages?: QueueLang[]; explainVia?: Partial<Record<QueueLang, QueueLang>>; reminder?: {tz?: number}}
+interface EpisodeUser {_id: ObjectId; language?: QueueLang; defaultLanguageToLearn?: QueueLang; learningLanguages?: QueueLang[]; explainVia?: Partial<Record<QueueLang, QueueLang>>; reminder?: {tz?: number}; studyPlan?: StudyPlan | null}
 
 const fail = (statusCode: number, message: string) => Object.assign(new Error(message), {statusCode});
 const learningOf = (u: EpisodeUser): QueueLang[] => (u.learningLanguages?.length ? u.learningLanguages : [u.defaultLanguageToLearn ?? 'es']);
@@ -423,7 +424,7 @@ export async function addEpisode(db: Db, user: EpisodeUser, lang: QueueLang): Pr
 }
 
 // Codzienny odcinek tylko dla tych, którzy z nich korzystają: ostatnio skończyli jakiś i nie czeka na nich inny z ostatnich 3 dni.
-// Język po kolei: ten, w którym odcinek był najdawniej.
+// Język: z planu dnia, a bez planu ten, w którym odcinek był najdawniej.
 export async function scheduleDailyEpisodes(db: Db, now = new Date()): Promise<number> {
     const col = await episodes(db);
     const active = await col.distinct('userId', {'result.finishedAt': {$gte: new Date(now.getTime() - 7 * 86_400_000)}});
@@ -436,7 +437,8 @@ export async function scheduleDailyEpisodes(db: Db, now = new Date()): Promise<n
         const midnight = new Date(now.getTime() - (local.getTime() % 86_400_000));
         if (await col.findOne({userId: uid, $or: [{createdAt: {$gte: midnight}}, {status: {$in: ['pending', 'rendering']}}, {status: 'ready', result: null, createdAt: {$gte: new Date(now.getTime() - 3 * 86_400_000)}}]}, {projection: {_id: 1}})) continue;
         const last = new Map((await col.aggregate<{_id: QueueLang; at: Date}>([{$match: {userId: uid}}, {$group: {_id: '$lang', at: {$max: '$createdAt'}}}]).toArray()).map((r) => [r._id, r.at.getTime()]));
-        const lang = [...learningOf(user)].sort((a, b) => (last.get(a) ?? 0) - (last.get(b) ?? 0))[0];
+        const planned = user.studyPlan?.listen ? (await dayPlan(db, uid, user.studyPlan, user.reminder?.tz ?? 0, now)).listen.lang as QueueLang : null;
+        const lang = planned ?? [...learningOf(user)].sort((a, b) => (last.get(a) ?? 0) - (last.get(b) ?? 0))[0];
         await addEpisode(db, user, lang);
         added++;
     }

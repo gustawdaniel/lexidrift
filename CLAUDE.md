@@ -70,6 +70,14 @@ Cel nauki: Σ częstość × szansa, że słowo znasz, osobno dla rozumienia i u
 zawsze przez `coverage` + model z `/words/map` (`vocab.ts`), nigdy z samych `srs_cards`: one obejmują tylko słowa zaczęte w aplikacji.
 Krzywa używania = krzywa rozumienia przesunięta o lukę ≥ 0. Uczą ją tylko quick checks użycia (`srs_reviews.probeSkill: 'active'`); nie zmieniają one krzywej rozumienia.
 
+## Plan dnia (`studyPlan.ts`)
+
+`users.studyPlan` = minuty dziennie i udziały słówek, pisania i słuchania (brak = bez planu). `GET /v2/plan` podaje minuty na dziś i język; braki z ostatnich
+6 dni rozkładają się na kolejne (najwyżej dwukrotność dnia), dni sprzed `since` nie są zaległością. Język wynika z `coverage` i suwaka, nie z ustawień.
+Limit powtórek = czas na słówka / własne tempo z 4 tygodni (`reviewLimit`), nigdy powyżej `maxReviewsPerDay`; używaj go wszędzie zamiast samego ustawienia.
+Czas pisania i słuchania mierzy aplikacja (`trackTime`) i wysyła do `study_time` jako rosnący licznik (`$max`), więc ponowienie nic nie dubluje.
+Piosenki są tylko dodatkiem: nie wypełniają planu słuchania, bo nie sprawdzamy rozumienia.
+
 ## Notatki i pomyłki na karcie słowa
 
 Notatka użytkownika: `word_notes` (`userId` + `definitionId`, do 500 znaków, zwykły tekst), API w `api/src/v2/notes.ts`, przychodzi

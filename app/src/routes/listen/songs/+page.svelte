@@ -10,6 +10,7 @@
 		type SongSummary,
 		type SongVocabItem
 	} from '#lib/state/api.js';
+	import { trackTime } from '#lib/studyTime.js';
 	import { LANG_FLAG } from '#lib/langs.js';
 	import { learn } from '#lib/state/learn.svelte.js';
 	import LangBadge from '#lib/ui/LangBadge.svelte';
@@ -467,7 +468,10 @@
 		}
 	}
 
-	onMount(() => void loadList());
+	onMount(() => {
+		void loadList();
+		return trackTime('songs', () => active?.lang, () => isPlaying);
+	});
 	onDestroy(() => destroyPlayer());
 </script>
 

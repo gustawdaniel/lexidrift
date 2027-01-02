@@ -4,18 +4,21 @@
 	import { errorMessage, type AnswerMode, type AnswerPayload } from '#lib/state/api.js';
 	import { learn, type Entry } from '#lib/state/learn.svelte.js';
 	import { session } from '#lib/state/session.svelte.js';
-	import { LANG_NAME } from '#lib/langs.js';
+	import { LANG_FLAG, LANG_NAME } from '#lib/langs.js';
 	import ContrastCard from '#lib/ui/ContrastCard.svelte';
 	import LearnCard from '#lib/ui/LearnCard.svelte';
 	import AnswerCard from '#lib/ui/AnswerCard.svelte';
 	import LangBadge from '#lib/ui/LangBadge.svelte';
 	import { prefs } from '#lib/state/prefs.svelte.js';
+	import { dayPlan } from '#lib/state/plan.svelte.js';
+	import type { PlanPart } from '#lib/state/api.js';
 
 	let saveError = $state<string | null>(null);
 
 	onMount(() => {
 		learn.start();
 		const onReturn = () => {
+			if (document.visibilityState !== 'hidden') void dayPlan.load();
 			if (document.visibilityState !== 'hidden' && !learn.rolloverIfNeeded()) void learn.reconnect();
 		};
 		document.addEventListener('visibilitychange', onReturn);
@@ -32,6 +35,15 @@
 	const entry = $derived(learn.current);
 	const native = $derived(session.me?.nativeLanguage ?? 'pl');
 	const accuracy = $derived(learn.today.answers ? Math.round((learn.today.correct / learn.today.answers) * 100) : null);
+
+	// plan dnia: co zostało poza słówkami
+	const plan = $derived(dayPlan.today);
+	$effect(() => {
+		if (session.me?.studyPlan) void dayPlan.load(); // dopiero gdy wiadomo, czyje to konto
+	});
+	const leftOf = (p: PlanPart) => Math.max(0, Math.ceil(p.minutes - p.done));
+	const writeUrl = $derived(`/write?lang=${plan?.write.lang}`);
+	const listenUrl = $derived(plan?.listen.episode ? `/listen/episodes?open=${plan.listen.episode.id}` : '/listen/episodes');
 
 	// język objaśnień tej karty (stare zapisane kolejki nie mają pola explain)
 	function viaOf(e: Entry) {
@@ -75,11 +87,14 @@
 		</div>
 	</div>
 {/snippet}
+{#snippet part(name: string, p: PlanPart, href: string, hint: string)}
+	<a {href} class="block rounded hover:text-ink">{@render meter(name, `${Math.round(p.done)} / ${p.minutes} min`, p.minutes ? Math.min(1, p.done / p.minutes) : 1, 'bg-test', hint)}</a>
+{/snippet}
 {#if learn.practiceCount > 0 || learn.today.answers || learn.progress.total}
 	{@const drill = learn.practiceCount > 0}
 	{@const pr = drill ? learn.practiceProgress : learn.progress}
 	<div class="mb-4 flex items-center gap-4 text-[13px] text-muted tabular-nums">
-		<div class="grid min-w-0 flex-1 grid-cols-2 gap-4 sm:gap-6">
+		<div class="grid min-w-0 flex-1 {plan && !drill ? 'grid-cols-3' : 'grid-cols-2'} gap-4 sm:gap-6">
 			{@render meter(
 				drill ? (learn.practiceScope === 'leeches' ? 'Hard words' : 'Drill') : 'Words',
 				`${pr.done} / ${pr.total}`,
@@ -87,7 +102,10 @@
 				'bg-accent',
 				drill ? "Drill does not change today's word count or schedule" : 'Reviews and new words for today'
 			)}
-			{@render meter('Time', `${Math.round(learn.today.minutes)} / ${prefs.dailyMinutes} min`, Math.min(1, learn.today.minutes / Math.max(1, prefs.dailyMinutes)), 'bg-test', 'Minutes of answering and your daily goal (Settings)')}
+			{#if plan && !drill}
+				{@render part(`Write ${LANG_FLAG[plan.write.lang]}`, plan.write, writeUrl, `Writing in ${LANG_NAME[plan.write.lang]} today`)}
+				{@render part(`Listen ${LANG_FLAG[plan.listen.lang]}`, plan.listen, listenUrl, `Listening to ${LANG_NAME[plan.listen.lang]} today`)}
+			{:else}{@render meter('Time', `${Math.round(learn.today.minutes)} / ${prefs.dailyMinutes} min`, Math.min(1, learn.today.minutes / Math.max(1, prefs.dailyMinutes)), 'bg-test', 'Minutes of answering and your daily goal (Settings)')}{/if}
 		</div>
 		{#if drill}<button type="button" class="btn-quiet h-8" onclick={() => learn.exitPractice()}>Exit</button>{/if}
 	</div>
@@ -168,15 +186,37 @@
 {:else}
 	<div class="card space-y-6 p-6 sm:p-8">
 		<div class="space-y-2">
-			<h1 class="text-2xl font-semibold tracking-tight">{learn.postponed ? 'That is your limit for today' : 'All done for today'}</h1>
+			<h1 class="text-2xl font-semibold tracking-tight">{plan && (leftOf(plan.write) || leftOf(plan.listen)) ? 'Words done for today' : learn.postponed ? 'That is your limit for today' : 'All done for today'}</h1>
 			<p class="max-w-prose text-muted">
 				{#if learn.postponed}
-					{learn.postponed} more {learn.postponed === 1 ? 'review waits' : 'reviews wait'} and will be spread over the next days, the words closest to being forgotten first.{#if learn.newPaused} New words are paused until fewer than 100 are waiting.{/if}
+					{learn.postponed} more {learn.postponed === 1 ? 'review waits' : 'reviews wait'} and will be spread over the next days, the most useful words first.{#if learn.newPaused} New words are paused until fewer than 100 are waiting.{/if}
 				{:else}
 					No reviews are left. The next ones come back when you are about to forget them.
 				{/if}
 			</p>
 		</div>
+		{#if plan && (leftOf(plan.write) || leftOf(plan.listen))}
+			<ul class="space-y-3 border-y border-line py-5">
+				{#if leftOf(plan.write)}
+					<li class="flex flex-wrap items-center justify-between gap-3">
+						<div>
+							<h2 class="font-semibold">Write in {LANG_NAME[plan.write.lang]}</h2>
+							<p class="mt-0.5 text-muted">{leftOf(plan.write)} min left, with words you understand but do not use yet</p>
+						</div>
+						<a href={writeUrl} class="btn-primary h-11 px-5">Write</a>
+					</li>
+				{/if}
+				{#if leftOf(plan.listen)}
+					<li class="flex flex-wrap items-center justify-between gap-3">
+						<div class="min-w-0">
+							<h2 class="font-semibold">Listen in {LANG_NAME[plan.listen.lang]}</h2>
+							<p class="mt-0.5 text-muted">{leftOf(plan.listen)} min left{plan.listen.episode ? `: ${plan.listen.episode.title}` : '. Make a new episode first'}{#if Math.round(plan.songs)}. Songs today: {Math.round(plan.songs)} min extra{/if}</p>
+						</div>
+						<a href={listenUrl} class="btn-primary h-11 px-5">{plan.listen.episode ? 'Listen' : 'New episode'}</a>
+					</li>
+				{/if}
+			</ul>
+		{/if}
 		<div class="flex flex-wrap gap-2">
 			{#if learn.postponed}
 				<button class="btn h-11 px-5" onclick={() => learn.reviewMore(20)}>Review {Math.min(20, learn.postponed)} more</button>
@@ -190,13 +230,13 @@
 		{#if learn.today.answers}
 			<Daily compact />
 		{/if}
-		<div class="flex flex-wrap items-center justify-between gap-3 border-t border-line pt-6">
+		{#if !plan}<div class="flex flex-wrap items-center justify-between gap-3 border-t border-line pt-6">
 			<div>
 				<h2 class="font-semibold">Now use them</h2>
 				<p class="mt-1 text-muted">Write one sentence with words you understand but do not use yet.</p>
 			</div>
 			<a href="/write" class="btn-primary h-11 px-5">Write a sentence</a>
-		</div>
+		</div>{/if}
 		{#if learn.lessonError}<p class="notice-bad">{learn.lessonError}</p>{/if}
 		{#if learn.duePairs.length}
 			{@const run = learn.duePairs.slice(0, 5)}

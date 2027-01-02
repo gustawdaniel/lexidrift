@@ -1,5 +1,6 @@
 <script lang="ts">
 	import { RU_KEYBOARD_MODES } from '#lib/russianKeyboard.js';
+	import { session } from '#lib/state/session.svelte.js';
 	import { prefs } from '#lib/state/prefs.svelte.js';
 	import { theme, THEMES } from '#lib/state/theme.svelte.js';
 	import ReminderSettings from '#lib/ui/ReminderSettings.svelte';
@@ -17,12 +18,12 @@
 		</div>
 	</div>
 
-	<div>
+	{#if !session.me?.studyPlan}<div>
 		<p class="label-caps mb-2">Daily time goal</p>
 		<label class="flex items-center gap-2 text-sm">
 			<input type="number" min="5" max="180" step="5" class="field w-24" value={prefs.dailyMinutes} onchange={(e) => prefs.setDailyMinutes(Math.max(5, Number(e.currentTarget.value) || 20))} /> minutes of answering per day
 		</label>
-	</div>
+	</div>{/if}
 
 	<div>
 		<p class="label-caps mb-2">Sound</p>

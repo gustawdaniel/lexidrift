@@ -3,6 +3,8 @@
 	import { api, errorMessage, type Episode, type EpisodeLookup, type EpisodeSummary } from '#lib/state/api.js';
 	import { session } from '#lib/state/session.svelte.js';
 	import { scoreTrend, wordAt } from '#lib/episodes.js';
+	import { page } from '$app/state';
+	import { trackTime } from '#lib/studyTime.js';
 	import { LANG_NAME, type Lang } from '#lib/langs.js';
 	import LangBadge from '#lib/ui/LangBadge.svelte';
 	import Mic from '#lib/ui/Mic.svelte';
@@ -58,7 +60,12 @@
 			loading = false;
 		}
 	}
-	onMount(() => void load());
+	onMount(() => {
+		void load();
+		const wanted = page.url.searchParams.get('open'); // odcinek z planu dnia
+		if (wanted) void show(wanted);
+		return trackTime('listen', () => open?.lang, () => playing);
+	});
 	$effect(() => {
 		if (!waiting) return;
 		const timer = setInterval(() => void load(), 3000);

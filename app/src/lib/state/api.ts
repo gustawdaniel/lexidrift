@@ -383,6 +383,26 @@ export interface RecallTargets {
 	check: { n: number; fsrs: number; calibrated: number };
 }
 
+// udziały czasu sumują się do 1
+export interface StudyMix {
+	minutes: number;
+	words: number;
+	write: number;
+	listen: number;
+}
+export interface PlanPart {
+	minutes: number;
+	done: number;
+	lang: Lang;
+}
+export interface DayPlan {
+	words: number;
+	reviews: number; // tyle powtórek mieści się w czasie na słówka
+	write: PlanPart;
+	listen: PlanPart & { episode: { id: string; title: string } | null };
+	songs: number;
+}
+
 export interface Me {
 	id: string;
 	email: string;
@@ -395,6 +415,7 @@ export interface Me {
 	newPerDayByLang?: Partial<Record<Lang, number>>;
 	activeGoalByLang?: Partial<Record<Lang, number>>; // tyle najczęstszych słów chcę sam używać
 	maxReviewsPerDay?: number; // wszystkie języki razem
+	studyPlan?: StudyMix | null; // plan dnia; null = bez planu
 	balanceByLang?: Partial<Record<Lang, number>>; // 0 = liczy się rozumienie, 1 = używanie
 	targetByLang?: Targets; // brak = terminy zwykłego FSRS
 	memoryModel?: string | null;
