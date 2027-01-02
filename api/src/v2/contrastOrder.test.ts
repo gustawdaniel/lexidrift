@@ -1,5 +1,5 @@
 import {expect, it} from 'vitest';
-import {mixItems} from './ai';
+import {mixItems} from './contrastOrder';
 
 const items = ['den', 'den', 'den', 'dem', 'dem', 'dem'].map((answer, i) => ({gapped: `${i} ___`, answer, translation: ''}));
 

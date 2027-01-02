@@ -2,7 +2,8 @@
 // PROD_MONGO_URI=... tsx scripts/shuffle-contrasts.ts [--apply]
 import {mkdirSync, writeFileSync} from 'node:fs';
 import {MongoClient} from 'mongodb';
-import {type ContrastLesson, mixItems} from '../src/v2/ai';
+import type {ContrastLesson} from '../src/v2/ai';
+import {mixItems} from '../src/v2/contrastOrder';
 
 async function main() {
     const client = new MongoClient(process.env.PROD_MONGO_URI!, {serverSelectionTimeoutMS: 10_000});
