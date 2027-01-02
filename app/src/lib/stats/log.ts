@@ -5,6 +5,7 @@ export type MemoryChange = [number | null, number | null, number | null, number 
 type SkillChanges = Record<'active' | 'passive', MemoryChange>;
 export interface LogResponse {
 	skillChanges?: Record<number, SkillChanges>;
+	skillsSavedFrom?: number | null; // wcześniejsze zmiany obu pamięci są odtworzone z historii
 	generatedAt: string;
 	columns: string[];
 	modes: string[];
@@ -71,6 +72,7 @@ export interface CardRow {
 }
 
 export interface Log {
+	skillsSavedFrom?: number | null;
 	generatedAt: string;
 	truncated: boolean;
 	answers: Answer[];
@@ -148,7 +150,7 @@ export function decodeLog(res: LogResponse): Log {
 		};
 	});
 	const words = res.words.map(([word, lang, rank]) => ({ word, lang: lang as Lang, rank }));
-	return { generatedAt: res.generatedAt, truncated: res.truncated, answers, cards, modes: res.modes, words };
+	return { generatedAt: res.generatedAt, truncated: res.truncated, answers, cards, modes: res.modes, words, skillsSavedFrom: res.skillsSavedFrom ?? null };
 }
 
 // ---------- statystyka ----------

@@ -19,6 +19,21 @@ export function distribution(changes: (number | null)[]) {
 	});
 }
 
+export interface Step { t: number | null; s: number; d: number; ok: boolean | null } // t = null: stan sprzed tego dnia
+
+// Kolejne położenia słowa na planszy stabilność–trudność w ciągu dnia
+function pathOf(updates: Answer[], skill: 'active' | 'passive' | null, [s, , d]: MemoryChange): Step[] {
+	const path: Step[] = s !== null && d !== null ? [{ t: null, s, d, ok: null }] : [];
+	for (const a of updates) {
+		const [sa, da] = skill ? [a.skillChanges?.[skill][1], a.skillChanges?.[skill][3]] : [a.Sa, a.Da];
+		if (sa == null || da == null) continue;
+		const last = path.at(-1);
+		if (last && last.s === sa && last.d === da) continue;
+		path.push({ t: a.t, s: sa, d: da, ok: a.ok });
+	}
+	return path;
+}
+
 export function daily(log: Log, date: string, languages: string[], view: View = 'schedule') {
 	const selected = new Set(languages);
 	const days = groupBy(log.answers.filter(a => selected.has(a.lang)), a => dayKey(a.t));
@@ -44,8 +59,12 @@ export function daily(log: Log, date: string, languages: string[], view: View = 
 		let change: MemoryChange = [null, null, null, null];
 		let inferred = false;
 		let status = 'Practice';
+		let skill: 'active' | 'passive' | null = null;
+		let path: Step[] = [];
 		if (first && last) {
-			if (view === 'schedule') {
+			// Domyślnie ta pamięć, o którą było pytanie. Termin karty przeskakuje między dwiema pamięciami: dobra odpowiedź wyglądała wtedy jak spadek.
+			skill = view !== 'schedule' ? view : updates.every(a => a.skillChanges) ? (last.mode === 'recognize' ? 'passive' : 'active') : null;
+			if (skill === null) {
 				const following = next.get(wi);
 				const snapshot = following ?? cards.get(wi);
 				const fallback = snapshot && last.Sa !== null && snapshot.S === last.Sa ? snapshot.D : null;
@@ -53,14 +72,15 @@ export function daily(log: Log, date: string, languages: string[], view: View = 
 				change = [first.S, last.Sa, first.D, last.Da ?? fallback];
 				status = first.stateBefore === 0 || first.S === null ? 'New' : 'Review';
 			} else if (first.skillChanges && last.skillChanges) {
-				const before = first.skillChanges[view], after = last.skillChanges[view];
+				const before = first.skillChanges[skill], after = last.skillChanges[skill];
 				change = [before[0], after[1], before[2], after[3]];
-				status = after[1] === null ? 'No state' : before[0] === null ? 'First state' : 'Review';
+				status = after[1] === null ? 'No state' : before[0] === null ? first.stateBefore === 0 ? 'New' : 'First state' : 'Review';
 			} else status = 'No snapshot';
+			path = pathOf(updates, skill, change);
 		}
 		const [s, sa, d, da] = change;
 		const comparable = status === 'Review';
-		return { wi, word, lang, status, inferred, s, sa, d, da, ds: comparable ? diff(s,sa) : null, dd: comparable ? diff(d,da) : null,
+		return { wi, word, lang, status, skill, path, recall: first?.R ?? null, firstOk: first?.ok ?? null, inferred, s, sa, d, da, ds: comparable ? diff(s,sa) : null, dd: comparable ? diff(d,da) : null,
 			attempts: attempts.length, errors: mistakes(attempts).map(k => labels[k]),
 			modes: [...new Set(attempts.map(a => a.mode))] };
 	});
@@ -69,6 +89,7 @@ export function daily(log: Log, date: string, languages: string[], view: View = 
 		avgCount: mean(previous.map(d => d.count)), trend: previous.slice(-7), breakdown,
 		newWords: words.filter(w => w.status === 'New').length, practice: words.filter(w => w.status === 'Practice').length,
 		updates: rows.filter(a => a.committed).length, hasSkills: rows.some(a => a.skillChanges),
+		replayed: !!log.skillsSavedFrom && rows.some(a => a.committed && a.t < log.skillsSavedFrom!), mixed: words.some(w => w.skill === null && w.status === 'Review'),
 		partial: !!partial && date <= partial, inferred: words.filter(w => w.inferred).length,
 		stability: distribution(words.map(w => w.ds)), difficulty: distribution(words.map(w => w.dd)) };
 }
@@ -85,9 +106,10 @@ export function dayText(day: Day) {
 		'Errors: count and average rate per answer on earlier study days',
 		...day.breakdown.map(b => `${b.label}: ${b.count}, prior ${pc(b.avg,1)}`),
 		'Net change per comparable word. S in days, D in points. Lower D = easier. * = inferred D. — = unavailable.',
-		...(day.view === 'schedule' ? ['Scheduled card values may switch between active and passive memory.'] : []),
+		...(day.mixed ? ['Scheduled card values may switch between active and passive memory.'] : ['Each word is compared within one memory: active (use) or passive (understand).']),
+		...(day.replayed ? ['Memory values for this date are recalculated from the answer history.'] : []),
 		...(['stability','difficulty'] as const).map(key => key + ': ' + day[key].map(b =>
 			`${['down','flat','up'][b.sign+1]} ${b.count} (${pc(b.share,1)}), median Δ ${delta(b.median)}`).join(' | ')),
-		...day.words.map(w => `${w.lang} ${w.word} · ${w.status} · S ${number(w.s)} → ${number(w.sa)} (${delta(w.ds)}) · D ${number(w.d)} → ${number(w.da)}${w.inferred ? '*' : ''} (${delta(w.dd)}) · ${w.attempts} attempts · ${w.modes.join(', ')} · ${w.errors.join(', ') || 'OK'}`)
+		...day.words.map(w => `${w.lang} ${w.word} · ${w.status}${w.skill ? ' · ' + w.skill : ''} · S ${number(w.s)} → ${number(w.sa)} (${delta(w.ds)}) · D ${number(w.d)} → ${number(w.da)}${w.inferred ? '*' : ''} (${delta(w.dd)}) · ${w.attempts} attempts · ${w.modes.join(', ')} · ${w.errors.join(', ') || 'OK'}`)
 	].join('\n');
 }

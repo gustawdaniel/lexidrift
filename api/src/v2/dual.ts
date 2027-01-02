@@ -41,6 +41,18 @@ export function replayStep(pair: Pair, r: Observation, goal: Goal = 'use'): Pair
     return step(pair, r.mode, r.rating as Grade, r.reviewedAt, goal, fitted);
 }
 
+export type SkillChanges = Partial<Record<'passive' | 'active', (number | null)[]>>; // [S przed, S po, D przed, D po]
+
+// Krok odtwarzania historii. Zapisany wynik ma pierwszeństwo przed policzonym, bo historia mogła być poprawiana.
+export function replaySaved(pair: Pair, r: Observation & {skillChanges?: SkillChanges}): Pair {
+    let next = replayStep(pair, r);
+    for (const k of ['passive', 'active'] as const) {
+        const [, stability, , difficulty] = r.skillChanges?.[k] ?? [];
+        if (next[k] && stability && difficulty) next = {...next, [k]: {...next[k], stability, difficulty}};
+    }
+    return next;
+}
+
 // Rozpoznawanie chroni słabą pamięć bierną. Gdy znaczenie jest dostępne,
 // ćwiczymy użycie słowa w zakresie wybranym przez użytkownika.
 export function question(pair: Pair, now: Date, goal: Goal, functional: boolean): {mode: ReviewMode; r: number} {

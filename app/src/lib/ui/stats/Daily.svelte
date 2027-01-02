@@ -1,10 +1,18 @@
 <script lang="ts">
 	import { untrack } from 'svelte';
-	import { statsWordUrl } from '../../langs';
+	import { goto } from '$app/navigation';
+	import { page } from '$app/state';
+	import { dayTick, statsWordUrl } from '../../langs';
 	import { stats } from '../../stats/state.svelte';
 	import { dayKey, pc, pp, sortRows } from '../../stats/log';
 	import { shiftDay } from '../../stats/summary';
 	import { daily, dayText, number, delta, type View } from '../../stats/day';
+	import { meanFactor } from '../../stats/movement';
+	import DayMap from '../viz/DayMap.svelte';
+	import LineChart, { type Series } from '../viz/LineChart.svelte';
+	import ScatterPlot from '../viz/ScatterPlot.svelte';
+	import ChangeRanking from './ChangeRanking.svelte';
+	import Panel from './Panel.svelte';
 	import { session } from '../../state/session.svelte';
 	import { outbox } from '../../state/outbox.svelte';
 	import Segmented from '../Segmented.svelte';
@@ -13,8 +21,15 @@
 
 	let { compact = false }: { compact?: boolean } = $props();
 	const today = dayKey(Date.now());
-	let date = $state(today);
-	let view = $state<View>('schedule');
+	// Dzień i pamięć są w adresie: każdy widok można odświeżyć, zapisać i wysłać. Na stronie nauki to zawsze dzisiaj.
+	const query = $derived(compact ? new URLSearchParams() : page.url.searchParams);
+	const date = $derived.by(() => {
+		const d = query.get('date') ?? '';
+		return /^\d{4}-\d{2}-\d{2}$/.test(d) && !Number.isNaN(Date.parse(d)) && d <= today ? d : today;
+	});
+	const view = $derived<View>((['active', 'passive'] as const).find((v) => v === query.get('memory')) ?? 'schedule');
+	const urlOf = (d: string, v: View = view) => `/stats/day?date=${d}${v === 'schedule' ? '' : `&memory=${v}`}`;
+	const open = (d: string, v: View = view) => void goto(urlOf(d, v), { reset: false });
 	let sort = $state<'ds' | 'dd' | 'errors'>('ds');
 	let asc = $state(true);
 	const pending = $derived(outbox.count(session.me?.id ?? null));
@@ -29,10 +44,42 @@
 		dd: sorted.reduce((m,w) => Math.max(m, Math.abs(w.dd ?? 0)), 0)
 	});
 	const columns = [['ds','Stability · days'],['dd','Difficulty · points'],['errors','Mistakes']] as const;
-	const views = [['schedule','Schedule'],['active','Active'],['passive','Passive']] as const;
+	const views = [['schedule','As asked'],['active','Use it'],['passive','Understand it']] as const;
 	function move(n: number) {
-		date = dayKey(shiftDay(new Date((date || today) + 'T12:00:00').getTime(), n));
+		open(dayKey(shiftDay(new Date(date + 'T12:00:00').getTime(), n)));
 	}
+	const comparable = $derived((report?.words ?? []).filter((w) => w.ds !== null && w.s && w.sa));
+	const typical = $derived(meanFactor(comparable.map((w) => w.sa! / w.s!)));
+	const movers = $derived((report?.words ?? []).filter((w) => w.path.length));
+	const fold = (f: number) => (f >= 1 ? `×${f.toFixed(2)}` : `÷${(1 / f).toFixed(2)}`);
+	const finding = $derived.by(() => {
+		if (!typical) return comparable.length ? null : 'No word has both a before and an after value on this day.';
+		const { mean, lo, hi } = typical;
+		const range = `95% interval ${fold(lo)} to ${fold(hi)}`;
+		if (lo <= 1 && hi >= 1) return `No clear overall change: a typical word moved ${fold(mean)} (${range}).`;
+		return `By the model’s estimate, a typical word now lasts ${(mean >= 1 ? mean : 1 / mean).toFixed(2)} times ${mean >= 1 ? 'longer' : 'shorter'} (${range}).`;
+	});
+	// dystrybuanta: jaka część słów trzyma się co najwyżej tyle dni
+	const spread = $derived.by((): Series[] =>
+		([['before', 's', 'var(--muted)'], ['after', 'sa', 'var(--viz-pos)']] as const).map(([key, field, color]) => {
+			const xs = comparable.map((w) => w[field]!).sort((a, b) => a - b);
+			return { key, label: key, color, dashed: key === 'before', points: xs.map((x, i) => ({ x, y: (i + 1) / xs.length })) };
+		})
+	);
+	const spreadDomain = $derived.by((): [number, number] => {
+		const v = comparable.flatMap((w) => [w.s!, w.sa!]);
+		return v.length ? [Math.min(...v) * 0.8, Math.max(...v) * 1.25] : [0.1, 10];
+	});
+	// co przewidywał model przed odpowiedzią i co z niej wyszło
+	const tested = $derived(comparable.filter((w) => w.recall !== null && w.firstOk !== null));
+	const expected = $derived(tested.reduce((s, w) => s + w.recall!, 0));
+	const surprise = $derived(
+		tested.map((w) => ({
+			id: String(w.wi), x: w.recall!, y: Math.log2(w.sa! / w.s!), color: w.firstOk ? 'var(--stage-mature)' : 'var(--stage-fragile)', label: w.word, href: statsWordUrl(w.lang, w.word),
+			detail: `${pc(w.recall)} expected, ${w.firstOk ? 'correct' : 'wrong'}, ${dayTick(w.s!)} → ${dayTick(w.sa!)}`
+		}))
+	);
+	const reach = $derived(Math.max(2, ...surprise.map((p) => Math.ceil(Math.abs(p.y)))));
 	function tone(change: number, reverse: boolean) {
 		return change === 0 ? 'bg-faint' : (change > 0) !== reverse ? 'bg-ok' : 'bg-bad';
 	}
@@ -66,9 +113,9 @@
 		{:else}
 			<div class="flex flex-wrap items-center gap-2">
 				<button class="btn" aria-label="Previous day" onclick={() => move(-1)}>←</button>
-				<input class="field w-auto" aria-label="Review date" type="date" max={today} bind:value={date} />
-				<button class="btn" aria-label="Next day" disabled={!date || date >= today} onclick={() => move(1)}>→</button>
-				<button class="btn-quiet" onclick={() => date = today}>Today</button>
+				<input class="field w-auto" aria-label="Review date" type="date" max={today} value={date} onchange={(e) => e.currentTarget.value && open(e.currentTarget.value)} />
+				<button class="btn" aria-label="Next day" disabled={date >= today} onclick={() => move(1)}>→</button>
+				<button class="btn-quiet" onclick={() => open(today)}>Today</button>
 			</div>
 		{/if}
 	</div>
@@ -79,7 +126,7 @@
 	{:else if stats.loading || !stats.log}
 		<p role="status" class="text-sm text-muted">Loading daily review…</p>
 	{:else if !languages.length || !report?.count}
-		<p class="text-muted">{!date ? 'Choose a date.' : report?.partial ? 'This date is outside the complete history.' : 'No answers for this date and language selection.'}</p>
+		<p class="text-muted">{report?.partial ? 'This date is outside the complete history.' : 'No answers for this date and language selection.'}</p>
 	{:else}
 		{@const r = report}
 		{#if r.partial}<p class="notice-bad">Partial day. Only the most recent 100,000 answers are available.</p>{/if}
@@ -97,7 +144,7 @@
 				<h2 class="font-semibold">Accuracy · recent study days</h2>
 				<div class="flex gap-1">
 					{#each [...r.trend, {date, accuracy:r.accuracy!, count:r.count}] as t}
-						<button class="min-w-0 flex-1 space-y-1 text-xs tabular-nums hover:text-accent" onclick={() => date = t.date} title={t.date + ' · ' + t.count + ' answers'}>
+						<button class="min-w-0 flex-1 space-y-1 text-xs tabular-nums hover:text-accent" onclick={() => open(t.date)} title={t.date + ' · ' + t.count + ' answers'}>
 							<span>{pc(t.accuracy)}</span>
 							<span class="relative block h-24 rounded bg-sunken">
 								<span class="absolute inset-x-0 bottom-0 rounded {t.date === date ? 'bg-accent' : 'bg-test'}" style:height={pc(t.accuracy,2)}></span>
@@ -112,57 +159,45 @@
 		{/if}
 		<div class="flex flex-wrap items-center justify-between gap-2">
 			<h2 class="font-semibold">Net change per word</h2>
-			{#if !compact && (r.hasSkills || view !== 'schedule')}<Segmented options={views} bind:value={view} label="Memory view" />{/if}
+			{#if !compact && (r.hasSkills || view !== 'schedule')}<Segmented options={views} value={view} onchange={(v) => open(date, v)} label="Memory view" />{/if}
 		</div>
 		<p class="text-sm text-muted">
 			{#if view === 'schedule'}
-				{r.newWords} new · {r.practice} practice only. These are excluded from changes. The scheduled card can switch between active and passive memory.
+				{r.newWords} new and {r.practice} practice-only words have nothing to compare.
+				{r.mixed ? 'Some values come from the scheduled card, which can switch between using and understanding.' : 'Each word is compared in the memory the question tested: using it or understanding it.'}
 			{:else}
 				Includes transfer from the other skill. Only words with both measurements count. {r.words.filter(w => w.status === 'No snapshot').length} words lack historical snapshots.
 			{/if}
+			{#if r.replayed}Values for this day are recalculated from your answer history with the current model.{/if}
 		</p>
-		<div class="grid gap-3 {compact ? '' : 'lg:grid-cols-2'}">
-			{#each ['stability','difficulty'] as const as key}
-				{@const buckets = r[key]}
-				{@const field = key === 'stability' ? 'ds' : 'dd'}
-				{@const changes = r.words.filter(w => w[field] !== null).sort((a,b) => a[field]! - b[field]!)}
-				{@const total = buckets.reduce((n,b) => n+b.count,0)}
-				<section class="card space-y-3 p-4">
-					<h3 class="font-semibold">{key === 'stability' ? 'Stability · days' : 'Difficulty · points'} <span class="text-xs font-normal text-muted">· {total} comparable words</span></h3>
-					{#if total}
-						<div class="flex h-5 overflow-hidden rounded-md">
-							{#each buckets as b}<div class={tone(b.sign,key === 'difficulty')} style:width={pc(b.share,3)}></div>{/each}
-						</div>
-						<div class="grid grid-cols-3 gap-1">
-							{#each buckets as b}
-								<div class="text-sm tabular-nums">
-									<div class="flex items-center gap-1 text-muted"><span class="h-2 w-2 rounded-full {tone(b.sign,key === 'difficulty')}"></span>{['Down','Flat','Up'][b.sign+1]}</div>
-									<p class="font-semibold">{b.count} · {pc(b.share,1)}</p>
-									<p class="text-xs text-muted">{b.count ? 'Median ' + delta(b.median) : '—'}</p>
-								</div>
-							{/each}
-						</div>
-						{#if !compact}
-							<div class="relative flex h-28 items-stretch">
-								<div class="pointer-events-none absolute inset-x-0 top-1/2 border-t border-line"></div>
-								{#each changes as w}
-									{@const v = w[field]!}
-									{@const description = w.lang + ' · ' + w.word + ' · ' + delta(v) + (field === 'ds' ? ' days' : ' points')}
-									<a class="relative flex-1 hover:bg-sunken focus:bg-sunken" href={statsWordUrl(w.lang,w.word)} title={description} aria-label={description}>
-										<span class="absolute inset-x-0 mx-auto block max-w-5 rounded-sm {tone(v,field === 'dd')}"
-											style:top={v <= 0 ? '50%' : undefined} style:bottom={v > 0 ? '50%' : undefined}
-											style:height={v === 0 ? '2px' : 'max(2px, ' + Math.abs(v) / span[field] * 49 + '%)'}></span>
-									</a>
-								{/each}
-							</div>
-							<p class="text-xs text-muted">One bar per word · {delta(changes[0][field])} to {delta(changes[changes.length-1][field])}. Above zero = increase.</p>
-						{/if}
-					{:else}<p class="text-sm text-muted">No comparable measurements.</p>{/if}
-				</section>
-			{/each}
-		</div>
-		<p class="text-xs text-muted">Higher stability means longer retention. Lower difficulty means easier recall.
-			{#if r.inferred} * Difficulty inferred for {r.inferred} words from the next measurement or current card with matching stability.{/if}</p>
+		{#if compact}
+			{#if finding}<p class="text-[15px]">{finding}</p>{/if}
+			{#if movers.length}<section class="card p-4"><DayMap words={movers} height={300} /></section>{/if}
+			<a class="btn" href={urlOf(today, 'schedule')}>Open the full day</a>
+		{:else}
+			<Panel title="How did your words move?" {finding} sub="Each arrow goes from the state before the day to the state after it. Right means you remember it longer, down means it got easier."
+				guide={{ why: 'Shows all changes at once: which words settled, which slipped, and when it happened.', read: 'Horizontal: days until the chance of recall drops to 90% (stability, log scale). Vertical: FSRS difficulty. Play moves the words in the order you reviewed them. Pauses in studying are skipped.', action: 'Words that keep moving left at the top are the ones to practise in a different way, for example with more example sentences.' }}
+				method="Typical change is the geometric mean of stability after divided by stability before, over words with both values. The interval is a bootstrap over words."
+			>
+				{#if movers.length}<DayMap words={movers} />{:else}<p class="text-sm text-muted">No scheduled reviews on this day.</p>{/if}
+			</Panel>
+			{#if comparable.length}
+				<Panel title="How much did each word change?" sub="From the open dot to the full dot. Same length means the same multiple: from 1 to 2 days is as big a step as from 10 to 20.">
+					<ChangeRanking words={r.words} />
+				</Panel>
+				<div class="grid gap-4 lg:grid-cols-2">
+					<Panel title="Did the whole group shift?" sub="Share of words that last at most this long. A curve further to the right is better." method="Empirical distribution of stability for the same words before and after the day.">
+						<LineChart series={spread} kind="step" xScale="log" xDomain={spreadDomain} yDomain={[0, 1]} xFormat={dayTick} yFormat={(v) => pc(v)} xLabel="how long you remember it (log)" yLabel="share of words" endNames={false} height={260} />
+					</Panel>
+					{#if tested.length}
+						<Panel title="What did the model expect?" finding={`It expected ${expected.toFixed(0)} of ${tested.length} correct on the first try, you got ${tested.filter((w) => w.firstOk).length}.`} sub="Left: words you were likely to forget. Up: memory that grew."
+							guide={{ why: 'A correct answer on a nearly forgotten word teaches the most. A miss on a word that looked safe is the most useful warning.', read: 'Horizontal: predicted chance of recall before the first answer. Vertical: how many times longer or shorter the memory lasts afterwards. Green is a correct first answer, red a wrong one.', action: 'Check the red dots on the right: the model thought you knew them.' }}>
+							<ScatterPlot points={surprise} xScale="linear" xDomain={[0, 1]} yDomain={[-reach, reach]} xTicks={[0, 0.2, 0.4, 0.6, 0.8, 1]} yTicks={Array.from({ length: reach * 2 + 1 }, (_, i) => i - reach).filter((v) => reach < 5 || v % 2 === 0)} yRef={0} xFormat={(v) => pc(v)} yFormat={(v) => (v === 0 ? '×1' : v > 0 ? `×${2 ** v}` : `÷${2 ** -v}`)} xLabel="expected chance of recall" yLabel="memory lasts × longer, ÷ shorter" height={260} label="Expected recall against the change in memory" legend="Green correct, red wrong. Hover or tap a word." />
+						</Panel>
+					{/if}
+				</div>
+			{/if}
+		{/if}
 		{#if compact && r.correct < r.count}
 			<p class="text-sm">Mistakes · {r.breakdown.filter(b => b.count).map(b => b.label + ' ' + b.count).join(' · ')}</p>
 		{/if}

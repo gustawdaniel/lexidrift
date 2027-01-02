@@ -3,6 +3,7 @@ import type {Db, ObjectId} from 'mongodb';
 import {type CardDoc, retrievability, State} from './srs';
 import {normalize} from './ai';
 import {classifyError, ERROR_CLASSES} from './errors';
+import {dualVersion, replaySaved, type Observation, type Pair, type SkillChanges} from './dual';
 
 interface ReviewRow {
     definitionId: ObjectId; lang: string; word: string; mode: string; event?: string;
@@ -265,6 +266,29 @@ export const LOG_COLUMNS = [
 
 const LOG_LIMIT = 100_000;
 
+// Zmiany obu pamięci przy każdej zapisanej powtórce. Zapisujemy je dopiero od włączenia modelu podwójnego, więc wcześniejsze
+// odtwarzamy z historii tym samym modelem. Bez tego dzień sprzed tej daty mieszałby rozumienie z użyciem.
+async function skillHistory(database: Db, uid: ObjectId): Promise<{changes: Map<string, SkillChanges>; savedFrom: number | null}> {
+    const changes = new Map<string, SkillChanges>();
+    let savedFrom: number | null = null;
+    const user = await database.collection('users').findOne({_id: uid}, {projection: {memoryModel: 1}});
+    if (user?.memoryModel !== dualVersion) return {changes, savedFrom};
+    const rows = database.collection<Observation & {definitionId: ObjectId; skillChanges?: SkillChanges}>('srs_reviews')
+        .find({userId: uid, committed: true, event: {$in: ['answer', null]}} as object, {projection: {definitionId: 1, mode: 1, rating: 1, committed: 1, reviewedAt: 1, skillChanges: 1}})
+        .sort({reviewedAt: 1, _id: 1});
+    const pairs = new Map<string, Pair>();
+    for await (const r of rows) {
+        const id = r.definitionId.toHexString();
+        const before = pairs.get(id) ?? {};
+        const after = replaySaved(before, r);
+        pairs.set(id, after);
+        if (r.skillChanges) savedFrom ??= r.reviewedAt.getTime();
+        changes.set(r._id.toHexString(), r.skillChanges ?? Object.fromEntries((['active', 'passive'] as const).map((k) =>
+            [k, [before[k]?.stability ?? null, after[k]?.stability ?? null, before[k]?.difficulty ?? null, after[k]?.difficulty ?? null]])));
+    }
+    return {changes, savedFrom};
+}
+
 export async function statsLog(database: Db, uid: ObjectId) {
     const rows = await database.collection<ReviewRow & {
         medianLatency?: number | null; answerLength?: number | null; stabilityBefore?: number | null; difficultyBefore?: number | null;
@@ -332,10 +356,11 @@ export async function statsLog(database: Db, uid: ObjectId) {
         if (key && !known.get(r.lang)!.has(key)) known.get(r.lang)!.set(key, wi);
     }
 
-    // Tylko nowe, zaplanowane powtórki w modelu dual mają oba pomiary.
-    const skillChanges: Record<number, NonNullable<typeof rows[number]['skillChanges']>> = {};
+    const skills = await skillHistory(database, uid);
+    const skillChanges: Record<number, SkillChanges> = {};
     const data = rows.map((r, index) => {
-        if (r.skillChanges) skillChanges[index] = r.skillChanges;
+        const change = r.committed ? skills.changes.get(r._id.toHexString()) ?? r.skillChanges : undefined;
+        if (change) skillChanges[index] = Object.fromEntries(Object.entries(change).map(([k, v]) => [k, r.skillChanges ? v : v.map(r3)]));
         const defHex = r.definitionId.toHexString();
         const src = classify(r, defHex);
         const wi = idxOf(defHex, r.word, r.lang);
@@ -383,7 +408,7 @@ export async function statsLog(database: Db, uid: ObjectId) {
 
     return {
         generatedAt: now.toISOString(),
-        columns: LOG_COLUMNS, modes, words, rows: data, skillChanges, errorClasses: ERROR_CLASSES, truncated: rows.length >= LOG_LIMIT,
+        columns: LOG_COLUMNS, modes, words, rows: data, skillChanges, skillsSavedFrom: skills.savedFrom, errorClasses: ERROR_CLASSES, truncated: rows.length >= LOG_LIMIT,
         cardColumns: ['w', 'S', 'D', 'state', 'due', 'reps', 'lapses', 'R', 'created'],
         cards: cardRows,
     };

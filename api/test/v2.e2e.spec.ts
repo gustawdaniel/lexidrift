@@ -2143,6 +2143,10 @@ it('replays old reviews on opt-in and records both predictions before the answer
     expect(saved?.forecast).toEqual({model:'dual-v1', passive:expect.any(Number), active:null});
     const log = (await app.inject({url:'/v2/stats/log', headers:auth})).json();
     expect(log.rows[1][log.columns.indexOf('Da')]).toBeCloseTo(card?.difficulty, 3);
+    // powtórka sprzed włączenia modelu: obie pamięci odtworzone z historii, z zaznaczeniem, od kiedy są zapisane
+    expect(log.skillChanges[0].passive[1]).toBeGreaterThan(0);
+    expect(log.skillChanges[0].active[1]).toBeNull();
+    expect(log.skillsSavedFrom).toBe(log.rows[1][0]);
     expect(log.skillChanges[1].active).toEqual([null,card?.dual.active.stability,null,card?.dual.active.difficulty]);
     expect(log.skillChanges[1].passive[0]).toBeGreaterThan(0);
     expect(log.skillChanges[1].passive[3]).toBe(card?.dual.passive.difficulty);

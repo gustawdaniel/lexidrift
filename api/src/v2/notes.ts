@@ -1,6 +1,6 @@
 // Pamięć słowa na karcie: własna notatka użytkownika (word_notes) i jego wcześniejsze złe odpowiedzi (srs_reviews).
 // Notatka to zwykły tekst — aplikacja nigdy nie wstawia jej jako HTML.
-import {dualVersion, productive, replayStep, type Observation, type Pair} from './dual';
+import {dualVersion, productive, replaySaved, type Observation, type Pair, type SkillChanges} from './dual';
 import {type Db, MongoServerError, ObjectId} from 'mongodb';
 import {z} from 'zod';
 
@@ -100,7 +100,7 @@ export async function wrongAnswers(db: Db, userId: ObjectId, definitionId: Objec
 type Level = [number, number | null]; // [stabilność w dniach, trudność 1-10]
 interface MemoryRow extends Observation {
     correct: boolean | null; stabilityAfter: number | null; difficultyAfter?: number | null;
-    skillChanges?: Partial<Record<'passive' | 'active', (number | null)[]>>; // [S przed, S po, D przed, D po]
+    skillChanges?: SkillChanges;
 }
 
 // Jak słowo trzymało się w pamięci po każdej zapisanej powtórce, od najstarszej. Stabilność: po ilu dniach szansa przypomnienia
@@ -118,12 +118,7 @@ export async function memoryHistory(db: Db, userId: ObjectId, definitionId: Obje
     const dual = user?.memoryModel === dualVersion;
     let pair: Pair = {};
     const points = rows.flatMap((r) => {
-        pair = replayStep(pair, r);
-        // zapisany wynik ma pierwszeństwo przed odtworzonym (historia mogła być poprawiana)
-        for (const k of ['passive', 'active'] as const) {
-            const [, stability, , difficulty] = r.skillChanges?.[k] ?? [];
-            if (pair[k] && stability && difficulty) pair = {...pair, [k]: {...pair[k], stability, difficulty}};
-        }
+        pair = replaySaved(pair, r);
         if (typeof r.correct !== 'boolean' || !r.stabilityAfter) return [];
         const memory: Partial<Record<'passive' | 'active' | 'shared', Level>> = dual
             ? Object.fromEntries((['passive', 'active'] as const).flatMap((k) => pair[k] ? [[k, [pair[k]!.stability, pair[k]!.difficulty]]] : []))
