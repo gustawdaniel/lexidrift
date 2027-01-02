@@ -22,7 +22,7 @@
 	const all = $derived(split(words));
 	const goal = $derived(split(v ? inGoal(v, words) : []));
 	const bands = $derived(byBand(words));
-	let view = $state('Both');
+	let view = $state('Overview');
 	const gaps = $derived(gapsOf(v?.history ?? [], langs));
 	const overlap = (s: ReturnType<typeof split>) => Math.max(0, s.understand - s.onlyUnderstand - s.untested);
 	const dual = $derived(v?.memoryModel === 'dual-v1');
@@ -113,23 +113,38 @@
 
 			<Panel title="Is the gap closing?" finding={trend} sub={view === 'Gap' ? 'The tested gap counts only words with both estimates. Untested words are shown separately.' : dual ? 'Dual FSRS · Estimated words over 42 days, including earlier answers replayed with this model.' : 'Estimated words over 42 days.'}>
 				<div class="mb-3 flex flex-wrap gap-2">
-					{#each gaps.length ? ['Both', 'Active', 'Passive', 'Gap'] : ['Both', 'Active', 'Passive'] as option}
+					{#each gaps.length ? ['Overview', 'Active', 'Passive', 'Gap'] : ['Overview', 'Active', 'Passive'] as option}
 						<button type="button" class="btn-quiet" class:font-bold={option === view} aria-pressed={option === view} onclick={() => view = option}>{option}</button>
 					{/each}
 				</div>
-				<LineChart
-					series={view === 'Gap' ? [
-						{ key: 'gap', label: 'Tested gap', color: 'var(--stage-young)', points: gaps.map(h => ({ x: h.t, y: h.gap })) },
-						{ key: 'untested', label: 'Untested in use', dashed: true, color: 'var(--effort-review)', points: gaps.map(h => ({ x: h.t, y: h.untested })) }
-					] : [
-						{ key: 'understand', label: 'Passive', color: 'var(--effort-review)', points: history.map((h) => ({ x: h.t, y: h.understand })) },
-						{ key: 'use', label: 'Active', color: 'var(--stage-mature)', points: history.map((h) => ({ x: h.t, y: h.use })) }
-					].filter(s => view === 'Both' || s.key === (view === 'Active' ? 'use' : 'understand'))}
-					xScale="time"
-					xFormat={short}
-					yFormat={n}
-					height={200}
-				/>
+				{#if view !== 'Gap'}
+					<LineChart
+						series={[
+							{ key: 'understand', label: 'Passive', color: 'var(--effort-review)', points: history.map((h) => ({ x: h.t, y: h.understand })) },
+							{ key: 'use', label: 'Active', color: 'var(--stage-mature)', points: history.map((h) => ({ x: h.t, y: h.use })) }
+						].filter(s => view === 'Overview' || s.key === (view === 'Active' ? 'use' : 'understand'))}
+						xScale="time"
+						xFormat={short}
+						yFormat={n}
+						height={200}
+					/>
+				{/if}
+				{#if gaps.length && (view === 'Overview' || view === 'Gap')}
+					{#if view === 'Overview'}
+						<h3 class="mt-5 font-semibold">How much is still untested?</h3>
+						<p class="mb-2 text-sm text-muted">The tested gap adds up differences where recognition is stronger. The dashed line tracks words still waiting for a production test on a later day.</p>
+					{/if}
+					<LineChart
+						series={[
+							{ key: 'gap', label: 'Tested gap', color: 'var(--stage-young)', points: gaps.map(h => ({ x: h.t, y: h.gap })) },
+							{ key: 'untested', label: 'Untested in use', dashed: true, color: 'var(--effort-review)', points: gaps.map(h => ({ x: h.t, y: h.untested })) }
+						]}
+						xScale="time"
+						xFormat={short}
+						yFormat={n}
+						height={180}
+					/>
+				{/if}
 			</Panel>
 
 			<Panel
