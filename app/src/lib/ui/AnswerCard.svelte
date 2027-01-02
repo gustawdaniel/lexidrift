@@ -224,27 +224,6 @@
 	});
 
 	// skąd zdanie: zapisujemy przy odpowiedzi, a po niej mówimy, dlaczego akurat takie
-	let breakdown = $state<{literal: string; natural: string; explanation: string}>();
-	let followUp = $state('');
-	let replies = $state<{question: string; answer: string}[]>([]);
-	let explaining = $state(false);
-	let explainFailed = $state(false);
-	async function explain(question?: string) {
-		if (explaining) return;
-		explaining = true;
-		explainFailed = false;
-		try {
-			const result = await api<NonNullable<typeof breakdown>>('/v2/exercise/explain', { method: 'POST', body: { definitionId: definition.id, sentence: fullSentence, question }, timeoutMs: 60000 });
-			if (question) {
-				replies.push({ question, answer: result.explanation });
-				followUp = '';
-			} else breakdown = result;
-		} catch {
-			explainFailed = true;
-		} finally {
-			explaining = false;
-		}
-	}
 	const shown = $derived(mode === 'chunk' ? chunk : mode === 'cloze' ? cloze : null);
 	const sentenceSource = $derived(shown ? (chunkSource?.source === 'examples' ? 'examples' : shown.source) : undefined);
 	const origin = $derived(sentenceSource === 'own' ? 'From a text you wrote' : null);
@@ -341,9 +320,7 @@
 				bridge ? definition.translation[native] : undefined, definition.definition[native], target,
 				backupLang && showBackup ? definition.translation[backupLang] : undefined,
 				backupLang && showBackup ? definition.definition[backupLang] : undefined,
-				fullSentence, sentenceTranslation,
-				breakdown?.literal, breakdown?.natural, breakdown?.explanation,
-				...replies.flatMap(r => [r.question, r.answer])
+				fullSentence, sentenceTranslation
 			]
 		});
 	}
@@ -761,24 +738,6 @@
 			{/if}
 			{#if !verdict.correct && lesson}
 				<a href={'/grammar?topic=' + lesson.topic} target="_blank" rel="noopener" class="text-sm text-accent-ink">{lesson.label} ↗</a>
-			{/if}
-			{#if breakdown}
-				<div class="space-y-1 rounded-xl bg-sunken p-3 text-sm">
-					<p><strong>Word by word</strong> · {breakdown.literal}</p>
-					<p><strong>Natural meaning</strong> · {breakdown.natural}</p>
-					<p>{breakdown.explanation}</p>
-					{#each replies as reply}
-						<p class="pt-2 font-semibold">{reply.question}</p>
-						<p>{reply.answer}</p>
-					{/each}
-					<form class="flex gap-2 pt-2" onsubmit={(e) => { e.preventDefault(); if (followUp.trim()) void explain(followUp.trim()); }}>
-						<input class="field min-w-0 flex-1" aria-label="Ask about this sentence" placeholder="Why this form?" maxlength="300" bind:value={followUp} disabled={explaining} />
-						<button class="btn" type="submit" disabled={explaining || !followUp.trim()}>{explaining ? 'Asking…' : 'Ask'}</button>
-					</form>
-					{#if explainFailed}<p role="alert">Could not answer. Try again.</p>{/if}
-				</div>
-			{:else if fullSentence}
-				<button class="btn-quiet" type="button" disabled={explaining} onclick={() => explain()}>{explaining ? 'Explaining…' : explainFailed ? 'Explanation unavailable. Retry' : 'Explain this sentence'}</button>
 			{/if}
 			{#if origin}<p class="text-[13px] text-faint">{origin}</p>{/if}
 		</div>

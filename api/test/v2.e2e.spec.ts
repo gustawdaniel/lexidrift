@@ -2011,32 +2011,6 @@ it('looks up global ranks for both related groups and leaves unlisted phrases un
     expect(res.json().opposite[0].rank).toBe(2);
 });
 
-it('caches a sentence breakdown only for its owner', async () => {
-    const {auth} = await seedUser(db);
-    const app = await testApp();
-    const payload = {definitionId:String(defs.get('perro')), sentence:'El perro duerme.'};
-    const exercise = {literal:'the dog sleeps', natural:'The dog is asleep.', explanation:'Duerme is a form of dormir.'};
-    const fetch = vi.fn(async () => new Response(JSON.stringify({choices:[{message:{content:JSON.stringify(exercise)}}]})));
-    config.OPENAI_API_KEY = 'test';
-    vi.stubGlobal('fetch', fetch);
-    try {
-        const other = await seedUser(db, {email:'other@example.com'});
-        for (const headers of [auth, auth, other.auth]) {
-            const res = await app.inject({method:'POST', url:'/v2/exercise/explain', headers, payload});
-            expect(res.json()).toEqual(exercise);
-        }
-        expect(fetch).toHaveBeenCalledTimes(2);
-        for (let i=0;i<2;i++) {
-            const res = await app.inject({method:'POST',url:'/v2/exercise/explain',headers:auth,payload:{...payload,question:'Why duerme?'}});
-            expect(res.json()).toEqual(exercise);
-        }
-        expect(fetch).toHaveBeenCalledTimes(3);
-    } finally {
-        vi.unstubAllGlobals();
-        config.OPENAI_API_KEY = '';
-    }
-});
-
 it('replays old reviews on opt-in and records both predictions before the answer', async () => {
     const app = await testApp();
     const {id, auth} = await seedUser(db);
