@@ -14,6 +14,11 @@ describe('maskWord', () => {
 		expect(maskWord('«Работа» — это деятельность.', 'работа', 'ru', 'ru')).toBe('«___» — это деятельность.');
 	});
 
+	it('hides longer forms of a short word when they are quoted (reported: hab)', () => {
+		expect(maskWord("Shortened form of 'habe' used in informal speech. Imperative singular of 'haben'.", 'hab', 'en', 'de')).toBe("Shortened form of '___' used in informal speech. Imperative singular of '___'.");
+		expect(maskWord('The artsy part of an article.', 'art', 'en', 'en')).toBe('The artsy part of an article.');
+	});
+
 	it('leaves other words alone', () => {
 		expect(maskWord('A frying pan is a kitchen tool.', 'pan', 'en', 'es')).toBe('A frying pan is a kitchen tool.');
 		expect(maskWord('Artificial light in an article.', 'art', 'en', 'en')).toBe('Artificial light in an article.');

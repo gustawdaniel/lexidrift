@@ -653,3 +653,55 @@ describe('mixed-up pairs', () => {
 		warn.mockRestore();
 	});
 });
+
+describe('exercises prepared ahead', () => {
+	const gap = (word: string): SessionItem => ({ ...item(word), mode: 'cloze' });
+	const asked = () => calls('/v2/exercise/cloze').map(([, init]) => (init as { body: { definitionId: string } }).body.definitionId);
+	beforeEach(() => {
+		const working = api.getMockImplementation()!;
+		api.mockImplementation(async (path: string, init?: object) => (path === '/v2/exercise/cloze' ? { sentence: '___', answer: 'x', translation: '', hint: '' } : working(path, init)));
+	});
+
+	it('only the next two cards, each once, and the card on screen reuses what was prepared', async () => {
+		server.items = ['casa', 'libro', 'ventana', 'zapato', 'mesa', 'cuchara', 'hermano'].map(gap);
+		const l = await started();
+		void l.exercise(l.current!);
+		l.prepareNext();
+		l.prepareNext();
+		expect(asked()).toEqual(['id-casa', 'id-libro', 'id-ventana']);
+
+		await l.answer(l.current!, reply(true));
+		expect(l.current!.item.definition.word).toBe('libro');
+		await l.exercise(l.current!);
+		l.prepareNext();
+		expect(asked()).toEqual(['id-casa', 'id-libro', 'id-ventana', 'id-zapato']);
+	});
+
+	it('follows the order in which cards are really shown', async () => {
+		server.items = ['pero', 'perro', 'libro', 'ventana', 'zapato'].map(gap);
+		const l = await started();
+		l.prepareNext();
+		expect(asked()).toEqual(['id-libro', 'id-perro']);
+		await l.answer(l.current!, reply(true));
+		expect(l.current!.item.definition.word).toBe('libro');
+	});
+
+	it('a failed request is tried again when the card is shown, and a voided card gets a new sentence', async () => {
+		server.items = ['casa', 'libro'].map(gap);
+		const l = await started();
+		const working = api.getMockImplementation()!;
+		api.mockImplementation(async () => { throw new Error('offline'); });
+		l.prepareNext();
+		await vi.waitFor(() => expect(asked()).toEqual(['id-libro']));
+		api.mockImplementation(working);
+		const libro = l.queue[1];
+		await expect(l.exercise(libro)).resolves.toMatchObject({ answer: 'x' });
+		expect(asked()).toEqual(['id-libro', 'id-libro']);
+
+		const casa = l.current!;
+		await l.exercise(casa);
+		l.voidAnswer(casa);
+		await l.exercise(l.queue.find((e) => e.item.definition.word === 'casa')!);
+		expect(asked().filter((id) => id === 'id-casa')).toHaveLength(2);
+	});
+});

@@ -1,5 +1,6 @@
 <script lang="ts">
 	import { api, ApiError, errorMessage, type AnswerMode, type AnswerPayload, type Chunk, type Chunks, type Cloze, type Definition, type Verdict } from '../state/api';
+	import { untrack } from 'svelte';
 	import * as Sentry from '@sentry/browser';
 	import { LANG_FLAG, LANG_NAME, type Lang } from '../langs';
 	import { session } from '../state/session.svelte';
@@ -55,7 +56,7 @@
 		streak: number;
 		needed: number;
 		attempt?: number;
-		entry?: Entry; // karta z kolejki: jej notatka i pomyłki
+		entry: Entry; // karta z kolejki: jej notatka i pomyłki
 		onanswer: (p: AnswerPayload) => Promise<unknown>;
 		// zadanie okazało się błędne: nie liczymy odpowiedzi
 		onvoid: () => void;
@@ -192,20 +193,20 @@
 	);
 
 	$effect(() => {
-		const id = definition.id;
+		definition.id;
 		cloze = null;
 		chunk = null;
 		loadError = null;
 		if (mode === 'cloze') {
-			api<Cloze>('/v2/exercise/cloze', { method: 'POST', body: { definitionId: id } })
+			untrack(() => learn.exercise(entry))
 				.then((c) => {
-					cloze = c;
+					cloze = c as Cloze;
 					timing = null;
 					timer.reset(initialPause());
 				})
 				.catch((e) => (loadError = errorMessage(e)));
 		} else if (mode === 'chunk') {
-			api<Chunks>('/v2/exercise/chunks', { method: 'POST', body: { definitionId: id } })
+			untrack(() => learn.exercise(entry) as Promise<Chunks>)
 				.then((c) => {
 					chunkSource = c;
 					// kolejność ustala serwer: najpierw zwroty, których jeszcze nie widziałeś; bez niej (zwroty ze słownika) rotacja po próbach

@@ -50,6 +50,9 @@
 	// plan mylonych par: testy wchodzą między karty, lista jest na końcu sesji
 	$effect(() => void learn.loadMixedUp());
 
+	// ćwiczenia następnych kart powstają, gdy odpowiadasz na tę
+	$effect(() => learn.prepareNext());
+
 	// błąd zapisu pokazuje sama karta (zostaje na ekranie, można ponowić)
 	function answered(e: Entry, p: AnswerPayload) {
 		return learn.answer(e, p);

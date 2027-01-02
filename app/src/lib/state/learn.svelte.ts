@@ -4,7 +4,7 @@ import type { Lang } from '../langs';
 import { isTransient, outbox, type ReviewBody } from './outbox.svelte';
 import { notes } from './notes.svelte';
 import type { NoteView } from '../ui/WordMemory.svelte';
-import { api, ApiError, type Definition, type AnswerMode, type AnswerPayload, type Mode, type ReviewResult, type SessionItem, type SessionResponse, type ContrastLesson, type MixedUp, type MixedUpResponse, type PairPlan, type SessionSync, type Stats, type WordNote } from './api';
+import { api, ApiError, type Definition, type AnswerMode, type AnswerPayload, type Mode, type ReviewResult, type SessionItem, type SessionResponse, type ContrastLesson, type MixedUp, type MixedUpResponse, type PairPlan, type SessionSync, type Stats, type WordNote, type Chunks, type Cloze } from './api';
 
 // ---------------------------------------------------------------------------
 // Sesja nauki: dwa poziomy planowania.
@@ -33,6 +33,7 @@ function neededFor(isNew: boolean, isPractice: boolean, errors: number, understa
 }
 const FIRST_GAP = 2;
 const WRONG_GAP = 2;
+const AHEAD = 2; // tyle następnych kart ma gotowe ćwiczenie
 const VARIANT = 'mult-3/2/1.5/1';
 
 export function gapMultiplier(score: number): number {
@@ -378,12 +379,56 @@ class LearnState {
 
 	// pierwsza z kilku najbliższych kart, która nie myli się z poprzednią i (jeśli się da) jest w innym języku
 	get current(): Entry | null {
-		const head = this.visibleQueue().slice(0, 4);
+		return this.pick(this.visibleQueue(), this.lastShown);
+	}
+
+	private pick(queue: Entry[], last: { word: string; lang: string } | null): Entry | null {
+		const head = queue.slice(0, 4);
 		if (!head.length) return null;
-		const last = this.lastShown;
 		if (!last) return head[0];
 		const ok = (e: Entry) => !confusable(e.item.definition.word, last.word);
 		return head.find((e) => ok(e) && e.item.lang !== last.lang) ?? head.find(ok) ?? head[0];
+	}
+
+	// Ćwiczenia z luką dla karty na ekranie i AHEAD następnych: zdanie jest gotowe, zanim karta się pokaże.
+	// Tylko tyle, bo kolejka zmienia się po każdej odpowiedzi, a świeże zdanie wybiera serwer.
+	private exercises = new Map<string, Promise<Cloze | Chunks>>();
+
+	private exerciseKey(e: Entry): string {
+		return [ownerId(), this.sessionId, e.key, e.mode, e.attempts].join('|');
+	}
+
+	exercise(e: Entry): Promise<Cloze | Chunks> {
+		const key = this.exerciseKey(e);
+		const ready = this.exercises.get(key);
+		if (ready) return ready;
+		const request = api<Cloze | Chunks>(`/v2/exercise/${e.mode === 'chunk' ? 'chunks' : 'cloze'}`, { method: 'POST', body: { definitionId: e.item.definition.id } });
+		this.exercises.set(key, request);
+		// po błędzie karta spróbuje sama, gdy się pokaże
+		request.catch(() => this.exercises.get(key) === request && this.exercises.delete(key));
+		return request;
+	}
+
+	// karta na ekranie i kilka następnych, w kolejności, w jakiej pokaże je `current`
+	private upcoming(): Entry[] {
+		const out: Entry[] = [];
+		let rest = this.visibleQueue();
+		let last = this.lastShown;
+		while (out.length <= AHEAD) {
+			const e = this.pick(rest, last);
+			if (!e) break;
+			out.push(e);
+			rest = rest.filter((x) => x.key !== e.key);
+			last = { word: e.item.definition.word, lang: e.item.lang };
+		}
+		return out;
+	}
+
+	prepareNext() {
+		const cards = this.upcoming();
+		const keep = new Set(cards.map((e) => this.exerciseKey(e)));
+		for (const key of this.exercises.keys()) if (!keep.has(key)) this.exercises.delete(key);
+		for (const e of cards.slice(1)) if (e.mode === 'cloze' || e.mode === 'chunk') void this.exercise(e).catch(() => undefined);
 	}
 
 	needed(entry: Entry): number {
@@ -426,7 +471,6 @@ class LearnState {
 			this.queue = [...fresh, ...this.queue];
 			this.done = false;
 			this.persist();
-			void this.prefetch(fresh);
 		} catch (e) {
 			if (ownerId() !== owner) return;
 			this.error = e instanceof Error ? e.message : String(e);
@@ -568,7 +612,6 @@ class LearnState {
 			this.queue = [...this.queue, ...fresh];
 			this.done = this.visibleQueue().length === 0;
 			this.persist();
-			void this.prefetch([...this.queue]);
 		} catch (e) {
 			if (ownerId() !== owner) return;
 			// bez sieci uczymy się dalej z tego, co jest w kolejce; błąd pokazujemy dopiero, gdy nie ma czego pokazać
@@ -636,16 +679,6 @@ class LearnState {
 			console.warn('queue sync failed', e);
 		} finally {
 			this.syncing = false;
-		}
-	}
-
-	// zwroty dla słów funkcyjnych generuje AI (kilka sekund) — robimy to zawczasu, API trzyma je w cache
-	private async prefetch(entries: Entry[]) {
-		const left = this.leaving();
-		for (const e of entries) {
-			if (left()) return;
-			if (!e.item.definition.functionWord) continue;
-			await api('/v2/exercise/chunks', { method: 'POST', body: { definitionId: e.item.definition.id } }).catch(() => undefined);
 		}
 	}
 

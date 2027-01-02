@@ -13,8 +13,8 @@ export function maskWord(text: string, word: string, textLang: Lang, wordLang: L
 		const exact = t === w;
 		// krótkie słowa bywają zwykłymi słowami innego języka (hiszp. "pan"), więc tam maskujemy je tylko w cudzysłowie
 		const quoted = QUOTES.includes(text[offset - 1] ?? ' ') && QUOTES.includes(text[offset + token.length] ?? ' ');
-		// odmiana przez dodanie końcówki: server → servers
-		const inflected = w.length >= 4 && t.startsWith(w) && t.length - w.length <= 2;
+		// odmiana przez dodanie końcówki: server → servers; krótkie słowo tylko w cudzysłowie: hab → 'habe', 'haben'
+		const inflected = (w.length >= 4 || (w.length === 3 && quoted)) && t.startsWith(w) && t.length - w.length <= 2;
 		// "Año is a unit of time…": definicja zaczyna się od definiowanego słowa
 		const leading = text.slice(0, offset).trim() === '';
 		if (exact && (textLang === wordLang || quoted || leading || w.length >= 4)) return '___';

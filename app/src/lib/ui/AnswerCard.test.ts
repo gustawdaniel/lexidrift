@@ -9,17 +9,17 @@ const { default: AnswerCard } = await import('./AnswerCard.svelte');
 const text = { en: 'house', de: 'Haus', es: 'casa', pl: 'dom', ru: 'дом' };
 const definition: SessionItem['definition'] = { id: 'd1', word: 'casa', lang: 'es', rank: 1, translation: text, definition: text, examples: [], functionWord: false };
 
-function card(mode: AnswerMode, note: WordNote | null) {
+function card(mode: AnswerMode, note: WordNote | null, d = definition) {
 	const entry: Entry = {
-		key: 'k', item: { kind: 'review', lang: 'es', mode, definition, note }, mode, isNew: false, isPractice: false,
+		key: 'k', item: { kind: 'review', lang: 'es', mode, definition: d, note }, mode, isNew: false, isPractice: false,
 		committed: false, streak: 0, attempts: 0, errors: 0, gap: 2, shownAtIndex: null, shownAt: null
 	};
-	return render(AnswerCard, { props: { definition, via: 'en', mono: false, mode, streak: 0, needed: 1, entry, onanswer: async () => undefined, onvoid: () => undefined } }).body;
+	return render(AnswerCard, { props: { definition: d, via: 'en', mono: false, mode, streak: 0, needed: 1, entry, onanswer: async () => undefined, onvoid: () => undefined } }).body;
 }
 
 it('say-it card shows a translated example, so that "has" is clear, but never the sentence with the answer', () => {
 	const tiene = { ...definition, word: 'tiene', translation: { ...text, en: 'has' }, examples: [{ part_of_speech: 'verb', image_prompt: '', en: 'She has a book.', es: 'Ella tiene un libro.', de: '', pl: '', ru: '' }] };
-	const html = render(AnswerCard, { props: { definition: tiene, via: 'en', mono: false, mode: 'produce', streak: 0, needed: 1, onanswer: async () => undefined, onvoid: () => undefined } }).body;
+	const html = card('produce', null, tiene);
 	expect(html).toContain('She has a book.');
 	expect(html).not.toContain('Ella tiene');
 });
