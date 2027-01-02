@@ -2,7 +2,7 @@ import { expect, it } from 'vitest';
 import { daily } from './day';
 import { fakeLog } from './fixture';
 import { dayKey, type Answer } from './log';
-import { GLIDE, meanFactor, positionAt, timeline } from './movement';
+import { GLIDE, meanFactor, positionAt, timeline, difficultyScale } from './movement';
 
 const now = new Date(2027, 0, 3, 10).getTime();
 function report(rows: Partial<Answer>[]) {
@@ -43,4 +43,12 @@ it('gives a typical factor with an interval, and none for a handful of words', (
 	expect(f.lo).toBeLessThan(f.mean);
 	expect(f.hi).toBeGreaterThan(f.mean);
 	expect(meanFactor([2, 2, 2, 2, 2])!.mean).toBeCloseTo(2);
+});
+
+it('spreads hard words apart on the difficulty axis, in order and up to 10', () => {
+	const at = [1, 2.1, 5, 8, 9, 9.5, 9.8, 9.9, 9.98, 10].map(difficultyScale);
+	expect(at).toEqual([...at].sort((a, b) => a - b));
+	expect(at.every(Number.isFinite)).toBe(true);
+	// 9.5–10 dostaje ponad jedną trzecią osi, na zwykłej skali miało 5%
+	expect((difficultyScale(10) - difficultyScale(9.5)) / (difficultyScale(10) - difficultyScale(1))).toBeGreaterThan(1 / 3);
 });

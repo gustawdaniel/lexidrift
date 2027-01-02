@@ -20,6 +20,14 @@ export function timeline(words: Mover[]): Timeline {
 	return { times: events.map((e) => e.t), at };
 }
 
+// Trudność pokazujemy jako odległość od 10 w skali logarytmicznej. FSRS zmniejsza krok proporcjonalnie do tej odległości,
+// więc słowa zbierają się tuż pod 10 i na zwykłej osi leżą jedno na drugim. 0.05 = zapas, żeby samo 10 miało miejsce na osi.
+export const difficultyScale = (d: number) => -Math.log10(10.05 - Math.min(10, Math.max(1, d)));
+const difficultyAt = (y: number) => 10.05 - 10 ** -y;
+export const DIFFICULTY_TICKS = [1, 5, 8, 9, 9.5, 9.8, 9.9, 10];
+// blisko 10 jedno miejsce po przecinku zlewa różne słowa
+export const difficultyText = (d: number) => d.toFixed(d > 9 ? 2 : 1);
+
 export const GLIDE = 3; // jedno przesunięcie trwa tyle, co trzy kolejne zdarzenia, więc ruchy na siebie zachodzą
 const ease = (x: number) => (x < 0.5 ? 2 * x * x : 1 - (-2 * x + 2) ** 2 / 2);
 
@@ -29,7 +37,7 @@ export interface Position {
 	step: number; // ostatni osiągnięty stan w path
 	moving: boolean;
 }
-// Położenie słowa w chwili pos (w zdarzeniach); null = nowego słowa jeszcze nie ma. Stabilność interpolujemy logarytmicznie, jak oś.
+// Położenie słowa w chwili pos (w zdarzeniach); null = nowego słowa jeszcze nie ma. Stabilność i trudność przesuwamy po ich osiach, więc kropka idzie prosto po strzałce.
 export function positionAt(path: Step[], events: number[], pos: number): Position | null {
 	const offset = path.length - events.length; // 1, gdy znamy stan sprzed dnia
 	let here = offset ? { s: path[0].s, d: path[0].d, step: 0, moving: false } : null;
@@ -40,7 +48,7 @@ export function positionAt(path: Step[], events: number[], pos: number): Positio
 		const k = here ? ease(x) : 1;
 		here = {
 			s: here ? Math.exp(Math.log(here.s) + k * (Math.log(to.s) - Math.log(here.s))) : to.s,
-			d: here ? here.d + k * (to.d - here.d) : to.d,
+			d: here && k < 1 ? difficultyAt(difficultyScale(here.d) + k * (difficultyScale(to.d) - difficultyScale(here.d))) : to.d,
 			step: x === 1 || !here ? i + offset : here.step,
 			moving: x < 1
 		};

@@ -1,7 +1,7 @@
 <script lang="ts">
 	import { onDestroy } from 'svelte';
 	import { dayTick, statsWordUrl } from '../../langs';
-	import { GLIDE, positionAt, timeline, type Mover } from '../../stats/movement';
+	import { DIFFICULTY_TICKS, difficultyScale, difficultyText, GLIDE, positionAt, timeline, type Mover } from '../../stats/movement';
 
 	// Plansza stabilność–trudność z ruchem słów w ciągu dnia. Domyślnie widać cały dzień (strzałki), animacja tylko na życzenie.
 	let { words, height = 380 }: { words: Mover[]; height?: number } = $props();
@@ -43,13 +43,15 @@
 	const dom = $derived.by(() => {
 		const all = shown.flatMap((w) => w.path);
 		const s = all.map((p) => Math.log10(Math.max(p.s, 0.02)));
-		const d = all.map((p) => p.d);
-		return { s: [Math.min(0, ...s) - 0.12, Math.max(1, ...s) + 0.12], d: [Math.max(0.6, Math.min(...d, 9) - 0.5), 10.35] };
+		const d = all.map((p) => difficultyScale(p.d));
+		const top = difficultyScale(10);
+		const low = Math.min(...d, difficultyScale(8));
+		return { s: [Math.min(0, ...s) - 0.12, Math.max(1, ...s) + 0.12], d: [low - (top - low) * 0.05, top + (top - low) * 0.04] };
 	});
 	const sx = (v: number) => M.l + ((Math.log10(Math.max(v, 0.02)) - dom.s[0]) / (dom.s[1] - dom.s[0])) * W;
-	const sy = (v: number) => M.t + H - ((v - dom.d[0]) / (dom.d[1] - dom.d[0])) * H;
+	const sy = (v: number) => M.t + H - ((difficultyScale(v) - dom.d[0]) / (dom.d[1] - dom.d[0])) * H;
 	const xTicks = $derived([1 / 24, 0.25, 1, 3, 7, 30, 90, 365, 1825].filter((v) => Math.log10(v) >= dom.s[0] && Math.log10(v) <= dom.s[1]));
-	const yTicks = $derived([1, 2, 3, 4, 5, 6, 7, 8, 9, 10].filter((v) => v >= dom.d[0]));
+	const yTicks = $derived(DIFFICULTY_TICKS.filter((v) => difficultyScale(v) >= dom.d[0]));
 
 	const marks = $derived(
 		shown.flatMap((w) => {
@@ -103,7 +105,7 @@
 		<span class="inline-flex items-center gap-1.5"><span class="h-2 w-2 rounded-full" style="background:{COLOR.up}"></span>lasts longer</span>
 		<span class="inline-flex items-center gap-1.5"><span class="h-2 w-2 rounded-full" style="background:{COLOR.down}"></span>lasts shorter</span>
 		<span class="inline-flex items-center gap-1.5"><span class="h-2 w-2 rounded-full" style="background:{COLOR.new}"></span>new today</span>
-		<span>↑ difficulty (1 easy, 10 hard)</span>
+		<span>↑ difficulty (1 easy, 10 hard, stretched near 10)</span>
 	</div>
 	<svg {width} {height} class="block w-full max-w-full touch-pan-y select-none" role="img" aria-label="Stability and difficulty of each word, moving from before to after the day's reviews" onpointermove={pick} onpointerdown={pick}>
 		<defs>
@@ -142,7 +144,7 @@
 	<p class="mt-2 min-h-5 text-[13px] text-muted tabular-nums">
 		{#if info}
 			<a class="font-semibold text-accent-ink hover:underline" href={statsWordUrl(info.w.lang, info.w.word)}>{info.w.word}</a>
-			{#if info.kind !== 'new'}{dayTick(info.w.path[0].s)} → {/if}{dayTick(info.s)}, difficulty {#if info.kind !== 'new'}{info.w.path[0].d.toFixed(1)} → {/if}{info.d.toFixed(1)}
+			{#if info.kind !== 'new'}{dayTick(info.w.path[0].s)} → {/if}{dayTick(info.s)}, difficulty {#if info.kind !== 'new'}{difficultyText(info.w.path[0].d)} → {/if}{difficultyText(info.d)}
 		{:else}Hover or tap a word for its numbers.{/if}
 	</p>
 </div>
