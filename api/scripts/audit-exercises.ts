@@ -29,6 +29,6 @@ const section = (title: string, rows: string[]) => console.log(`\n## ${title}: $
     section('Luki z kilkoma poprawnymi odpowiedziami', [...byGap].filter(([, a]) => a.size > 1).map(([k, a]) => `${k} → ${[...a].join(' / ')}`));
 
     section('Ćwiczenia usunięte przez AI', reports.filter((r) => r.by === 'ai').map((r) => `${r.lang} ${r.word}: "${r.text}" (odpowiedź: ${r.answer})`));
-    section('Otwarte zgłoszenia', reports.filter((r) => r.status === 'open').map((r) => `${r.lang} ${r.word} [${r.mode}; ${(r.categories ?? []).join(', ') || 'bez kategorii'}] ${String(r.comment ?? '').replace(/\s+/g, ' ').slice(0, 160)}`));
+    section('Otwarte zgłoszenia', reports.filter((r) => r.status === 'open').map((r) => `${r.lang} ${r.word} [${r.mode}; ${(r.categories ?? []).join(', ') || 'bez kategorii'}] ${String(r.comment ?? '').replace(/\s+/g, ' ')}`));
     await c.close();
 })();

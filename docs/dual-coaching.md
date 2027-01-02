@@ -6,6 +6,17 @@ Call submit_observations with lang, a stable eventId (8–32 letters, digits, un
 
 Writing tasks are checked against an example kept on the server. If no verified example is available, a short phrase exercise is used. Words in brackets are requests for help. Unrevealed correct targets and spontaneous words preserved by correction can satisfy reviews due today. Other observations remain available in srs_reviews.
 
+## Card feedback
+
+When a card is ambiguous or LexiDrift rejected a valid answer, call submit_card_feedback with the reviewId from get_recent_mistakes. Send verdict (valid_alternative, ambiguous, incorrect_card), grammarCorrect, meaningCorrect, targetWordUsed and explanation (up to 10,000 characters). suggestedPrompt is the new translation shown with the sentence, and acceptedAlternatives lists other fitting answers. There is one report per review: a retry returns the first one with duplicate=true. Submitting changes neither the card nor the schedule.
+
+The owner decides from api/ with PROD_MONGO_URI set: `npx tsx scripts/card-feedback.ts list`, then `approve <id>` or `reject <id>`. Approval first saves a copy to backup/. It then:
+
+- voids the wrong grade if the answer was correct in grammar and meaning, or the card itself was incorrect. The target word gets no credit, because it was not recalled.
+- recalculates the card without that answer. If the remaining history cannot reproduce the current card, the schedule stays as it is and the script says so.
+- makes the accepted alternatives "fits too, try again" for the same question.
+- replaces the translation of the cached sentence when suggestedPrompt is given. Sentences taken from dictionary examples are not cached and stay unchanged (promptsChanged=0).
+
 ## Calibration
 
 The API evaluates dual-v1 users on startup and every 24 hours when the latest committed review changes. Results in srs_benchmarks are keyed by user ObjectId. To run a read-only comparison from api/ with PROD_MONGO_URI and CALIBRATE_USER set in the environment, run npx tsx scripts/fit-dual.ts.

@@ -9,6 +9,7 @@ import {lexifyDefine, resetDefineForTests} from '../src/v2/define';
 import {mergeCaseDuplicateCards} from '../scripts/merge-case-duplicate-cards';
 import {applyPlan} from '../scripts/merge-case-duplicates';
 import {ensureNoteIndexes} from '../src/v2/notes';
+import {approveFeedback, rejectFeedback} from '../src/v2/feedback';
 import {LANG, WORDS, noonOffset, resetDb, seedUser, seedWordsAndDefinitions, testApp} from './helpers';
 
 // Weryfikacja tokenu Google bez sieci: "good:<email>" = poprawny token tego użytkownika
@@ -904,6 +905,7 @@ describe('answer check (AI answers mocked)', () => {
 });
 
 describe('exercise reports', () => {
+    const LONG = ' dłuższe wyjaśnienie'.repeat(100); // wklejona ocena z ChatGPT miała ponad 1000 znaków
     async function seedChunks(definitionId: ObjectId) {
         const chunks = ['a', 'b', 'c'].map((x) => ({text: `${x} uno`, gapped: `${x} ___`, answer: 'uno', translation: x}));
         await db.collection('ai_exercises').insertOne({definitionId, nativeLang: 'pl', kind: 'chunks', exercise: {chunks}, verified: true});
@@ -919,12 +921,12 @@ describe('exercise reports', () => {
             method: 'POST', url: '/v2/exercise/report', headers: auth,
             payload: {
                 definitionId: String(definitionId), mode: 'chunk', action: 'report', categories: ['translation', 'image'],
-                comment: 'translation should be "x"', exercise: {kind: 'chunk', text: 'a uno'}, shown: {prompt: 'a ___', verdictCorrect: false},
+                comment: 'translation should be "x"' + LONG, exercise: {kind: 'chunk', text: 'a uno'}, shown: {prompt: 'a ___', verdictCorrect: false},
             },
         });
         expect(res.statusCode).toBe(200);
         const report = await db.collection('exercise_reports').findOne({definitionId});
-        expect(report).toMatchObject({action: 'report', status: 'open', categories: ['translation', 'image'], comment: 'translation should be "x"', shown: {prompt: 'a ___', verdictCorrect: false}});
+        expect(report).toMatchObject({action: 'report', status: 'open', categories: ['translation', 'image'], comment: 'translation should be "x"' + LONG, shown: {prompt: 'a ___', verdictCorrect: false}});
         const doc = await db.collection('ai_exercises').findOne({definitionId, kind: 'chunks'});
         expect(doc?.exercise.chunks).toHaveLength(3);
         expect(await db.collection('ai_exercises').countDocuments({definitionId, kind: 'verdict'})).toBe(1);
@@ -1383,6 +1385,112 @@ describe('stats log', () => {
         const delTok = await app.inject({method: 'DELETE', url: `/v2/tokens/${tokRes.json().id}`, headers: auth});
         expect(delTok.statusCode).toBe(200);
         expect((await app.inject({method: 'POST', url: '/mcp', headers: mcpAuth, payload: {jsonrpc: '2.0', id: 5, method: 'ping'}})).statusCode).toBe(401);
+    });
+});
+
+describe('tutor card feedback (MCP submit_card_feedback)', () => {
+    const PROMPT = 'Я ___ говорил.';
+    const DAY = 86_400_000;
+
+    async function setup(memoryModel?: string) {
+        const app = await testApp();
+        const {id: uid, auth} = await seedUser(db, {learningLanguages: ['ru'], defaultLanguageToLearn: 'ru', ...(memoryModel ? {memoryModel} : {})});
+        const {insertedId: definitionId} = await db.collection('definitions').insertOne({
+            word: 'же', lang: 'ru', style: 'wordup', rank: 30, translation: {en: 'after all'}, definition: {en: 'emphatic particle'}, examples: [],
+        });
+        await db.collection('ai_exercises').insertOne({definitionId, nativeLang: 'en', kind: 'cloze', verified: true,
+            exercise: {sentence: PROMPT, answer: 'же', translation: 'I told you.', hint: ''}});
+        const answer = async (given: string, correct: boolean, daysAgo: number) => {
+            const res = await app.inject({method: 'POST', url: '/v2/review', headers: auth, payload: {
+                definitionId: String(definitionId), mode: 'cloze', correct, answer: given, expected: 'же', prompt: PROMPT, shownTranslation: 'I told you.',
+                rating: correct ? 3 : 1, delayed: true, answeredAt: new Date(Date.now() - daysAgo * DAY).toISOString(),
+            }});
+            expect(res.statusCode).toBe(200);
+        };
+        const call = async (name: string, args: object, headers = auth) => {
+            const {result} = (await app.inject({method: 'POST', url: '/mcp', headers, payload: {jsonrpc: '2.0', id: 1, method: 'tools/call', params: {name, arguments: args}}})).json();
+            return result.isError ? {error: result.content[0].text as string} : JSON.parse(result.content[0].text);
+        };
+        const mistake = async () => (await call('get_recent_mistakes', {langs: ['ru']})).mistakes[0];
+        const card = () => db.collection('srs_cards').findOne({userId: uid, definitionId});
+        const body = (reviewId: string) => ({
+            reviewId, verdict: 'valid_alternative', grammarCorrect: true, meaningCorrect: true, targetWordUsed: false,
+            explanation: 'Both fit. '.repeat(300).trim(), suggestedPrompt: 'But I told you already! (emphatic particle)', acceptedAlternatives: ['тебе', 'вам', 'же'],
+        });
+        return {app, uid, auth, definitionId, answer, call, mistake, card, body};
+    }
+
+    it('stores one report per review, for its owner only, and changes nothing else', async () => {
+        const {app, answer, call, mistake, card, body} = await setup();
+        await answer('тебе', false, 1);
+        const m = await mistake();
+        expect(m).toMatchObject({prompt: PROMPT, shownTranslation: 'I told you.', expected: 'же', answer: 'тебе'});
+        const before = await card();
+        const other = await seedUser(db, {email: 'other@example.com'});
+        expect(await call('submit_card_feedback', body(m.reviewId), other.auth)).toEqual({error: 'Error: Review not found'});
+        expect((await call('submit_card_feedback', {...body(m.reviewId), meaningCorrect: false})).error).toContain('valid alternative');
+
+        const first = await call('submit_card_feedback', body(m.reviewId));
+        expect(first).toMatchObject({status: 'open', duplicate: false, schedulingChanged: false, recorded: {grammarCorrect: true, meaningCorrect: true, targetWordUsed: false}});
+        const again = await call('submit_card_feedback', {...body(m.reviewId), explanation: 'changed'});
+        expect(again).toMatchObject({feedbackId: first.feedbackId, duplicate: true, recorded: {explanation: body('').explanation}});
+        expect(await db.collection('exercise_reports').find({}).toArray()).toMatchObject([{by: 'tutor', source: 'mcp', client: 'app session', shown: {answer: 'тебе', expected: 'же'}}]);
+        expect(await card()).toEqual(before);
+        const tools = (await app.inject({method: 'POST', url: '/mcp', headers: other.auth, payload: {jsonrpc: '2.0', id: 1, method: 'tools/list'}})).json().result.tools;
+        expect(tools.find((t: {name: string}) => t.name === 'submit_card_feedback').inputSchema.required).toContain('reviewId');
+    });
+
+    it.each([undefined, 'dual-v1'])('approval takes the wrong grade back without crediting the target word (%s)', async (model) => {
+        const {app, auth, definitionId, answer, call, mistake, card, body} = await setup(model);
+        await answer('же', true, 6);
+        const good = (await card())!;
+        await answer('тебе', false, 1);
+        expect((await card())!.stability).toBeLessThan(good.stability);
+        const {reviewId} = await mistake();
+        const {feedbackId} = await call('submit_card_feedback', body(reviewId));
+        expect(await approveFeedback(db, new ObjectId(feedbackId))).toEqual({gradingVoided: true, card: 'recalculated', alternatives: ['тебе', 'вам'], promptsChanged: 1});
+
+        const fixed = (await card())!;
+        expect(fixed.stability).toBeCloseTo(good.stability, 5);
+        expect(fixed).toMatchObject({reps: 1, lapses: 0, last_review: good.last_review});
+        expect(await db.collection('srs_reviews').findOne({_id: new ObjectId(reviewId)})).toMatchObject({event: 'invalid', correct: null, committed: false, correction: {original: {correct: false, committed: true}}});
+        expect(await mistake()).toBeUndefined();
+        const cached = await db.collection('ai_exercises').findOne({definitionId, kind: 'cloze'});
+        expect(cached!.exercise.translation).toBe('But I told you already! (emphatic particle)');
+        // to samo pytanie: odpowiedź "też pasuje", bez pytania AI
+        const check = await app.inject({method: 'POST', url: '/v2/check', headers: auth, payload: {definitionId: String(definitionId), answer: 'Тебе', expected: 'же', prompt: PROMPT, translation: 'I told you.'}});
+        expect(check.json()).toMatchObject({correct: false, alternative: true, cached: true, targetHit: false});
+        await expect(approveFeedback(db, new ObjectId(feedbackId))).rejects.toThrow('already approved');
+    });
+
+    it('the only answer taken back leaves the word untested; a card its history cannot explain keeps its schedule', async () => {
+        const {answer, call, mistake, card, body, uid} = await setup();
+        await answer('тебе', false, 1);
+        const one = await call('submit_card_feedback', body((await mistake()).reviewId));
+        expect((await approveFeedback(db, new ObjectId(one.feedbackId))).card).toBe('recalculated');
+        expect(await card()).toMatchObject({state: 0, reps: 0, stability: 0});
+
+        await answer('тебе', false, 0);
+        await db.collection('srs_cards').updateOne({userId: uid}, {$set: {stability: 50}});
+        const two = await call('submit_card_feedback', body((await mistake()).reviewId));
+        expect(await approveFeedback(db, new ObjectId(two.feedbackId))).toMatchObject({gradingVoided: true, card: 'diverged'});
+        expect((await card())!.stability).toBe(50);
+    });
+
+    it('an ungrammatical answer to an ambiguous card stays wrong, and a rejected report changes nothing', async () => {
+        const {answer, call, mistake, card, body} = await setup();
+        await answer('тебя', false, 1);
+        const before = await card();
+        const {reviewId} = await mistake();
+        const {feedbackId} = await call('submit_card_feedback', {...body(reviewId), verdict: 'ambiguous', grammarCorrect: false});
+        expect(await approveFeedback(db, new ObjectId(feedbackId))).toMatchObject({gradingVoided: false, card: 'not-needed', alternatives: ['тебе', 'вам']});
+        expect(await card()).toEqual(before);
+
+        await answer('вам', false, 0);
+        const next = await call('submit_card_feedback', body((await mistake()).reviewId));
+        await rejectFeedback(db, new ObjectId(next.feedbackId));
+        await expect(approveFeedback(db, new ObjectId(next.feedbackId))).rejects.toThrow('already rejected');
+        expect((await mistake()).answer).toBe('вам');
     });
 });
 

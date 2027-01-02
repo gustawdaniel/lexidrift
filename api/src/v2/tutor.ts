@@ -35,6 +35,9 @@ export interface ProblemWordSummary {
 }
 
 export interface RecentMistake {
+    reviewId: string; // do submit_card_feedback
+    prompt: string | null;
+    shownTranslation: string | null;
     lang: QueueLang;
     word: string;
     mode: string;
@@ -86,6 +89,9 @@ interface TutorUserDoc {
 }
 
 interface ReviewRow {
+    _id: ObjectId;
+    prompt?: string | null;
+    shownTranslation?: string | null;
     definitionId?: ObjectId;
     lang: QueueLang;
     word: string;
@@ -302,6 +308,9 @@ export async function buildLearningDiagnostic(
     const wrongReviews = reviews.filter((r) => !r.correct);
     const confusionPairs = extractConfusionPairs(wrongReviews, 20);
     const recentMistakes: RecentMistake[] = wrongReviews.slice(0, 20).map((r) => ({
+        reviewId: r._id.toHexString(),
+        prompt: r.prompt ?? null,
+        shownTranslation: r.shownTranslation ?? null,
         lang: r.lang,
         word: r.word,
         mode: r.mode,

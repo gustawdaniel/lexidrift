@@ -45,7 +45,7 @@ describe('renderTutorPrompt', () => {
                 accuracyPct: 71, minutesSpent: 18.8, stabilityDays: 3.1, retrievabilityPct: 90,
                 topWrongAnswers: [{typed: 'das', count: 9}],
             }],
-            recentMistakes: [{lang: 'es', word: 'al', mode: 'chunk', expected: 'al', answer: 'a', reviewedAt: '2026-12-14T11:00:00Z'}],
+            recentMistakes: [{reviewId: 'a'.repeat(24), prompt: null, shownTranslation: null, lang: 'es', word: 'al', mode: 'chunk', expected: 'al', answer: 'a', reviewedAt: '2026-12-14T11:00:00Z'}],
         };
 
         const pl = renderTutorPrompt(diag, {focus: 'grammar', promptLang: 'pl'});

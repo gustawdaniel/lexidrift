@@ -1,4 +1,5 @@
 import {dictionary, lookup} from './dictionary';
+import {COMMENT_MAX, ensureFeedbackIndexes, verdictKey} from './feedback';
 // API v2 dla app.lexidrift.com: jedna sesja, w której nowe słowa i powtórki z kilku języków są przemieszane,
 // planowanie FSRS (ts-fsrs) i ćwiczenia z AI. Własne kolekcje: srs_cards, srs_reviews, ai_exercises.
 import {createHash, timingSafeEqual} from 'node:crypto';
@@ -143,6 +144,7 @@ async function db(): Promise<Db> {
         await database.collection('contrast_lessons').createIndex({userId: 1, at: -1});
         await database.collection('writings').createIndex({userId: 1, createdAt: -1});
         await database.collection('writings').createIndex({userId: 1, clientId: 1}, {unique: true});
+        await ensureFeedbackIndexes(database);
         await ensureNoteIndexes(database);
         await ensureRelatedIndexes(database);
         await ensureQueueIndexes(database);
@@ -1271,12 +1273,6 @@ function answeredInContext(answer: string, expected: string, gapped: string): bo
     return context.includes(rest.join(''));
 }
 
-// v2: najpierw tani model z eskalacją, inne znaczenia słowa liczą się w rozpoznawaniu (can = be able to)
-// v3: ocena zapamiętana osobno dla każdego zdania (wcześniej wyjaśnienie z "mit ___" trafiało do "zu ___ Park")
-// v4: trzecia ocena "też pasuje, ale ćwiczymy inne słowo" (den/einen, вас/тебя); sędzia widzi to samo tłumaczenie co uczeń
-// v5: osobne sygnały poprawności gramatycznej, znaczenia i użycia celu
-const JUDGE_VERSION = 5;
-
 // Sędzia uznał zadanie za zepsute — sprawdzamy to osobną kontrolą gramatyki, zanim cokolwiek usuniemy.
 // Do 2026-12-23 sędzia usunął tak 9 zadań i wszystkie wyglądały na poprawne ("by the time", "Письмо для вас").
 async function confirmBroken(database: Db, uid: ObjectId, definition: DefinitionDoc, exercise: {kind: 'chunk' | 'cloze'; text: string}): Promise<boolean> {
@@ -1308,15 +1304,7 @@ async function postCheck(req: FastifyRequest) {
     const nativeLanguage = body.direction === 'meaning' && body.answerLang ? body.answerLang : via;
     // ta sama odpowiedź na to samo pytanie = ta sama ocena; AI pytamy tylko raz
     const cache = database.collection('ai_exercises');
-    const cacheKey = {
-        definitionId: definition._id, nativeLang: nativeLanguage, kind: 'verdict', direction: body.direction,
-        expected: normalize(body.expected), answer: normalize(body.answer),
-        // wersja promptu sędziego: po zmianie zasad oceny stare werdykty z cache przestają obowiązywać
-        judge: JUDGE_VERSION,
-        // to samo słowo i odpowiedź w innym zdaniu to inne pytanie
-        prompt: body.prompt.replace(/\s+/g, ' ').trim(),
-        ...(body.direction === 'form' ? {translation: body.translation ?? null} : {}),
-    };
+    const cacheKey = verdictKey({...body, definitionId: definition._id, nativeLang: nativeLanguage});
     const cached = await cache.findOne(cacheKey);
     if (cached) return {...cached.exercise, by: 'ai', cached: true};
     enforceRate('check_ai', user._id, [{max: 60, windowMs: 60_000}, {max: 500, windowMs: 86_400_000}]);
@@ -1542,7 +1530,7 @@ const reportBody = z.object({
     action: z.enum(['report', 'void', 'remove']).optional(),
     mode: z.string().max(20).optional(),
     categories: z.array(z.enum(['sentence', 'answer', 'translation', 'definition', 'image', 'audio', 'grading', 'other'])).max(8).default([]),
-    comment: z.string().max(1000).optional(),
+    comment: z.string().max(COMMENT_MAX).optional(),
     exercise: z.object({kind: z.enum(['chunk', 'cloze']), text: z.string().max(500)}).optional(),
     // co uczeń widział na ekranie (do późniejszego przeglądu)
     shown: z.record(z.string(), z.union([z.string().max(2000), z.boolean()]).optional()).optional(),

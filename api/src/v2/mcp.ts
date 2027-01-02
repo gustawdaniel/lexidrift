@@ -7,6 +7,7 @@ import {createHash, randomBytes} from 'node:crypto';
 import type {FastifyReply, FastifyRequest} from 'fastify';
 import {ObjectId, type Db} from 'mongodb';
 import {coachingTools, lesson, submit} from './coaching';
+import {feedbackTool, submitFeedback} from './feedback';
 import {getDb} from '../db';
 import {verifyToken} from '../fastify';
 import type {QueueDoc, QueueLang} from './readest';
@@ -55,8 +56,10 @@ export async function createApiToken(db: Db, userId: ObjectId, name: string): Pr
     return {token: raw, doc: {...doc, _id: res.insertedId}};
 }
 
-// Rozwiązuje `Authorization: Bearer <ld_... | jwt>` na ObjectId użytkownika
-async function authenticateMcp(db: Db, req: FastifyRequest): Promise<ObjectId | null> {
+interface Caller {uid: ObjectId; client: string}
+
+// Rozwiązuje `Authorization: Bearer <ld_... | jwt>` na użytkownika i nazwę klienta (token osobisty albo OAuth)
+async function authenticateMcp(db: Db, req: FastifyRequest): Promise<Caller | null> {
     const auth = req.headers.authorization;
     if (typeof auth !== 'string' || !auth.trim()) return null;
     const raw = auth.replace(/^Bearer\s+/i, '').trim();
@@ -71,21 +74,22 @@ async function authenticateMcp(db: Db, req: FastifyRequest): Promise<ObjectId | 
         });
         if (!hit) return null;
         void col.updateOne({_id: hit._id}, {$set: {lastUsedAt: new Date()}}).catch(() => {});
-        return hit.userId;
+        return {uid: hit.userId, client: hit.name};
     }
 
     try {
         const user = verifyToken(raw);
-        return ObjectId.isValid(user.id) ? new ObjectId(user.id) : null;
+        return ObjectId.isValid(user.id) ? {uid: new ObjectId(user.id), client: 'app session'} : null;
     } catch {
         return null;
     }
 }
 
 
-const coaching = 'Use get_lesson_context and get_recent_mistakes before the lesson. Ask one short question at a time using familiar vocabulary. Explain corrections in the learner’s preferred language, including literal vs idiomatic meaning and modal particles. Accept valid alternatives. After an answer use submit_observations for demonstrated words only. Never infer failure from omission.';
+const coaching = 'Use get_lesson_context and get_recent_mistakes before the lesson. Ask one short question at a time using familiar vocabulary. Explain corrections in the learner’s preferred language, including literal vs idiomatic meaning and modal particles. Accept valid alternatives. After an answer use submit_observations for demonstrated words only. Never infer failure from omission. When a card was ambiguous or LexiDrift rejected a valid answer, use submit_card_feedback with the reviewId from get_recent_mistakes.';
 const MCP_TOOLS = [
     ...coachingTools,
+    feedbackTool,
     {
         name: 'get_learning_summary',
         description: 'Get an overview of the user’s LexiDrift learning progress: languages, explainVia settings, card counts, mature/leeches, retention, accuracy, study minutes, and estimated vocabulary size.',
@@ -111,7 +115,7 @@ const MCP_TOOLS = [
     },
     {
         name: 'get_recent_mistakes',
-        description: 'Get recent wrong review answers with exact expected vs typed text and exercise mode (chunk, cloze, produce, recognize).',
+        description: 'Get recent wrong review answers with exact expected vs typed text, the prompt and translation shown, exercise mode (chunk, cloze, produce, recognize) and the reviewId needed by submit_card_feedback.',
         inputSchema: {
             type: 'object',
             properties: {
@@ -169,8 +173,9 @@ const MCP_PROMPTS = [
     },
 ] as const;
 
-async function callTool(db: Db, uid: ObjectId, name: string, args: Record<string, unknown>): Promise<{text: string; isError?: boolean}> {
+async function callTool(db: Db, {uid, client}: Caller, name: string, args: Record<string, unknown>): Promise<{text: string; isError?: boolean}> {
     if (name === 'get_lesson_context') return {text:JSON.stringify(await lesson(db, uid, args))};
+    if (name === 'submit_card_feedback') return {text:JSON.stringify(await submitFeedback(db, uid, client, args))};
     if (name === 'submit_observations') return {text:JSON.stringify(await submit(db, uid, args))};
     const langsArg = Array.isArray(args.langs) ? args.langs.map(String) : undefined;
     const days = typeof args.days === 'number' ? args.days : 30;
@@ -282,7 +287,8 @@ interface JsonRpcReq {
     params?: Record<string, unknown>;
 }
 
-async function handleRpc(db: Db, uid: ObjectId, rpc: JsonRpcReq): Promise<Record<string, unknown> | null> {
+async function handleRpc(db: Db, caller: Caller, rpc: JsonRpcReq): Promise<Record<string, unknown> | null> {
+    const {uid} = caller;
     const id = rpc.id ?? null;
     const isNotification = rpc.id === undefined;
     const ok = (result: unknown) => (isNotification ? null : {jsonrpc: '2.0', id, result});
@@ -317,7 +323,7 @@ async function handleRpc(db: Db, uid: ObjectId, rpc: JsonRpcReq): Promise<Record
         const toolName = String(params.name ?? '');
         const toolArgs = (params.arguments && typeof params.arguments === 'object' ? params.arguments : {}) as Record<string, unknown>;
         try {
-            const res = await callTool(db, uid, toolName, toolArgs);
+            const res = await callTool(db, caller, toolName, toolArgs);
             return ok({content: [{type: 'text', text: res.text}], ...(res.isError ? {isError: true} : {})});
         } catch (e) {
             return ok({content: [{type: 'text', text: `Error: ${(e as Error).message}`}], isError: true});
@@ -345,8 +351,8 @@ async function handleRpc(db: Db, uid: ObjectId, rpc: JsonRpcReq): Promise<Record
 
 export async function mcpPostHandler(req: FastifyRequest, reply: FastifyReply) {
     const db = await getDb();
-    const uid = await authenticateMcp(db, req);
-    if (!uid) {
+    const caller = await authenticateMcp(db, req);
+    if (!caller) {
         return reply.header('WWW-Authenticate', challenge).code(401).send({
             jsonrpc: '2.0',
             id: null,
@@ -361,7 +367,7 @@ export async function mcpPostHandler(req: FastifyRequest, reply: FastifyReply) {
         }
         const responses: unknown[] = [];
         for (const item of body) {
-            const r = await handleRpc(db, uid, item as JsonRpcReq);
+            const r = await handleRpc(db, caller, item as JsonRpcReq);
             if (r) responses.push(r);
         }
         if (!responses.length) return reply.code(202).send();
@@ -370,7 +376,7 @@ export async function mcpPostHandler(req: FastifyRequest, reply: FastifyReply) {
     if (!body || typeof body !== 'object') {
         return reply.code(400).send({jsonrpc: '2.0', id: null, error: {code: -32600, message: 'Invalid JSON-RPC request'}});
     }
-    const res = await handleRpc(db, uid, body as JsonRpcReq);
+    const res = await handleRpc(db, caller, body as JsonRpcReq);
     if (!res) return reply.code(202).send();
     return reply.code(200).header('Content-Type', 'application/json').send(res);
 }

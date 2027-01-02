@@ -38,9 +38,12 @@
 		['other', 'Other']
 	] as const;
 
+	const COMMENT_MAX = 10_000; // ten sam limit w api/src/v2/feedback.ts
+
 	let dialog: HTMLDialogElement | undefined = $state();
 	let categories = $state<string[]>([]);
 	let comment = $state('');
+	const tooLong = $derived(comment.trim().length - COMMENT_MAX);
 	let action = $state<ReportAction>('report');
 	let sending = $state(false);
 	let error = $state<string | null>(null);
@@ -54,7 +57,7 @@
 	}
 
 	async function send() {
-		if (sending) return;
+		if (sending || tooLong > 0) return;
 		sending = true;
 		error = null;
 		try {
@@ -120,11 +123,13 @@
 			<span class="label-caps">Comment</span>
 			<textarea
 				bind:value={comment}
-				rows="3"
-				maxlength="1000"
+				rows="5"
+				aria-invalid={tooLong > 0}
 				class="field text-sm"
 				placeholder="e.g. translation should be “…”, image colors are off, sentence is unnatural…"
 			></textarea>
+			<!-- bez maxlength: przeglądarka po cichu ucinałaby wklejony tekst -->
+			{#if tooLong > 0}<span class="block text-sm text-bad" role="alert">Too long by {tooLong} characters (limit {COMMENT_MAX}).</span>{/if}
 		</label>
 
 		<fieldset class="space-y-1.5">
@@ -151,7 +156,7 @@
 
 		<div class="flex justify-end gap-2">
 			<button type="button" class="btn" onclick={() => dialog?.close()}>Cancel</button>
-			<button type="submit" class="btn-primary" disabled={sending}>{sending ? 'Sending…' : 'Send'}</button>
+			<button type="submit" class="btn-primary" disabled={sending || tooLong > 0}>{sending ? 'Sending…' : 'Send'}</button>
 		</div>
 	</form>
 </dialog>
