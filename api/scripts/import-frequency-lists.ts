@@ -9,42 +9,11 @@
 import 'dotenv/config';
 import {existsSync, readFileSync, writeFileSync} from 'node:fs';
 import {MongoClient, type Db} from 'mongodb';
+import {cleanList, parseList} from '../src/v2/fullList';
 
 const LANGS = ['en', 'de', 'es', 'ru', 'pl'];
 const FULL_LIST_BASE = 'https://raw.githubusercontent.com/hermitdave/FrequencyWords/master/content/2018';
-const SINGLE_LETTERS: Record<string, Set<string>> = {
-    en: new Set(['a', 'I']), de: new Set(), es: new Set(['a', 'y', 'o', 'e', 'u']),
-    ru: new Set(['я', 'в', 'с', 'и', 'к', 'у', 'о', 'а']), pl: new Set(['w', 'z', 'i', 'a', 'o', 'u']),
-};
-// Map zamiast zwykłego obiektu — chroni przed kolizją z Object.prototype (np. "constructor" w *_full.txt)
-const EN_CONTRACTIONS = new Map<string, string>([
-    ['don', "don't"], ['didn', "didn't"], ['doesn', "doesn't"], ['isn', "isn't"], ['wasn', "wasn't"], ['aren', "aren't"], ['weren', "weren't"],
-    ['couldn', "couldn't"], ['wouldn', "wouldn't"], ['shouldn', "shouldn't"], ['haven', "haven't"], ['hasn', "hasn't"], ['hadn', "hadn't"],
-    ['ain', "ain't"], ['mustn', "mustn't"], ['needn', "needn't"],
-]);
-
-function parseText(text: string): [string, number][] {
-    return text.split('\n').filter(Boolean).map((line) => {
-        const i = line.lastIndexOf(' ');
-        return [line.slice(0, i), Number(line.slice(i + 1))] as [string, number];
-    }).filter(([w, n]) => w && Number.isFinite(n));
-}
-
-const parse = (file: string) => parseText(readFileSync(file, 'utf8'));
-
-function clean(lang: string, rows: [string, number][]): [string, number][] {
-    const out = new Map<string, number>();
-    for (let [w, n] of rows) {
-        if (w.startsWith("'") || /\d/.test(w) || !/^\p{L}[\p{L}'’-]*$/u.test(w)) continue;
-        if (lang === 'en') {
-            if (w === 'i') w = 'I';
-            w = EN_CONTRACTIONS.get(w) ?? w;
-        }
-        if ([...w].length === 1 && !SINGLE_LETTERS[lang].has(w)) continue;
-        out.set(w, (out.get(w) ?? 0) + n);
-    }
-    return [...out];
-}
+const parse = (file: string) => parseList(readFileSync(file, 'utf8'));
 
 // Rangi słów spoza top 50k z pełnego pliku *_full.txt (ta sama skala co `words`, bez powiększania kolekcji)
 async function fullRanks(lang: string, dir: string, missing: Set<string>): Promise<Map<string, number>> {
@@ -68,7 +37,7 @@ async function fullRanks(lang: string, dir: string, missing: Set<string>): Promi
         const k = lang === 'en' && w === 'I' ? 'I' : w.toLowerCase();
         want.set(k, [...(want.get(k) ?? []), w]);
     }
-    const ordered = clean(lang, parseText(text)).sort((a, b) => b[1] - a[1]);
+    const ordered = cleanList(lang, parseList(text)).sort((a, b) => b[1] - a[1]);
     for (let i = 0; i < ordered.length && out.size < missing.size; i++) {
         const w = ordered[i][0];
         const matched = want.get(w);
@@ -136,7 +105,7 @@ async function germanCasing(db: Db, rows: [string, number][], dir: string): Prom
     const db = c.db('lexi_drift');
     const wordsCol = db.collection('words');
     for (const lang of LANGS) {
-        let rows = clean(lang, parse(`${dir}/${lang}_50k.txt`));
+        let rows = cleanList(lang, parse(`${dir}/${lang}_50k.txt`));
         if (lang === 'de') rows = await germanCasing(db, rows, dir);
         const merged = new Map<string, number>();
         for (const [w, n] of rows) merged.set(w, (merged.get(w) ?? 0) + n);

@@ -6,6 +6,8 @@ import {closeDb} from '../src/db';
 import {planPairs} from '../src/v2/contrast';
 import {reminderCounts} from '../src/v2/reminders';
 import {lexifyDefine, resetDefineForTests} from '../src/v2/define';
+import {attachWordRanks} from '../src/v2/songs';
+import {fullRanks, parseList, rankDefinition, saveFullList} from '../src/v2/fullList';
 import {mergeCaseDuplicateCards} from '../scripts/merge-case-duplicate-cards';
 import {applyPlan} from '../scripts/merge-case-duplicates';
 import {ensureNoteIndexes} from '../src/v2/notes';
@@ -2323,15 +2325,46 @@ describe('case duplicates', () => {
     });
 });
 
+describe('full frequency list', () => {
+    beforeEach(async () => { await db.collection('frequency_lists').deleteMany({}); });
+
+    it('ranks single words beyond the 50k list, ignores case, and never ranks phrases or noise', async () => {
+        const rows = parseList(['the 900', "don 800", 'x1 700', 'sportswear 131', 'warm-ups 126', 'haus 50', 'de 40', 'typo 2'].join('\n'));
+        expect(await saveFullList(db, 'en', rows)).toMatchObject({words: 6});
+        const ranks = await fullRanks(db, 'en', ['sportswear', 'Warm-ups', 'Haus', 'de él', 'typo', 'missing', "don’t"]);
+        expect(Object.fromEntries(ranks)).toEqual({sportswear: 3, 'Warm-ups': 4, Haus: 5, "don’t": 2});
+        expect((await fullRanks(db, 'de', ['Haus'])).size).toBe(0); // każdy język ma swoją listę
+        await saveFullList(db, 'en', rows); // ponowny import niczego nie dubluje
+        expect((await fullRanks(db, 'en', ['sportswear'])).get('sportswear')).toBe(3);
+    });
+
+    it('gives a new card its real rank instead of the placeholder, and keeps a rank that is already real', async () => {
+        await saveFullList(db, 'en', parseList('the 900\nsportswear 131'));
+        await db.collection('definitions').insertMany([{lang: 'en', style: 'wordup', word: 'sportswear', rank: 100_000}, {lang: 'en', style: 'wordup', word: 'the', rank: 7}]);
+        await rankDefinition(db, 'en', 'sportswear');
+        await rankDefinition(db, 'en', 'the');
+        expect((await db.collection('definitions').findOne({word: 'sportswear'}))?.rank).toBe(2);
+        expect((await db.collection('definitions').findOne({word: 'the'}))?.rank).toBe(7);
+    });
+
+    it('shows the rank in song vocabulary, and nothing for a word that is in no list', async () => {
+        await saveFullList(db, 'en', parseList('the 900\nsportswear 131'));
+        const item = {meaning: 'x', lineIndex: 0};
+        const out = await attachWordRanks(db, 'en', [{...item, word: 'sportswear'}, {...item, word: 'zzyzx'}] as never);
+        expect(out.map((v) => v.rank)).toEqual([2, null]);
+    });
+});
+
 it('looks up global ranks for both related groups and leaves unlisted phrases unranked', async () => {
     const {auth} = await seedUser(db);
     const definitionId = defs.get('perro')!;
     await db.collection('word_related').insertOne({
         definitionId, nativeLang:'en', meaning:'dog; meaning of perro',
-        similar:[{word:'agua'}, {word:'otra cosa'}], opposite:[{word:'casa'}],
+        similar:[{word:'agua'}, {word:'otra cosa'}, {word:'chucho'}], opposite:[{word:'casa'}],
     });
+    await saveFullList(db, LANG, parseList('de 900\nla 800\nchucho 20'));
     const res = await (await testApp()).inject({method:'GET', url:'/v2/words/' + definitionId + '/related', headers:auth});
-    expect(res.json().similar.map((w:{rank?:number}) => w.rank)).toEqual([4,undefined]);
+    expect(res.json().similar.map((w:{rank?:number}) => w.rank)).toEqual([4,undefined,3]); // zwrot bez rangi, rzadkie słowo z pełnej listy
     expect(res.json().opposite[0].rank).toBe(2);
 });
 

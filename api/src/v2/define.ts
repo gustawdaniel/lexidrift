@@ -1,6 +1,8 @@
 // Definicje z lexify (gpt-4o, kilka sekund na słowo). Jedno miejsce dla sesji, Readest, piosenek i MCP.
 import {Sentry} from '../sentry';
 import {config} from '../config';
+import {getDb} from '../db';
+import {rankDefinition} from './fullList';
 
 // Słowo odrzucone przez lexify ("it is" to nie słowo) nie zmieni się w słowo za 5 minut: pętla Readest pytała o nie
 // 1253 razy w 4 dni (logi 2026-12-19…24). Inny błąd (AI, sieć) próbujemy ponownie po krótkiej przerwie.
@@ -19,6 +21,7 @@ async function request(word: string, lang: string, key: string): Promise<boolean
         });
         if (res.ok) {
             retryAt.delete(key);
+            await rankDefinition(await getDb(), lang, word).catch((error) => Sentry.captureException(error, {extra: {word, lang}})); // bez rangi karta i tak działa
             return true;
         }
         const message = await res.text();

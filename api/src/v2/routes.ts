@@ -40,6 +40,7 @@ import {DEFAULT_MAX_REVIEWS, reviewLoad} from './load';
 import {isProperName} from './names';
 import {type CaseWord, isCaseDuplicate} from './case-duplicates';
 import {ensureRelatedIndexes, relatedWords} from './related';
+import {fullRanks} from './fullList';
 import {deleteNote, ensureNoteIndexes, getNote, mistakesQuery, noteBody, noteDeleteQuery, notesFor, putNote, withNotes, memoryHistory, wrongAnswers} from './notes';
 import {informativeChecks, chooseWords, PROBE, pKnow, posterior, jointPosterior, useCurve, summarize, type Evidence, type Posterior} from './vocab';
 import {type Chunk, type ContrastLesson, cutGap, generateContrast, validGap, generateChunks, generateCloze, assessWriting, judgeAnswer, verifyGapped, judgeMeaning, normalize, quickMatch, transcribe} from './ai';
@@ -1942,6 +1943,8 @@ async function getRelated(req: FastifyRequest) {
     const matches = await database.collection<{word: string; rank: number}>('words')
         .find({lang: def.lang, correctness: {$ne: false}, word: {$in: [...similar, ...opposite].map(w => bare(w.word))}}).toArray();
     const ranks = new Map(matches.map(w => [w.word, w.rank]));
+    const rare = await fullRanks(database, def.lang, [...similar, ...opposite].map((w) => bare(w.word)).filter((w) => !ranks.has(w)));
+    for (const [word, rank] of rare) ranks.set(word, rank);
     const mark = <T extends {word: string}>(w: T) => ({...w, rank: ranks.get(bare(w.word)), learning: mine.has(bare(w.word))});
     return {similar: similar.map(mark), opposite: opposite.map(mark)};
 }

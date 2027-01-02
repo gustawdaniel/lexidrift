@@ -1,6 +1,7 @@
 // Analiza piosenek z YouTube: oEmbed → LRCLIB → AI (autodetekcja języka, pełne tłumaczenie wersów bez cenzury,
 // deterministyczne wyciągnięcie WSZYSTKICH unikalnych słów z tekstu + lematyzacja w AI) → automatyczna
 // synchronizacja timestampów przez Whisper (word-level DP alignment w tle, zero ręcznej kalibracji).
+import {fullRanks} from './fullList';
 import {ObjectId, type Db} from 'mongodb';
 import {config} from '../config';
 import type {QueueLang} from './readest';
@@ -430,7 +431,8 @@ export async function attachWordRanks(db: Db, lang: QueueLang, items: Omit<SongV
         seen.add(key);
         out.push({...it, word, rank: hit?.rank ?? null});
     }
-    return out;
+    const rare = await fullRanks(db, lang, out.filter((v) => v.rank === null).map((v) => v.word));
+    return out.map((v) => ({...v, rank: v.rank ?? rare.get(v.word) ?? null}));
 }
 
 // ---- Automatyczne dopasowanie wersów tekstu do word-level timestampów z Whispera (DP) ----
