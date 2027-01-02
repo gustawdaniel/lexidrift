@@ -2,7 +2,7 @@ import {dictionary, lookup} from './dictionary';
 import {calibrationFor, dueFor, mergeTargets, planFor, realChance, requiredChance, reschedule, chancesOf, gainFor, type Plan, TARGET_MAX, TARGET_MIN, targetGroups, type Targets, useShares, withMemory} from './targets';
 import type {EpisodeDoc} from './episodes';
 import {dayOf, ensureStudyIndexes, needOf, planDay, reviewLimit, saveStudyTime, spentSince, type StudyPlan, studyPlanSchema, studyTimeSchema} from './studyPlan';
-import {BALANCE_DEFAULT, BALANCE_MAX, BALANCE_MIN, bestGain, type Coverage, coverage, type KnownWord, useWeight} from './knowledge';
+import {knownWords, BALANCE_DEFAULT, BALANCE_MAX, BALANCE_MIN, bestGain, type Coverage, coverage, type KnownWord, useWeight} from './knowledge';
 import {COMMENT_MAX, ensureFeedbackIndexes, verdictKey} from './feedback';
 // API v2 dla app.lexidrift.com: jedna sesja, w której nowe słowa i powtórki z kilku języków są przemieszane,
 // planowanie FSRS (ts-fsrs) i ćwiczenia z AI. Własne kolekcje: srs_cards, srs_reviews, ai_exercises.
@@ -41,7 +41,7 @@ import {isProperName} from './names';
 import {type CaseWord, isCaseDuplicate} from './case-duplicates';
 import {ensureRelatedIndexes, relatedWords} from './related';
 import {deleteNote, ensureNoteIndexes, getNote, mistakesQuery, noteBody, noteDeleteQuery, notesFor, putNote, withNotes, memoryHistory, wrongAnswers} from './notes';
-import {chooseWords, FIRST_REVIEW, PROBE, pKnow, posterior, jointPosterior, useCurve, summarize, type Evidence, type Posterior} from './vocab';
+import {informativeChecks, chooseWords, FIRST_REVIEW, PROBE, pKnow, posterior, jointPosterior, useCurve, summarize, type Evidence, type Posterior} from './vocab';
 import {type Chunk, type ContrastLesson, cutGap, generateContrast, validGap, generateChunks, generateCloze, assessWriting, judgeAnswer, verifyGapped, judgeMeaning, normalize, quickMatch, transcribe} from './ai';
 import {reportApiError} from '../sentry';
 import {skillsOf, vocabularyReport} from './skills';
@@ -351,6 +351,51 @@ async function spellingVariants(database: Db, lang: Lang, list: {word: string}[]
     return new Map(defs.map((d) => [d.word, {word: d.word, examples: d.examples ?? []}]));
 }
 
+// Codzienne sprawdzenie: jedno pytanie na język o słowo, które najwięcej powie modelowi, ile znasz. Kolejka i mały limit nowych
+// słów potrafiły przez tygodnie nie zostawić miejsca na żadne sprawdzenie (2027-01-02: zero sprawdzeń użycia we wszystkich językach).
+// Wybór pamiętamy do końca dnia, więc ponowne pobranie sesji nie dokłada drugiego pytania.
+interface DailyCheck {def: DefinitionDoc; skill?: 'active'}
+const dailyChecks = new Map<string, DailyCheck>();
+async function dailyCheck(database: Db, uid: ObjectId, lang: Lang, today: Date, budget: {lexifyCalls: number}, excluded: string[], asksUseAt: (rank: number) => boolean): Promise<DailyCheck | null> {
+    const cards = database.collection<CardDoc>('srs_cards');
+    const key = `${uid}:${lang}:${+today}`;
+    const ready = dailyChecks.get(key);
+    if (ready && !(await cards.findOne({userId: uid, definitionId: ready.def._id}, {projection: {_id: 1}}))) return ready;
+    const [list, evidence, names, started, queued, onDevice] = await Promise.all([
+        wordList(database, lang), vocabEvidence(database, uid, lang), properNames(database, lang),
+        cards.find({userId: uid, lang}, {projection: {word: 1}}).toArray(),
+        database.collection<QueueDoc>('user_queue').find({userId: uid, lang, status: 'pending'}, {projection: {word: 1}}).toArray(),
+        database.collection<DefinitionDoc>('definitions').find({_id: {$in: excluded.filter((id) => ObjectId.isValid(id)).map((id) => new ObjectId(id))}, lang}, {projection: {word: 1}}).toArray(),
+    ]);
+    const taken = new Set([...started, ...queued, ...onDevice, ...evidence].map((x) => x.word.toLowerCase()));
+    const free = list.filter((w) => !taken.has(w.word.toLowerCase()) && !names.has(w.word));
+    if (!free.length) return null;
+    // tylko rangi wolnych słów: najlepsze pytanie często wypada wśród słów już zaczętych i wtedy nie byłoby żadnego
+    const ranks = [...new Set(Array.from({length: 60}, (_, k) => {
+        const target = Math.exp((k / 59) * Math.log(free[free.length - 1].rank));
+        return (free.find((w) => w.rank >= target) ?? free[free.length - 1]).rank;
+    }))];
+    let prepared = false;
+    for (const pick of informativeChecks(jointPosterior(evidence), ranks, asksUseAt).slice(0, 12)) {
+        // sąsiednie rangi mówią prawie to samo, więc bierzemy najbliższe słowo z gotową definicją
+        const near = [...free].sort((a, b) => Math.abs(a.rank - pick.rank) - Math.abs(b.rank - pick.rank)).slice(0, 20).filter((w) => Math.abs(Math.log(w.rank / pick.rank)) < 0.3);
+        const defs = new Map((await database.collection<DefinitionDoc>('definitions').find({lang, style: 'wordup', word: {$in: near.map((w) => w.word)}}).toArray()).map((d) => [d.word, d]));
+        const word = near.find((w) => defs.has(w.word) && !isProperName(defs.get(w.word)!));
+        if (word) {
+            const check: DailyCheck = {def: defs.get(word.word)!, ...(pick.skill ? {skill: pick.skill} : {})};
+            if (dailyChecks.size > 5000) dailyChecks.clear();
+            dailyChecks.set(key, check);
+            return check;
+        }
+        if (!prepared && near.length && budget.lexifyCalls > 0) { // najlepsze pytanie będzie gotowe na następny raz
+            prepared = true;
+            budget.lexifyCalls--;
+            void lexifyDefine(near[0].word, lang);
+        }
+    }
+    return null;
+}
+
 // Następne nowe słowa: najpierw kolejka użytkownika (np. z Readest — bez quick-checka),
 // potem model znajomości słownictwa (vocab.ts). Uczeń nie czeka na AI: bierzemy słowa z gotową definicją, a brakujące
 // powstają w tle na następne pobranie (do 2026-12-24 sesja czekała na nie do 14 s). Czekamy tylko, gdy nie ma żadnego gotowego.
@@ -639,6 +684,13 @@ async function putSettings(req: FastifyRequest) {
 
 // Jaką część zwykłego tekstu rozumiesz i ile z tego umiesz użyć: słowa z nauki według pamięci, reszta z krzywej słownictwa
 async function knowledgeOf(database: Db, uid: ObjectId, lang: Lang, cards: CardDoc[], plan: Plan, now: Date): Promise<{coverage: Coverage; useChecks: {n: number; ok: number}}> {
+    const {evidence, known, post, list} = await knownOf(database, uid, lang, cards, plan, now);
+    const use = evidence.filter((e) => e.skill === 'active');
+    return {coverage: coverage(post, list, known), useChecks: {n: use.length, ok: use.filter((e) => e.ok).length}};
+}
+
+// Co wiadomo o poszczególnych słowach (pamięć i oblane sprawdzenia) i krzywa dla całej reszty
+async function knownOf(database: Db, uid: ObjectId, lang: Lang, cards: CardDoc[], plan: Plan, now: Date) {
     const evidence = await vocabEvidence(database, uid, lang);
     const known = new Map<string, KnownWord>();
     for (const e of evidence) if (e.kind === 'probe' && !e.ok) known.set(e.word, e.skill === 'active' ? {active: PROBE.b} : {passive: PROBE.b, active: PROBE.b});
@@ -648,8 +700,25 @@ async function knowledgeOf(database: Db, uid: ObjectId, lang: Lang, cards: CardD
         const {passive, active} = c.dual ? chancesOf(plan, lang, c.dual, now) : {passive: r, active: null};
         known.set(c.word, {...(passive === null ? {} : {passive}), ...(active === null ? {} : {active})});
     }
-    const use = evidence.filter((e) => e.skill === 'active');
-    return {coverage: coverage(jointPosterior(evidence), await wordList(database, lang), known), useChecks: {n: use.length, ok: use.filter((e) => e.ok).length}};
+    return {evidence, known, post: jointPosterior(evidence), list: await wordList(database, lang)};
+}
+
+// Mapa słów: ile i których słów rozumiesz i umiesz użyć, w każdym języku
+async function getKnownWords(req: FastifyRequest) {
+    const database = await db();
+    const uid = userId(req);
+    const user = await loadUser(database, uid);
+    const {learningLanguages, activeGoalByLang} = settingsOf(user);
+    const now = new Date();
+    const cards = await database.collection<CardDoc>('srs_cards').find({userId: uid, lang: {$in: learningLanguages}}).toArray();
+    const remembered = user.memoryModel === dualVersion ? await withMemory(database, uid, cards, (c) => goalOf(c.rank, activeGoalByLang[c.lang as Lang] ?? DEFAULT_ACTIVE_GOAL)) : cards;
+    const plan = await planFor(database, user);
+    return {langs: await Promise.all(learningLanguages.map(async (lang) => {
+        const {known, post, list, evidence} = await knownOf(database, uid, lang, remembered.filter((c) => c.lang === lang), plan, now);
+        const checks = evidence.filter((e) => e.kind === 'probe');
+        const use = checks.filter((e) => e.skill === 'active').length;
+        return {lang, checks: {meaning: checks.length - use, use}, ...knownWords(post, list, known)};
+    }))};
 }
 
 // Potrzeby języków liczymy raz dziennie: wymagają odtworzenia pamięci wszystkich słów
@@ -678,11 +747,12 @@ export async function languageNeeds(database: Db, uid: ObjectId, day: string) {
 export async function dayPlan(database: Db, uid: ObjectId, studyPlan: StudyPlan, tz: number, now = new Date()) {
     const today = dayOf(now, tz);
     const since = new Date(now.getTime() - 14 * DAY_MS);
-    const [spent, need, finished] = await Promise.all([
+    const [spent, need, finished, texts] = await Promise.all([
         spentSince(database, uid, dayOf(since, tz)), languageNeeds(database, uid, today),
         database.collection<EpisodeDoc>('episodes').find({userId: uid, 'result.finishedAt': {$gte: since}}, {projection: {'result.finishedAt': 1}}).toArray(),
+        database.collection<WritingDoc>('writings').find({userId: uid, createdAt: {$gte: since}}, {projection: {lang: 1, createdAt: 1}}).toArray(),
     ]);
-    return planDay(studyPlan, spent, today, need, finished.map((e) => dayOf(e.result!.finishedAt, tz)));
+    return planDay(studyPlan, spent, today, need, finished.map((e) => dayOf(e.result!.finishedAt, tz)), texts.map((t) => ({day: dayOf(t.createdAt, tz), lang: t.lang})));
 }
 
 async function getPlan(req: FastifyRequest) {
@@ -869,12 +939,18 @@ async function getSession(req: FastifyRequest) {
         const introducedToday = await cards.countDocuments({userId: uid, lang, createdAt: {$gte: today}})
             + await database.collection('srs_reviews').countDocuments({userId: uid, lang, probe: true, correct: false, reviewedAt: {$gte: today}});
         const langLimit = newPerDayByLang[lang] ?? newPerDay;
-        const pending = introducedToday + (pendingNew[lang] ?? 0);
+        const useWeightAt = (rank: number) => (goal({lang, rank}) === 'use' ? useWeight(user.balanceByLang?.[lang]) : 0);
+        const checkedToday = dualSession && await database.collection('srs_reviews').countDocuments({userId: uid, lang, probe: true, reviewedAt: {$gte: today}}, {limit: 1}) > 0;
+        const check = dualSession && !checkedToday ? await dailyCheck(database, uid, lang, today, budget, excluded, (rank) => useWeightAt(rank) > 0) : null;
+        const checkWaits = check !== null && excluded.includes(check.def._id.toHexString()); // już w kolejce na urządzeniu
+        if (check && !checkWaits) freshDefs.push({def: check.def, probe: true, ...(check.skill ? {probeSkill: check.skill} : {})});
+        // pierwsze sprawdzenie dnia nie zabiera miejsca nowym słowom
+        const pending = Math.max(0, introducedToday + (pendingNew[lang] ?? 0) - (checkedToday || checkWaits ? 1 : 0));
         const allowance = dualSession ? Math.max(0, Math.round(langLimit * throttle) - pending)
             : Math.floor(Math.max(0, langLimit - pending) * throttle);
         newLeft[lang] = allowance;
-        const defs = await nextNewDefinitions(database, uid, lang, Math.min(allowance, perLangSlots), budget, excluded,
-            dualSession ? (rank) => (goal({lang, rank}) === 'use' ? useWeight(user.balanceByLang?.[lang]) : 0) : undefined);
+        const defs = await nextNewDefinitions(database, uid, lang, Math.min(allowance, perLangSlots), budget, check ? [...excluded, check.def._id.toHexString()] : excluded,
+            dualSession ? useWeightAt : undefined);
         freshDefs.push(...defs.filter((d) => !excluded.includes(d.def._id.toHexString())).slice(0, Math.min(allowance, perLangSlots)));
     }
 
@@ -2700,4 +2776,5 @@ export function registerV2(server: FastifyInstance) {
     server.get('/v2/stats/log', PROTECTED, wrap(async (req: FastifyRequest) => statsLog(await db(), userId(req))));
     server.get('/v2/stats/wordlist', PROTECTED, wrap(getWordlist));
     server.get('/v2/stats/vocab-model', PROTECTED, wrap(getVocabModel));
+    server.get('/v2/stats/known', PROTECTED, wrap(getKnownWords));
 }

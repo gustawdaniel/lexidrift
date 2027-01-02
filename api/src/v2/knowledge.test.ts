@@ -1,6 +1,6 @@
 import {expect, it} from 'vitest';
-import {asksUse, coverage, gainOf, useWeight} from './knowledge';
-import {chooseWords, jointPosterior, pKnow, PROBE, posterior, probeEvidence, summarize, useCurve, type Evidence} from './vocab';
+import {asksUse, coverage, gainOf, knownWords, useWeight} from './knowledge';
+import {chooseWords, informativeChecks, jointPosterior, pKnow, PROBE, posterior, probeEvidence, summarize, useCurve, type Evidence} from './vocab';
 
 const use = (rank: number, ok: boolean): Evidence => ({rank, ok, ...PROBE, kind: 'probe', skill: 'active'});
 // angielski z mapy słów: rozumie prawie wszystko do ok. 20 tys.
@@ -53,4 +53,33 @@ it('asks for the meaning when it is weak and for the use when it is not, without
     expect(asked).toEqual([...asked].sort()); // im dalej suwak w stronę używania, tym częściej pytanie o użycie
     expect(asked[0]).toBe(false);
     expect(asked[4]).toBe(true);
+});
+
+it('the most informative check narrows the count of known words more than an easy one', () => {
+    const grid = [1, 10, 100, 500, 1000, 2000, 5000, 10_000, 20_000, 40_000];
+    const post = jointPosterior(english);
+    const [best] = informativeChecks(post, grid, () => true);
+    expect(best.skill).toBe('active'); // użycia nikt jeszcze nie sprawdził, rozumienie mamy zmierzone
+    const width = (e: Evidence[]) => { const {active} = knownWords(jointPosterior(e), list, new Map()); return active.hi - active.lo; };
+    // wynik sprawdzenia jest niepewny, więc porównujemy średnią po obu odpowiedziach
+    const after = (rank: number) => {
+        const p = useCurve(post).cells.reduce((s, c) => s + c.w * pKnow(rank, c.lnTheta, c.beta), 0);
+        return p * width([...english, use(rank, true)]) + (1 - p) * width([...english, use(rank, false)]);
+    };
+    expect(after(best.rank)).toBeLessThan(after(1));
+    expect(informativeChecks(post, grid, () => false).every((c) => c.skill === undefined)).toBe(true);
+    expect(informativeChecks(post, grid, () => true).every((c) => c.info > -1e-9)).toBe(true);
+});
+
+it('counts known words by band, and a tested word uses its own memory instead of the curve', () => {
+    const post = jointPosterior(english);
+    const all = knownWords(post, list, new Map([['w3', {passive: 0.2, active: 0.1}], ['w4', {passive: 0.9}]]));
+    expect(all.bands.reduce((s, b) => s + b.passive.mean, 0)).toBeCloseTo(all.passive.mean, -2);
+    expect(all.bands[0]).toMatchObject({from: 1, to: 500, total: 500, tested: {meaning: 2, use: 1}});
+    expect(all.bands[0].sure.passive).toBeCloseTo(1.1);
+    expect(all.bands[0].sure.active).toBeCloseTo(0.1);
+    expect(all.words[2]).toEqual([3, 0.2, 0.1, 2]);
+    expect(all.words[3][3]).toBe(1);
+    expect(all.words).toHaveLength(5000);
+    for (const b of [all, ...all.bands]) expect(b.active.mean).toBeLessThanOrEqual(b.passive.mean + 1e-6);
 });

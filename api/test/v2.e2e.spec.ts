@@ -234,7 +234,9 @@ describe('daily review limit', () => {
         })));
         const res = await app.inject({method: 'GET', url: '/v2/session?limit=20', headers: {...auth, 'x-tz-offset': String(noonOffset())}});
         expect(res.json().stats.newLeft[LANG]).toBe(3);
-        expect(res.json().items.filter((item: {kind: string}) => item.kind === 'new')).toHaveLength(3);
+        const fresh = res.json().items.filter((item: {kind: string}) => item.kind === 'new');
+        expect(fresh).toHaveLength(4); // trzy nowe i codzienne sprawdzenie ponad limit
+        expect(fresh.some((item: {probe?: boolean}) => item.probe)).toBe(true);
 });
 
     it('scales the opt-in daily allowance with postponed reviews relative to the user limit', async () => {
@@ -301,11 +303,11 @@ describe('day plan', () => {
         // 60 powtórek wczoraj po 30 s
         const yesterday = new Date(Date.now() - 86_400_000);
         await db.collection('srs_reviews').insertMany(Array.from({length: 60}, () => ({userId: id, definitionId: new ObjectId(), lang: LANG, mode: 'cloze', correct: true, committed: true, stateBefore: 2, timeTakenMs: 30_000, reviewedAt: yesterday})));
-        const mix = {words: 0.5, write: 0.25, listen: 0.25};
+        const mix = {write: 1, listen: 0.5};
         expect((await put({minutes: 2, ...mix})).statusCode).toBe(400);
-        expect((await put({minutes: 20, ...mix})).json().studyPlan).toMatchObject({minutes: 20, words: 0.5});
+        expect((await put({minutes: 20, ...mix})).json().studyPlan).toMatchObject({minutes: 20, listen: 0.5, write: 1});
         const {plan} = await get('/v2/plan');
-        expect(plan).toMatchObject({words: 10, reviews: 20, songs: 0, write: {minutes: 5, done: 0, lang: LANG}, listen: {minutes: 5, done: 0, lang: LANG, episode: null}});
+        expect(plan).toMatchObject({words: 10, reviews: 20, songs: 0, write: {wanted: true, finished: false, done: 0, lang: LANG}, listen: {minutes: 10, done: 0, lang: LANG, episode: null}});
 
         // 30 zaległych słów: mieści się 20
         const due = Array.from({length: 30}, (_, i) => ({userId: id, definitionId: new ObjectId(), lang: LANG, word: `w${i}`, rank: i + 10, due: yesterday, state: 2, stability: 5, difficulty: 5, reps: 2, lapses: 0, scheduled_days: 5, learning_steps: 0, last_review: yesterday, createdAt: yesterday, updatedAt: yesterday}));
@@ -324,9 +326,11 @@ describe('day plan', () => {
 
         await db.collection('episodes').insertOne({userId: id, lang: LANG, status: 'ready', result: null, title: 'Un gato', createdAt: new Date()});
         const after = (await get('/v2/plan')).plan;
-        expect(after).toMatchObject({songs: 1, write: {done: 2}, listen: {done: 1, finished: false, episode: {title: 'Un gato'}}});
+        expect(after).toMatchObject({songs: 1, write: {done: 0, finished: false}, listen: {done: 1, finished: false, episode: {title: 'Un gato'}}});
         await db.collection('episodes').updateOne({userId: id}, {$set: {result: {score: 80, answers: [], finishedAt: new Date()}}});
         expect((await get('/v2/plan')).plan.listen).toMatchObject({finished: true, episode: null});
+        await db.collection('writings').insertOne({userId: id, clientId: 'w1', lang: LANG, createdAt: new Date()});
+        expect((await get('/v2/plan')).plan.write).toMatchObject({done: 1, finished: true});
         expect((await put(null)).json().studyPlan).toBeNull();
         expect((await get('/v2/session?limit=5')).stats).toMatchObject({dueTotal: 30, postponed: 0});
     });
@@ -432,6 +436,27 @@ describe('recall targets', () => {
         expect((await card())!.due).toEqual(usual);
         await balance(0.9);
         expect((await card())!.due).toEqual(later);
+    });
+
+    it('asks one quick check a day outside the limit of new words, the same one until it is answered', async () => {
+        const {app, id, headers} = await setup();
+        await app.inject({method: 'PUT', url: '/v2/settings', headers, payload: {newPerDayByLang: {[LANG]: 0}}});
+        type Item = {kind: string; probe?: boolean; probeSkill?: 'active'; definition: {id: string; word: string}};
+        const fresh = async (exclude = '') => ((await app.inject({method: 'GET', url: `/v2/session?limit=10&exclude=${exclude}`, headers})).json().items as Item[]).filter((i) => i.kind === 'new');
+        const [check, ...rest] = await fresh();
+        expect(rest).toEqual([]);
+        expect(check.probe).toBe(true);
+        expect((await fresh()).map((i) => i.definition.id)).toEqual([check.definition.id]);
+        expect(await fresh(check.definition.id)).toEqual([]); // już czeka na urządzeniu
+        const known = async () => (await app.inject({method: 'GET', url: '/v2/stats/known', headers})).json().langs[0];
+        const before = await known();
+        const res = await app.inject({method: 'POST', url: '/v2/review', headers, payload: {definitionId: check.definition.id, mode: 'recognize', correct: false, commit: false, probe: true, probeSkill: check.probeSkill, answer: 'x', expected: check.definition.word}});
+        expect(res.statusCode).toBe(200);
+        expect(await db.collection('srs_reviews').countDocuments({userId: id, probe: true})).toBe(1);
+        expect(await fresh()).toEqual([]); // na dziś wystarczy
+        const after = await known();
+        expect(after.checks.meaning + after.checks.use).toBe(before.checks.meaning + before.checks.use + 1);
+        expect(after.active.mean).toBeLessThan(before.active.mean);
     });
 
     it('a quick check of use teaches the use curve and leaves the understanding estimate alone', async () => {

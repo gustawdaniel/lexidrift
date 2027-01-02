@@ -71,3 +71,47 @@ export function coverage(post: Posterior, list: {word: string; rank: number; cou
     };
     return {passive: share('passive'), active: share('active')};
 }
+
+// ---- ile słów znasz i które ----
+
+const KNOWN_BANDS = [[1, 500], [501, 1000], [1001, 2000], [2001, 5000], [5001, 10_000], [10_001, 50_000]];
+const KNOWN_TOP = 5000; // tyle słów pokazuje mapa
+
+// Liczba słów (form z listy frekwencyjnej) = Σ szans, razem i w pasmach. tested = słowa z własnym dowodem, sure = ile z sumy pochodzi od nich; reszta to krzywa.
+export function knownWords(post: Posterior, list: {word: string; rank: number}[], known: Map<string, KnownWord>) {
+    const count = (words: typeof list) => {
+        const c = coverage(post, words.map((w) => ({...w, count: 1})), known);
+        const scale = (s: Share): Share => ({mean: s.mean * words.length, lo: s.lo * words.length, hi: s.hi * words.length});
+        return {passive: scale(c.passive), active: scale(c.active)};
+    };
+    const bands = KNOWN_BANDS.map(([from, to]) => {
+        const words = list.filter((w) => w.rank >= from && w.rank <= to);
+        const seen = words.map((w) => known.get(w.word));
+        const sure = {passive: seen.reduce((s, k) => s + (k?.passive === undefined ? 0 : Math.max(k.passive, k.active ?? 0)), 0), active: seen.reduce((s, k) => s + (k?.active ?? 0), 0)};
+        return {from, to, total: words.length, ...count(words), sure, tested: {meaning: seen.filter((k) => k?.passive !== undefined).length, use: seen.filter((k) => k?.active !== undefined).length}};
+    }).filter((b) => b.total);
+    const cells = post.cells.filter((c) => c.w > 1e-6);
+    const weight = cells.reduce((s, c) => s + c.w, 0);
+    const curve = new Map<number, [number, number]>();
+    const at = (rank: number) => {
+        const key = Math.round(Math.log(rank) * 12);
+        if (!curve.has(key)) {
+            let p = 0, a = 0;
+            for (const c of cells) {
+                p += c.w * pKnow(Math.exp(key / 12), c.lnTheta, c.beta);
+                a += c.w * pKnow(Math.exp(key / 12), c.lnTheta - (c.gap ?? 0), c.beta);
+            }
+            curve.set(key, [p / weight, a / weight]);
+        }
+        return curve.get(key)!;
+    };
+    const round = (x: number) => Math.round(x * 100) / 100;
+    // [ranga, rozumiesz, użyjesz, sprawdzone: 0 nic, 1 znaczenie, 2 także użycie]
+    const words = list.filter((w) => w.rank <= KNOWN_TOP).map((w): [number, number, number, number] => {
+        const k = known.get(w.word);
+        const [p, a] = at(w.rank);
+        const passive = Math.max(k?.passive ?? p, k?.active ?? 0);
+        return [w.rank, round(passive), round(k?.active ?? Math.min(passive, a)), k?.active !== undefined ? 2 : k?.passive !== undefined ? 1 : 0];
+    });
+    return {total: list.length, ...count(list), bands, words};
+}

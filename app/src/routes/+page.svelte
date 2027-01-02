@@ -43,6 +43,7 @@
 	});
 	const closed = (p: PlanPart & { finished?: boolean }) => Boolean(p.finished) || Math.round(p.done) >= p.minutes; // tak samo zaokrąglone jak na pasku
 	const leftOf = (p: PlanPart & { finished?: boolean }) => (closed(p) ? 0 : Math.max(1, p.minutes - Math.round(p.done)));
+	const toWrite = $derived(Boolean(plan?.write.wanted && !plan.write.finished));
 	const writeUrl = $derived(`/write?lang=${plan?.write.lang}`);
 	const listenUrl = $derived(plan?.listen.episode ? `/listen/episodes?open=${plan.listen.episode.id}` : '/listen/episodes');
 
@@ -95,7 +96,7 @@
 	{@const drill = learn.practiceCount > 0}
 	{@const pr = drill ? learn.practiceProgress : learn.progress}
 	<div class="mb-4 flex items-center gap-4 text-[13px] text-muted tabular-nums">
-		<div class="grid min-w-0 flex-1 {plan && !drill ? 'grid-cols-3' : 'grid-cols-2'} gap-4 sm:gap-6">
+		<div class="grid min-w-0 flex-1 {plan?.write.wanted && !drill ? 'grid-cols-3' : 'grid-cols-2'} gap-4 sm:gap-6">
 			{@render meter(
 				drill ? (learn.practiceScope === 'leeches' ? 'Hard words' : 'Drill') : 'Words',
 				`${pr.done} / ${pr.total}`,
@@ -104,7 +105,7 @@
 				drill ? "Drill does not change today's word count or schedule" : 'Reviews and new words for today'
 			)}
 			{#if plan && !drill}
-				{@render part(`Write ${LANG_FLAG[plan.write.lang]}`, plan.write, writeUrl, `Writing in ${LANG_NAME[plan.write.lang]} today`)}
+				{#if plan.write.wanted}<a href={writeUrl} class="block rounded hover:text-ink">{@render meter(plan.write.finished ? 'Write' : `Write ${LANG_FLAG[plan.write.lang]}`, plan.write.finished ? 'Done' : '0 / 1', plan.write.finished ? 1 : 0, 'bg-test', 'One sentence or text a day')}</a>{/if}
 				{@render part(`Listen ${LANG_FLAG[plan.listen.lang]}`, plan.listen, listenUrl, `Listening to ${LANG_NAME[plan.listen.lang]} today`)}
 			{:else}{@render meter('Time', `${Math.round(learn.today.minutes)} / ${prefs.dailyMinutes} min`, Math.min(1, learn.today.minutes / Math.max(1, prefs.dailyMinutes)), 'bg-test', 'Minutes of answering and your daily goal (Settings)')}{/if}
 		</div>
@@ -187,7 +188,7 @@
 {:else}
 	<div class="card space-y-6 p-6 sm:p-8">
 		<div class="space-y-2">
-			<h1 class="text-2xl font-semibold tracking-tight">{plan && (leftOf(plan.write) || leftOf(plan.listen)) ? 'Words done for today' : learn.postponed ? 'That is your limit for today' : 'All done for today'}</h1>
+			<h1 class="text-2xl font-semibold tracking-tight">{plan && (toWrite || leftOf(plan.listen)) ? 'Words done for today' : learn.postponed ? 'That is your limit for today' : 'All done for today'}</h1>
 			<p class="max-w-prose text-muted">
 				{#if learn.postponed}
 					{learn.postponed} more {learn.postponed === 1 ? 'review waits' : 'reviews wait'} and will be spread over the next days, the most useful words first.{#if learn.newPaused} New words are paused until fewer than 100 are waiting.{/if}
@@ -196,13 +197,13 @@
 				{/if}
 			</p>
 		</div>
-		{#if plan && (leftOf(plan.write) || leftOf(plan.listen))}
+		{#if plan && (toWrite || leftOf(plan.listen))}
 			<ul class="space-y-3 border-y border-line py-5">
-				{#if leftOf(plan.write)}
+				{#if toWrite}
 					<li class="flex flex-wrap items-center justify-between gap-3">
 						<div>
 							<h2 class="font-semibold">Write in {LANG_NAME[plan.write.lang]}</h2>
-							<p class="mt-0.5 text-muted">{leftOf(plan.write)} min left, with words you understand but do not use yet</p>
+							<p class="mt-0.5 text-muted">One sentence is enough for today, with words you understand but do not use yet</p>
 						</div>
 						<a href={writeUrl} class="btn-primary h-11 px-5">Write</a>
 					</li>

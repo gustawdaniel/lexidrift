@@ -386,9 +386,8 @@ export interface RecallTargets {
 // udziały czasu sumują się do 1
 export interface StudyMix {
 	minutes: number;
-	words: number;
-	write: number;
-	listen: number;
+	write: number; // > 0 = jeden tekst dziennie
+	listen: number; // udział słuchania, reszta czasu to słówka
 }
 export interface PlanPart {
 	minutes: number;
@@ -398,7 +397,7 @@ export interface PlanPart {
 export interface DayPlan {
 	words: number;
 	reviews: number; // tyle powtórek mieści się w czasie na słówka
-	write: PlanPart;
+	write: { wanted: boolean; done: number; finished: boolean; lang: Lang }; // w tekstach, nie minutach
 	listen: PlanPart & { finished: boolean; episode: { id: string; title: string } | null };
 	songs: number; // z tego piosenki; są już w listen.done
 }

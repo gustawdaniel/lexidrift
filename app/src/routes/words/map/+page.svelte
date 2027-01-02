@@ -3,6 +3,8 @@
 	import { api } from '#lib/state/api.js';
 	import { days, pc, type CardRow } from '#lib/stats/log.js';
 	import { stats } from '#lib/stats/state.svelte.js';
+	import { knowledgeOf, type KnownLang } from '#lib/stats/known.js';
+	import KnownWords from '#lib/ui/stats/KnownWords.svelte';
 	import Coverage from '#lib/ui/stats/sections/Coverage.svelte';
 	import Segmented from '#lib/ui/Segmented.svelte';
 	import WithLog from '#lib/ui/stats/WithLog.svelte';
@@ -41,6 +43,17 @@
 		evidence: { rank: number; ok: boolean; kind: 'probe' | 'first-review'; skill?: 'active' }[];
 		use?: { curve: { rank: number; mean: number; lo: number; hi: number }[]; n: number; ok: number };
 	}
+	// ile i których słów znasz
+	let known = $state<KnownLang[] | null>(null);
+	$effect(() => {
+		api<{ langs: KnownLang[] }>('/v2/stats/known')
+			.then((r) => (known = r.langs))
+			.catch((e) => (error = String(e)));
+	});
+	const knownShown = $derived((known ?? []).filter((k) => langs.includes(k.lang)));
+	const wordsOf = $derived(new Map(knownShown.map((k) => [k.lang as string, new Map(k.words.map((w) => [w[0], w]))])));
+	let colour = $state<'know' | 'memory'>('know');
+
 	let models = $state<Record<string, VocabModel>>({});
 	$effect(() => {
 		for (const l of langs) {
@@ -82,6 +95,11 @@
 			const rank = i + 1;
 			const word = words[i] ?? null;
 			const card = cards.get(rank);
+			const state = colour === 'know' ? wordsOf.get(lang)?.get(rank) : undefined;
+			if (state) {
+				const { color, text } = knowledgeOf(state);
+				return { rank, word: card?.word ?? word, color, detail: `#${rank} ${card?.word ?? word ?? ''} — ${text}`, href: card ? statsWordUrl(lang, card.word) : word ? wordUrl(lang, word) : undefined };
+			}
 			if (!card) return { rank, word, color: NOT_STARTED, detail: `#${rank} ${word ?? ''} — not started`, href: word ? wordUrl(lang, word) : undefined };
 			return {
 				rank,
@@ -130,12 +148,13 @@
 
 <WithLog>
 <div class="space-y-4">
-	<Coverage />
+	{#if known}<KnownWords langs={knownShown} />{:else if !error}<div class="h-96 animate-pulse rounded-2xl border border-line bg-panel" aria-label="Counting the words you know"></div>{/if}
 	<div class="flex flex-wrap items-center gap-3">
 		<Segmented label="Words shown" options={[[500, '500'], [1000, '1000'], [2000, '2000'], [5000, '5000']]} bind:value={limit} />
+		<Segmented label="Colour of squares" options={[['know', 'What you know'], ['memory', 'How long it lasts']]} bind:value={colour} />
 		<span class="text-[13px] text-muted">most frequent words of the spoken language (OpenSubtitles)</span>
 	</div>
-	<div class="max-w-md text-xs tabular-nums text-muted">
+	{#if colour === 'memory'}<div class="max-w-md text-xs tabular-nums text-muted">
 		<div class="mb-1 flex items-center justify-between"><span>How long the memory lasts (stability S, log scale)</span><span class="inline-flex items-center gap-1"><span class="inline-block h-2.5 w-2.5 rounded-sm" style="background:{NOT_STARTED}"></span>not started</span></div>
 		<div class="h-2.5 rounded-sm" style="background:{GRADIENT_CSS}"></div>
 		<div class="relative h-3">
@@ -143,7 +162,7 @@
 				<span class="absolute -translate-x-1/2" style="left:{t.at * 100}%">{t.label}</span>
 			{/each}
 		</div>
-	</div>
+	</div>{/if}
 	{#if error}<p class="notice-bad">{error}</p>{/if}
 
 	{#each langs as l (l)}
@@ -219,5 +238,6 @@
 			{/if}
 		</Panel>
 	{/each}
+	<Coverage />
 </div>
 </WithLog>

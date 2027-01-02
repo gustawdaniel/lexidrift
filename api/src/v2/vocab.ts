@@ -180,6 +180,40 @@ export function chooseWords(post: Posterior, candidates: number[], count: number
     return out;
 }
 
+// ---- które sprawdzenie najwięcej powie o tym, ile znasz ----
+
+const entropy = (p: number) => (p <= 0 || p >= 1 ? 0 : -p * Math.log(p) - (1 - p) * Math.log(1 - p));
+
+// Ile (w natach) odpowiedź na pytanie o słowo danej rangi zmniejszy niewiedzę modelu, od najlepszego pytania.
+// Sprawdzenie użycia uczy tylko luki (jointPosterior), więc jego wartość liczymy przy ustalonej krzywej rozumienia.
+export function informativeChecks(post: Posterior, ranks: number[], asksUseAt: (rank: number) => boolean): {rank: number; skill?: 'active'; info: number}[] {
+    const groups = new Map<string, Posterior['cells']>();
+    for (const c of post.cells) {
+        if (c.w < 1e-6) continue;
+        const key = `${c.lnTheta}:${c.beta}`;
+        const group = groups.get(key);
+        if (group) group.push(c); else groups.set(key, [c]);
+    }
+    const chance = (q: number) => q * PROBE.a + (1 - q) * PROBE.b;
+    return ranks.flatMap((rank) => {
+        let all = 0, mean = 0, noise = 0, use = 0;
+        for (const group of groups.values()) {
+            const w = group.reduce((s, c) => s + c.w, 0);
+            const p = chance(pKnow(rank, group[0].lnTheta, group[0].beta));
+            all += w; mean += w * p; noise += w * entropy(p);
+            let useMean = 0, useNoise = 0;
+            for (const c of group) {
+                const u = chance(pKnow(rank, c.lnTheta - (c.gap ?? 0), c.beta));
+                useMean += c.w * u; useNoise += c.w * entropy(u);
+            }
+            use += w * entropy(useMean / w) - useNoise;
+        }
+        const out: {rank: number; skill?: 'active'; info: number}[] = [{rank, info: entropy(mean / all) - noise / all}];
+        if (asksUseAt(rank)) out.push({rank, skill: 'active', info: use / all});
+        return out;
+    }).sort((a, b) => b.info - a.info);
+}
+
 // Podsumowanie do wykresu: mediana i 90% przedział θ, krzywa P(znasz | r) z pasmem 10–90%.
 export function summarize(post: Posterior, ranks: number[], started?: Set<number>) {
     const byTheta = new Map<number, number>();

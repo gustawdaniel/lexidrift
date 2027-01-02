@@ -59,6 +59,7 @@
 		} else {
 			// język z planu dnia
 			const wanted = page.url.searchParams.get('lang') as Lang;
+			if (wanted) count = 1; // plan dnia prosi o jedno zdanie
 			lang = me.learningLanguages.includes(wanted) ? wanted : me.learningLanguages[0];
 			void newTask();
 		}

@@ -69,11 +69,14 @@ Cel nauki: Σ częstość × szansa, że słowo znasz, osobno dla rozumienia i u
 (`gainOf`) wynika wybór pytania (`question` w `dual.ts`; bez stałego progu), kolejność powtórek i nowe słowa (`chooseWords`). Znajomość języka licz
 zawsze przez `coverage` + model z `/words/map` (`vocab.ts`), nigdy z samych `srs_cards`: one obejmują tylko słowa zaczęte w aplikacji.
 Krzywa używania = krzywa rozumienia przesunięta o lukę ≥ 0. Uczą ją tylko quick checks użycia (`srs_reviews.probeSkill: 'active'`); nie zmieniają one krzywej rozumienia.
+Raz dziennie na język sesja (dual) dokłada jedno sprawdzenie ponad limit nowych słów (`dailyCheck`): słowo i umiejętność, które najbardziej zmniejszą
+niewiedzę modelu (`informativeChecks`). `GET /v2/stats/known` (`knownWords`) podaje, ile i których słów uczeń rozumie i umie użyć; to źródło mapy słów.
 
 ## Plan dnia (`studyPlan.ts`)
 
-`users.studyPlan` = minuty dziennie i udziały słówek, pisania i słuchania (brak = bez planu). `GET /v2/plan` podaje minuty na dziś i język; braki z ostatnich
-6 dni rozkładają się na kolejne (najwyżej dwukrotność dnia), dni sprzed `since` nie są zaległością. Język wynika z `coverage` i suwaka, nie z ustawień.
+`users.studyPlan` = minuty dziennie, `listen` = udział słuchania (reszta to słówka), `write` > 0 = jeden własny tekst dziennie, liczony w tekstach z `writings`,
+bez minut i bez zaległości (brak planu = bez planu). `GET /v2/plan` podaje resztę na dziś i język; brakujące słuchanie z ostatnich 6 dni rozkłada się na kolejne
+(najwyżej dwukrotność dnia), dni sprzed `since` nie są zaległością. Język wynika z `coverage` i suwaka, nie z ustawień.
 Limit powtórek = czas na słówka / własne tempo z 4 tygodni (`reviewLimit`), nigdy powyżej `maxReviewsPerDay`; używaj go wszędzie zamiast samego ustawienia.
 Czas pisania i słuchania mierzy aplikacja (`trackTime`) i wysyła do `study_time` jako rosnący licznik (`$max`), więc ponowienie nic nie dubluje.
 Piosenki wliczają się do słuchania, a jeden odcinek skończony z pytaniami zamyka słuchanie na cały dzień, niezależnie od minut.

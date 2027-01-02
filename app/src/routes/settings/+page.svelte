@@ -39,7 +39,7 @@
 		activeGoal = { ...me.activeGoalByLang };
 		targets = { ...me.targetByLang };
 		balance = { ...me.balanceByLang };
-		mix = me.studyPlan ? { minutes: me.studyPlan.minutes, words: me.studyPlan.words, write: me.studyPlan.write, listen: me.studyPlan.listen } : null;
+		mix = me.studyPlan ? { minutes: me.studyPlan.minutes, write: me.studyPlan.write > 0 ? 1 : 0, listen: me.studyPlan.listen } : null;
 		interests = [...(me.interests ?? [])];
 		tone = me.tone ?? '';
 		explainVia = { ...me.explainVia };

@@ -2,7 +2,7 @@ import {expect, it} from 'vitest';
 import {minutesToday, needOf, pickLang, planDay, studyPlanSchema, type Spent} from './studyPlan';
 
 const share = (mean: number) => ({mean, lo: mean, hi: mean});
-const plan = {minutes: 50, words: 0.6, write: 0.2, listen: 0.2, since: '2027-01-01'};
+const plan = {minutes: 50, write: 1, listen: 0.2, since: '2027-01-01'};
 const need = {write: {en: 0.04, de: 0.05}, listen: {en: 0.08, de: 0.6}};
 
 it('spreads a missed day over the next days and never more than doubles a day', () => {
@@ -17,9 +17,9 @@ it('spreads a missed day over the next days and never more than doubles a day', 
 
 it('does not treat days before the plan as missed, and counts songs as listening', () => {
     const first = planDay(plan, [], '2027-01-01', need);
-    expect(first).toMatchObject({words: 30, write: {minutes: 10, done: 0}, listen: {minutes: 10, done: 0}, songs: 0});
+    expect(first).toMatchObject({words: 40, write: {wanted: true, done: 0, finished: false}, listen: {minutes: 10, done: 0}, songs: 0});
     const spent: Spent = [{day: '2027-01-02', kind: 'songs', lang: 'de', minutes: 9}, {day: '2027-01-02', kind: 'listen', lang: 'de', minutes: 4}];
-    expect(planDay(plan, spent, '2027-01-02', need)).toMatchObject({write: {minutes: 12}, listen: {minutes: 12, done: 13, finished: false}, songs: 9});
+    expect(planDay(plan, spent, '2027-01-02', need)).toMatchObject({listen: {minutes: 12, done: 13, finished: false}, songs: 9});
 });
 
 it('one finished episode is enough listening for its day (reported: 2 min left after an episode)', () => {
@@ -46,7 +46,15 @@ it('sends writing where words are understood but not used, more so with the slid
     expect(needOf('write', {passive: share(0.5), active: share(0.5)})).toBe(0);
 });
 
-it('accepts only shares that add up to the whole day', () => {
-    expect(studyPlanSchema.safeParse({minutes: 50, words: 0.6, write: 0.2, listen: 0.2}).success).toBe(true);
-    expect(studyPlanSchema.safeParse({minutes: 50, words: 0.6, write: 0.6, listen: 0.2}).success).toBe(false);
+it('one checked text closes writing for the day, and a missed day leaves no debt', () => {
+    const texts = [{day: '2027-01-02', lang: 'de'}];
+    expect(planDay(plan, [], '2027-01-02', need, [], texts).write).toMatchObject({done: 1, finished: true});
+    expect(planDay(plan, [], '2027-01-09', need, [], texts).write).toMatchObject({done: 0, finished: false, lang: 'en'}); // de było ostatnio
+    expect(planDay({...plan, write: 0}, [], '2027-01-09', need).write.wanted).toBe(false);
+});
+
+it('reads plans saved with shares for writing: its time goes to words', () => {
+    const old = studyPlanSchema.parse({minutes: 50, words: 0.6, write: 0.2, listen: 0.2});
+    expect(planDay({...old, since: '2027-01-01'}, [], '2027-01-01', need)).toMatchObject({words: 40, write: {wanted: true}, listen: {minutes: 10}});
+    expect(studyPlanSchema.safeParse({minutes: 50, write: 1, listen: 1.2}).success).toBe(false);
 });

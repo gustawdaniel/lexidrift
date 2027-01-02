@@ -1,4 +1,4 @@
-// Plan dnia: ile minut na słówka, pisanie i słuchanie, i w jakim języku. Uczeń ustawia tylko czas i proporcje,
+// Plan dnia: minuty na słówka i słuchanie, jeden własny tekst, i w jakim języku. Uczeń ustawia tylko czas i udział słuchania,
 // resztę wyliczamy z tego, ile języka umie (knowledge.ts) i co robił w ostatnich dniach.
 import type {Db, ObjectId} from 'mongodb';
 import {z} from 'zod';
@@ -10,11 +10,13 @@ export const KINDS = ['write', 'listen', 'songs'] as const;
 export type Kind = (typeof KINDS)[number];
 type Planned = 'write' | 'listen'; // piosenki wliczają się do słuchania
 
-export interface StudyPlan {minutes: number; words: number; write: number; listen: number; since: string} // udziały sumują się do 1; since = pierwszy dzień planu
+// listen = udział słuchania, reszta czasu to słówka; write > 0 = jeden tekst dziennie, bez minut (stare plany mają tu udział); since = pierwszy dzień planu
+export interface StudyPlan {minutes: number; write: number; listen: number; since: string}
+export const wordMinutes = (p: Pick<StudyPlan, 'minutes' | 'listen'>) => p.minutes * (1 - p.listen);
 export const studyPlanSchema = z.object({
     minutes: z.number().int().min(5).max(240),
-    words: z.number().min(0).max(1), write: z.number().min(0).max(1), listen: z.number().min(0).max(1),
-}).refine((p) => Math.abs(p.words + p.write + p.listen - 1) < 0.01, 'Shares must add up to 100%');
+    write: z.number().min(0).max(1), listen: z.number().min(0).max(1),
+});
 
 // ---- zmierzony czas ----
 
@@ -72,21 +74,25 @@ export function pickLang<L extends string>(need: Record<L, number>, minutes: Par
     return langs.reduce((a, b) => (owed(b) > owed(a) ? b : a));
 }
 
-export function planDay<L extends string>(plan: StudyPlan, spent: Spent, today: string, need: Record<Planned, Record<L, number>>, finished: string[] = []) {
+export function planDay<L extends string>(plan: StudyPlan, spent: Spent, today: string, need: Record<Planned, Record<L, number>>, finished: string[] = [], texts: {day: string; lang: string}[] = []) {
     // finished: dni z odcinkiem skończonym razem z pytaniami. Jeden taki odcinek wystarcza na cały dzień słuchania.
     const days = Array.from({length: WEEK}, (_, i) => shift(today, -i - 1)).filter((d) => d >= plan.since);
     const minutes = (kind: Kind, on: (day: string) => boolean, lang?: string) => spent.filter((s) => (s.kind === kind || (kind === 'listen' && s.kind === 'songs')) && on(s.day) && (!lang || s.lang === lang)).reduce((s, x) => s + x.minutes, 0);
-    const one = (kind: Planned) => {
-        const daily = plan.minutes * plan[kind];
-        const langs = Object.keys(need[kind]) as L[];
-        const recent = Object.fromEntries(langs.map((l) => [l, minutes(kind, (d) => d < today, l)])) as Record<L, number>;
-        return {
-            minutes: Math.round(minutesToday(daily, days.map((d) => Math.max(minutes(kind, (x) => x === d), kind === 'listen' && finished.includes(d) ? daily : 0)))),
-            done: minutes(kind, (d) => d === today),
-            lang: pickLang(need[kind], recent, daily),
-        };
+    const daily = plan.minutes * plan.listen;
+    const before = (kind: Planned, of: (lang: L) => number) => Object.fromEntries((Object.keys(need[kind]) as L[]).map((l) => [l, of(l)])) as Record<L, number>;
+    const listen = {
+        minutes: Math.round(minutesToday(daily, days.map((d) => Math.max(minutes('listen', (x) => x === d), finished.includes(d) ? daily : 0)))),
+        done: minutes('listen', (d) => d === today),
+        lang: pickLang(need.listen, before('listen', (l) => minutes('listen', (d) => d < today, l)), daily),
+        finished: finished.includes(today),
     };
-    return {words: Math.round(plan.minutes * plan.words), write: one('write'), listen: {...one('listen'), finished: finished.includes(today)}, songs: minutes('songs', (d) => d === today)};
+    // Pisanie liczymy w tekstach: jeden sprawdzony dziennie, w dowolnym języku. Opuszczony dzień nie robi zaległości.
+    const written = texts.filter((t) => t.day === today).length;
+    const write = {
+        wanted: plan.write > 0, done: written, finished: written > 0,
+        lang: pickLang(need.write, before('write', (l) => texts.filter((t) => t.day < today && t.lang === l).length), 1),
+    };
+    return {words: Math.round(wordMinutes(plan)), write, listen, songs: minutes('songs', (d) => d === today)};
 }
 
 // ---- ile powtórek mieści się w czasie na słówka ----
@@ -113,5 +119,5 @@ export interface Planner {_id: ObjectId; studyPlan?: StudyPlan | null; maxReview
 export async function reviewLimit(db: Db, user: Planner, max: number, dayStart: Date): Promise<number> {
     if (!user.studyPlan) return max;
     const pace = await paceOf(db, user._id, dayStart);
-    return pace ? Math.min(max, Math.round((user.studyPlan.minutes * user.studyPlan.words) / pace)) : max;
+    return pace ? Math.min(max, Math.round(wordMinutes(user.studyPlan) / pace)) : max;
 }
