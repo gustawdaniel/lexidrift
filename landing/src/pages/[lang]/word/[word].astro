@@ -3,7 +3,7 @@
 import Layout from '../../../layouts/Layout.astro';
 import SiteHeader from '../../../components/SiteHeader.astro';
 import SiteFooter from '../../../components/SiteFooter.astro';
-import {type Definition, LANG_FLAG, LANG_NAME, LANG_ORDER, getDefinitions, partOfSpeech, shortText, wordPath, wordSlug} from '../../../lib/definitions';
+import {type Definition, LANG_FLAG, LANG_NAME, LANG_ORDER, getDefinitions, linkedWord, partOfSpeech, shortText, wordPath, wordSlug} from '../../../lib/definitions';
 import type {Language} from '../../../lib/types';
 
 export async function getStaticPaths() {
@@ -36,7 +36,7 @@ const others = LANG_ORDER.filter((l) => l !== lang && def.translation[l]);
 const path = wordPath(lang, def.word);
 const APP = 'https://app.lexidrift.com';
 // historia nauki tego słowa w aplikacji (sesja jest tylko w app.lexidrift.com — tam niezalogowany zobaczy logowanie)
-const historyUrl = `${APP}/stats/word?lang=${encodeURIComponent(lang)}&w=${encodeURIComponent(def.word)}`;
+const historyUrl = `${APP}/words/word?lang=${encodeURIComponent(lang)}&w=${encodeURIComponent(def.word)}`;
 
 const title = `${def.word} — ${name} word: meaning${meaning ? ` "${meaning}"` : ''}, translations & examples | Lexidrift`;
 // opis w wynikach wyszukiwania: znaczenie + pierwsze zdanie definicji, do ~160 znaków
@@ -96,7 +96,10 @@ const jsonLd = {
 					<ul class="mt-3 flex flex-wrap gap-2">
 						{others.map((l) => (
 							<li class="rounded-full border border-ld-line bg-ld-panel px-3 py-1 text-sm">
-								<span class="text-ld-faint">{LANG_FLAG[l]} {LANG_NAME[l]}</span> <span lang={l} class="font-medium">{def.translation[l]}</span>
+								<span class="text-ld-faint">{LANG_FLAG[l]} {LANG_NAME[l]}</span> <span lang={l} class="font-medium">{def.translation[l]!.split(/([,;/])/).map(part => {
+                                    const href = linkedWord(l, part.trim());
+                                    return href ? <a class="text-ld-accent hover:underline" href={href}>{part}</a> : part;
+                                })}</span>
 							</li>
 						))}
 					</ul>
@@ -128,6 +131,22 @@ const jsonLd = {
 					</details>
 				)}
 			</section>
+
+			{def.relations?.map(r => [{label:'Similar words', words:r.similar}, {label:'Antonyms', words:r.opposite}].map(({label, words}) => words.length > 0 && (
+				<section class="mt-10">
+					<h2 class="font-mono text-[11px] tracking-wider text-ld-faint uppercase">{label} · {LANG_NAME[r.nativeLang]}</h2>
+					{words.map(w => {
+						const href = linkedWord(lang, w.word);
+						return <div class="mt-3 rounded-xl border border-ld-line bg-ld-panel p-4">
+							{href ? <a href={href} lang={lang} class="font-semibold text-ld-accent hover:underline">{w.word}</a> : <strong lang={lang}>{w.word}</strong>} · {w.meaning}
+							{w.difference && <p class="mt-1 text-ld-muted">{w.difference}</p>}
+							{w.example && <p class="mt-2" lang={lang}>{w.example}</p>}
+							{w.translation && <p class="text-sm text-ld-muted">{w.translation}</p>}
+							{w.source && <a class="text-xs underline" href={`https://tatoeba.org/en/sentences/show/${w.source.id}`}>{w.source.author} / Tatoeba · CC BY 2.0</a>}
+						</div>
+					})}
+				</section>
+			)))}
 
 			{def.examples.some((e) => e[lang]) && (
 				<section class="mt-10">
