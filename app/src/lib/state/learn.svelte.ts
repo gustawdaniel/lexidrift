@@ -779,6 +779,7 @@ class LearnState {
 				expected: p.expected,
 				prompt: p.prompt,
 				shownTranslation: p.shownTranslation,
+				judgement: p.judgement,
 				sentenceSource: p.sentenceSource,
 				timeTakenMs: Math.min(Math.max(0, p.timeTakenMs), 3_600_000),
 				shownAt: p.shownAt,

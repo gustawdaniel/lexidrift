@@ -223,6 +223,19 @@ describe('daily review limit', () => {
         return {id, app, headers, get, answer};
     }
 
+    it.each([[51, 0], [101, 0], [0, 96], [0, 120]])('keeps new words available with %i waiting and %i due tomorrow', async (waiting, tomorrow) => {
+        const app = await testApp();
+        const {id, auth} = await seedUser(db, {memoryModel: "dual-v1", newPerDay: 3, maxReviewsPerDay: 120});
+        await db.collection('srs_cards').insertMany(Array.from({length: waiting + tomorrow}, (_, i) => ({
+            userId: id, definitionId: new ObjectId(), lang: LANG, word: 'old' + i, rank: i + 10,
+            due: new Date(Date.now() + (i < waiting ? -DAY : DAY)), createdAt: new Date(Date.now() - 9 * DAY),
+            state: 2, stability: 3, difficulty: 5, reps: 2, last_review: new Date(Date.now() - 5 * DAY),
+        })));
+        const res = await app.inject({method: 'GET', url: '/v2/session?limit=20', headers: {...auth, 'x-tz-offset': String(noonOffset())}});
+        expect(res.json().stats.newLeft[LANG]).toBe(3);
+        expect(res.json().items.filter((item: {kind: string}) => item.kind === 'new')).toHaveLength(3);
+});
+
     it('scales the opt-in daily allowance with postponed reviews relative to the user limit', async () => {
         const {get} = await backlog({memoryModel:'dual-v1', newPerDay:10, maxReviewsPerDay:3});
         expect((await get()).stats.newLeft[LANG]).toBe(6);
@@ -568,6 +581,27 @@ describe('own texts', () => {
         expect(task.targets.map((t: {word: string}) => t.word).sort()).toEqual(['agua', 'casa', 'perro']);
         expect(task.targets.find((t: {word: string}) => t.word === 'casa').meaning).toBe('house');
         expect(task.topic.length).toBeGreaterThan(10);
+    });
+
+    it('keeps the worked example private and checks topic cache before generation', async () => {
+        const {get,calls} = await setup({topic:'Write three labels.',example:'Casa, perro, agua.'});
+        const random = vi.spyOn(Math,'random').mockReturnValue(.4);
+        try {
+            for (let i=0;i<2;i++) {
+                const task = await get('/v2/writing/task?lang=es&count=5');
+                expect(task.topic).toBe('Write three labels.');
+                expect(task.example).toBeUndefined();
+            }
+            expect(calls()).toBe(1);
+        } finally { random.mockRestore(); }
+    });
+
+    it('records spontaneous use once and skips bracketed and corrected-away words', async () => {
+        const {id,send} = await setup({...good,targets:[],corrected:'Mi casa es bonita. El gato bebe agua.'});
+        const payload = {targets:[],text:'Mi casa es bonita. El perro bebe [agua].'};
+        for (let i=0;i<2;i++) expect((await send(payload)).statusCode).toBe(200);
+        const rows = await db.collection('srs_reviews').find({userId:id, mode:'write'}).toArray();
+        expect(rows.map(r=>[r.word,r.committed])).toEqual([['casa',true]]);
     });
 
     it('using a word closes its review only when it was due and not revealed; a retry changes nothing', async () => {
@@ -1320,6 +1354,23 @@ describe('stats log', () => {
         const payloadText = callRes.json().result.content[0].text;
         expect(JSON.parse(payloadText).confusionPairs[0]).toMatchObject({expected: 'perro', typed: 'gato', count: 2});
 
+        const invoke = async (name:string, args:object) => (await app.inject({
+            method:'POST', url:'/mcp', headers:mcpAuth, payload:{jsonrpc:'2.0', id:6, method:'tools/call', params:{name, arguments:args}},
+        })).json().result;
+        const lesson = JSON.parse((await invoke('get_lesson_context', {lang:LANG})).content[0].text);
+        expect(lesson.words[0].word).toBe('perro');
+        const observation = {definitionId:String(defs.get('perro')), mode:'write', answer:'Mi perro', outcome:'correct', assisted:false};
+        const batch = {lang:LANG, eventId:'lesson-01', observations:[observation]};
+        const submit = (data:object) => invoke('submit_observations', data);
+        expect((await submit({...batch, observations:[observation,{...observation, definitionId:String(defs.get('casa'))}]})).isError).toBe(true);
+        expect((await submit({...batch, stability:40})).isError).toBe(true);
+        for (const [i,change] of [{assisted:true},{outcome:'grammar'},{outcome:'lexical'},{answer:'[perro]'}].entries()) {
+            const result = await submit({...batch, eventId:'lesson-x'+i, observations:[{...observation,...change}]});
+            expect(JSON.parse(result.content[0].text)[0].committed).toBe(false);
+        }
+        for (let i=0; i<2; i++) expect(JSON.parse((await submit(batch)).content[0].text)[0].committed).toBe(true);
+        expect(await db.collection('srs_reviews').countDocuments({userId:uid, mode:'write', committed:true})).toBe(1);
+        expect((await db.collection('srs_cards').findOne({userId:uid}))?.reps).toBe(5);
         // dodawanie słowa do kolejki przez MCP
         const addQueue = await app.inject({
             method: 'POST', url: '/mcp', headers: mcpAuth,
@@ -1948,6 +1999,44 @@ describe('case duplicates', () => {
     });
 });
 
+it('looks up global ranks for both related groups and leaves unlisted phrases unranked', async () => {
+    const {auth} = await seedUser(db);
+    const definitionId = defs.get('perro')!;
+    await db.collection('word_related').insertOne({
+        definitionId, nativeLang:'en', meaning:'dog; meaning of perro',
+        similar:[{word:'agua'}, {word:'otra cosa'}], opposite:[{word:'casa'}],
+    });
+    const res = await (await testApp()).inject({method:'GET', url:'/v2/words/' + definitionId + '/related', headers:auth});
+    expect(res.json().similar.map((w:{rank?:number}) => w.rank)).toEqual([4,undefined]);
+    expect(res.json().opposite[0].rank).toBe(2);
+});
+
+it('caches a sentence breakdown only for its owner', async () => {
+    const {auth} = await seedUser(db);
+    const app = await testApp();
+    const payload = {definitionId:String(defs.get('perro')), sentence:'El perro duerme.'};
+    const exercise = {literal:'the dog sleeps', natural:'The dog is asleep.', explanation:'Duerme is a form of dormir.'};
+    const fetch = vi.fn(async () => new Response(JSON.stringify({choices:[{message:{content:JSON.stringify(exercise)}}]})));
+    config.OPENAI_API_KEY = 'test';
+    vi.stubGlobal('fetch', fetch);
+    try {
+        const other = await seedUser(db, {email:'other@example.com'});
+        for (const headers of [auth, auth, other.auth]) {
+            const res = await app.inject({method:'POST', url:'/v2/exercise/explain', headers, payload});
+            expect(res.json()).toEqual(exercise);
+        }
+        expect(fetch).toHaveBeenCalledTimes(2);
+        for (let i=0;i<2;i++) {
+            const res = await app.inject({method:'POST',url:'/v2/exercise/explain',headers:auth,payload:{...payload,question:'Why duerme?'}});
+            expect(res.json()).toEqual(exercise);
+        }
+        expect(fetch).toHaveBeenCalledTimes(3);
+    } finally {
+        vi.unstubAllGlobals();
+        config.OPENAI_API_KEY = '';
+    }
+});
+
 it('replays old reviews on opt-in and records both predictions before the answer', async () => {
     const app = await testApp();
     const {id, auth} = await seedUser(db);
@@ -1968,4 +2057,20 @@ it('replays old reviews on opt-in and records both predictions before the answer
     expect((await answer('chunk',false)).statusCode).toBe(200);
     expect(await cards.findOne({userId:id})).toEqual(card);
     expect((await db.collection('srs_reviews').findOne({userId:id, mode:'chunk'}))?.forecast.active).toBeGreaterThan(0);
+});
+
+it('refreshes only the opted-in benchmark and never mutates the schedule', async () => {
+    const {refreshBenchmarks} = await import('../src/v2/calibration');
+    const {id} = await seedUser(db,{memoryModel:'dual-v1'});
+    const definitionId = defs.get('perro')!;
+    await db.collection('srs_reviews').insertMany(Array.from({length:11},(_,i)=>({
+        userId:id,definitionId,lang:LANG,mode:i%2?'chunk':'recognize',event:'answer',
+        committed:true,correct:true,rating:3,reviewedAt:new Date(i*86400000),
+    })));
+    await refreshBenchmarks(db);
+    const first = await db.collection('srs_benchmarks').findOne({_id:id});
+    expect(first?.report.current.n).toEqual([8,1,1]);
+    await refreshBenchmarks(db);
+    expect(await db.collection('srs_benchmarks').findOne({_id:id})).toEqual(first);
+    expect(await db.collection('srs_cards').countDocuments({userId:id})).toBe(0);
 });

@@ -221,6 +221,27 @@
 	});
 
 	// skąd zdanie: zapisujemy przy odpowiedzi, a po niej mówimy, dlaczego akurat takie
+	let breakdown = $state<{literal: string; natural: string; explanation: string}>();
+	let followUp = $state('');
+	let replies = $state<{question: string; answer: string}[]>([]);
+	let explaining = $state(false);
+	let explainFailed = $state(false);
+	async function explain(question?: string) {
+		if (explaining) return;
+		explaining = true;
+		explainFailed = false;
+		try {
+			const result = await api<NonNullable<typeof breakdown>>('/v2/exercise/explain', { method: 'POST', body: { definitionId: definition.id, sentence: fullSentence, question }, timeoutMs: 60000 });
+			if (question) {
+				replies.push({ question, answer: result.explanation });
+				followUp = '';
+			} else breakdown = result;
+		} catch {
+			explainFailed = true;
+		} finally {
+			explaining = false;
+		}
+	}
 	const shown = $derived(mode === 'chunk' ? chunk : mode === 'cloze' ? cloze : null);
 	const sentenceSource = $derived(shown ? (chunkSource?.source === 'examples' ? 'examples' : shown.source) : undefined);
 	const origin = $derived(sentenceSource === 'own' ? 'From a text you wrote' : null);
@@ -369,6 +390,9 @@
 				prompt: promptText.slice(0, 500),
 				shownTranslation: shownTranslation()?.slice(0, 500),
 				sentenceSource,
+				judgement: verdict?.grammatical !== undefined && verdict.sameMeaning !== undefined && verdict.targetHit !== undefined
+					? { grammatical: verdict.grammatical, sameMeaning: verdict.sameMeaning, targetHit: verdict.targetHit }
+					: undefined,
 				timeTakenMs: snap.timeTakenMs,
 				shownAt: snap.shownAt,
 				answeredAt: snap.answeredAt,
@@ -497,7 +521,7 @@
 			replayAudio();
 			return;
 		}
-		if (verdict && e.key === 'Enter' && !(e.target instanceof HTMLInputElement)) {
+		if (verdict && e.key === 'Enter' && !(e.target instanceof HTMLElement && e.target.closest('input, textarea, button, a, summary'))) {
 			if (verdict.exerciseBroken) onvoid();
 			else void submit(verdict.correct);
 		}
@@ -657,6 +681,14 @@
 				<span class="text-lg font-medium">{verdict.correctForm}</span>
 				{#if answerLang === definition.lang}<Speak lang={definition.lang} text={verdict.correctForm} />{/if}
 			</div>
+
+			{#if verdict.grammatical !== undefined && verdict.sameMeaning !== undefined && verdict.targetHit !== undefined}
+				<div class="flex flex-wrap gap-3 text-sm">
+					<span>Grammar {verdict.grammatical ? '✓' : '✗'}</span>
+					<span>Meaning {verdict.sameMeaning ? '✓' : '✗'}</span>
+					<span>Target word {verdict.targetHit ? '✓' : '✗'}</span>
+				</div>
+			{/if}
 			{#if verdict.feedback}<p class="text-sm">{verdict.feedback}</p>{/if}
 			{#if verdict.by === 'fallback'}<p class="text-xs text-faint" title={verdict.aiError}>checked without AI (AI unavailable)</p>{/if}
 		</div>
@@ -694,6 +726,25 @@
 			{:else if example}
 				<div class="flex items-center gap-2"><span>{example[definition.lang]}</span><Speak lang={definition.lang} text={example[definition.lang]} label="Play example" /></div>
 				{#if bridge}<p class="text-muted">{example[native]}</p>{/if}
+			{/if}
+			<a href="/grammar" target="_blank" rel="noopener" class="text-sm text-accent-ink">Grammar reference ↗</a>
+			{#if breakdown}
+				<div class="space-y-1 rounded-xl bg-sunken p-3 text-sm">
+					<p><strong>Word by word</strong> · {breakdown.literal}</p>
+					<p><strong>Natural meaning</strong> · {breakdown.natural}</p>
+					<p>{breakdown.explanation}</p>
+					{#each replies as reply}
+						<p class="pt-2 font-semibold">{reply.question}</p>
+						<p>{reply.answer}</p>
+					{/each}
+					<form class="flex gap-2 pt-2" onsubmit={(e) => { e.preventDefault(); if (followUp.trim()) void explain(followUp.trim()); }}>
+						<input class="field min-w-0 flex-1" aria-label="Ask about this sentence" placeholder="Why this form?" maxlength="300" bind:value={followUp} disabled={explaining} />
+						<button class="btn" type="submit" disabled={explaining || !followUp.trim()}>{explaining ? 'Asking…' : 'Ask'}</button>
+					</form>
+					{#if explainFailed}<p role="alert">Could not answer. Try again.</p>{/if}
+				</div>
+			{:else if fullSentence}
+				<button class="btn-quiet" type="button" disabled={explaining} onclick={() => explain()}>{explaining ? 'Explaining…' : explainFailed ? 'Explanation unavailable. Retry' : 'Explain this sentence'}</button>
 			{/if}
 			{#if origin}<p class="text-[13px] text-faint">{origin}</p>{/if}
 		</div>

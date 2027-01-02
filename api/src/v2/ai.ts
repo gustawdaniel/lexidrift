@@ -118,6 +118,9 @@ Use simple vocabulary around the target word.${addressLine(lang, word)}${flavour
 }
 
 export interface AnswerVerdict {
+    grammatical?: boolean;
+    sameMeaning?: boolean;
+    targetHit?: boolean;
     exerciseBroken?: boolean; // AI uznało, że samo zadanie jest błędne (oczekiwana odpowiedź nie pasuje)
     alternative?: boolean; // odpowiedź też tu pasuje (den/einen, вас/тебя), ale ćwiczymy inne słowo: nie liczymy, uczeń próbuje dalej
     correct: boolean;     // poprawne (dopuszczalne literówki w akcentach, synonimy pasujące do znaczenia)
@@ -130,7 +133,11 @@ export interface AnswerVerdict {
 type RawVerdict = AnswerVerdict & {result?: 'correct' | 'alternative' | 'wrong'; learnerSentence?: string; learnerMeaning?: string};
 
 // Ocena luki ma trzy wyniki ("result"), ocena znaczenia tylko "correct" — dalej używamy jednego kształtu
-function readVerdict({result, learnerSentence: _s, learnerMeaning: _m, ...raw}: RawVerdict): AnswerVerdict {
+export function readVerdict({result, learnerSentence: _s, learnerMeaning: _m, ...raw}: RawVerdict): AnswerVerdict {
+    if (result && !raw.exerciseBroken && typeof raw.grammatical === 'boolean' && typeof raw.sameMeaning === 'boolean' && typeof raw.targetHit === 'boolean') {
+        const fits = raw.grammatical && raw.sameMeaning;
+        return {...raw, correct: fits && raw.targetHit, alternative: fits && !raw.targetHit};
+    }
     return result ? {...raw, correct: result === 'correct', alternative: result === 'alternative'} : raw;
 }
 
@@ -182,9 +189,11 @@ Step 2 — the learner's answer. In "learnerSentence" write the whole sentence w
 - "correct": it is the expected word itself (ignore case, punctuation, minor accent mistakes and spacing variants produced by dictation, e.g. "не важно" vs "неважно"), or it repeats the sentence or part of it with the expected word in the gap.
 - "alternative": a DIFFERENT ${lang} word (or another article, pronoun, register) that a native speaker could put into this very gap with no grammar mistake, and the sentence still says what the learner was shown. If no translation was shown, any natural, grammatical sentence counts. Examples: "Ich sehe einen Film" for "den" when no translation was shown; Russian "тебя" for "вас" when English shows only "you"; a true synonym.
 - "wrong": anything else — ungrammatical in this gap (wrong case, gender, person, verb form), a different meaning than the shown one ("I see the movie" is not "einen Film"), a misspelled or nonexistent word, or another language.
+Independently mark grammatical (valid grammar and spelling), sameMeaning (matches the displayed translation, true if none was displayed) and targetHit (uses the requested word in the correct form).
+For German, "Ist mir egal" is grammatical but misses "anyway" in "It doesn't matter anyway"; "Es ist kalt" describes temperature, unlike "Mir ist kalt". Both "mal" and "bitte" fit "Ruf mich ___ an" for "Give me a call". Explain tone and separable verbs when relevant.
 Be strict: check the case, gender and verb agreement of the learner's word before you choose "alternative".
 "feedback": max 2 short sentences in ${langName(params.nativeLang)}. For "wrong": say what the learner's word would mean or which rule it breaks in THIS sentence, name only words that are really in this sentence, then why the expected word fits. For "alternative": the difference between the two words. For "correct": empty.
-Return JSON: {"exerciseBroken": true|false, "learnerSentence": "...", "learnerMeaning": "...", "result": "correct"|"alternative"|"wrong", "confident": true|false, "feedback": "...", "correctForm": "<best correct answer>"}.
+Return JSON: {"grammatical": true|false, "sameMeaning": true|false, "targetHit": true|false, "exerciseBroken": true|false, "learnerSentence": "...", "learnerMeaning": "...", "result": "correct"|"alternative"|"wrong", "confident": true|false, "feedback": "...", "correctForm": "<best correct answer>"}.
 Set "confident": false if you are not sure about the grammar or the verdict.`,
     );
     return settleAlternative(resolveContradiction(verdict, params.expected, params.answer), params.expected, params.answer);

@@ -111,3 +111,15 @@ describe('resolveContradiction', () => {
         expect(v.exerciseBroken).toBe(true);
     });
 });
+
+describe('German gaps', () => {
+    it.each([
+        ['Ist mir egal.', 'sowieso', false, false],
+        ['Es ist kalt.', 'Mir', false, false],
+        ['Ruf mich bitte an.', 'mal', true, true],
+    ] as const)('separates grammar, meaning and target for %s', async (learnerSentence, correctForm, sameMeaning, alternative) => {
+        const {readVerdict} = await import('./ai');
+        const result = readVerdict({learnerSentence, correctForm, result:'correct', grammatical:true, sameMeaning, targetHit:false, correct:true, feedback:''});
+        expect(result).toMatchObject({correct:false, grammatical:true, alternative});
+    });
+});

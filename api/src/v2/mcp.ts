@@ -5,6 +5,7 @@
 import {createHash, randomBytes} from 'node:crypto';
 import type {FastifyReply, FastifyRequest} from 'fastify';
 import {ObjectId, type Db} from 'mongodb';
+import {coachingTools, lesson, submit} from './coaching';
 import {getDb} from '../db';
 import {verifyToken} from '../fastify';
 import type {QueueDoc, QueueLang} from './readest';
@@ -77,7 +78,10 @@ async function authenticateMcp(db: Db, req: FastifyRequest): Promise<ObjectId | 
     }
 }
 
+
+const coaching = 'Use get_lesson_context and get_recent_mistakes before the lesson. Ask one short question at a time using familiar vocabulary. Explain corrections in the learner’s preferred language, including literal vs idiomatic meaning and modal particles. Accept valid alternatives. After an answer use submit_observations for demonstrated words only. Never infer failure from omission.';
 const MCP_TOOLS = [
+    ...coachingTools,
     {
         name: 'get_learning_summary',
         description: 'Get an overview of the user’s LexiDrift learning progress: languages, explainVia settings, card counts, mature/leeches, retention, accuracy, study minutes, and estimated vocabulary size.',
@@ -162,6 +166,8 @@ const MCP_PROMPTS = [
 ] as const;
 
 async function callTool(db: Db, uid: ObjectId, name: string, args: Record<string, unknown>): Promise<{text: string; isError?: boolean}> {
+    if (name === 'get_lesson_context') return {text:JSON.stringify(await lesson(db, uid, args))};
+    if (name === 'submit_observations') return {text:JSON.stringify(await submit(db, uid, args))};
     const langsArg = Array.isArray(args.langs) ? args.langs.map(String) : undefined;
     const days = typeof args.days === 'number' ? args.days : 30;
     const limit = typeof args.limit === 'number' ? args.limit : 18;
@@ -293,7 +299,7 @@ async function handleRpc(db: Db, uid: ObjectId, rpc: JsonRpcReq): Promise<Record
             protocolVersion: clientVer,
             capabilities: {tools: {listChanged: false}, prompts: {listChanged: false}},
             serverInfo: {name: 'lexidrift', version: '1.0.0'},
-            instructions: 'LexiDrift personal language-learning MCP server. Use get_problem_words or get_tutor_prompt to inspect the user’s real mistakes and confusion pairs, then run focused interactive grammar/vocabulary coaching.',
+            instructions: coaching + ' LexiDrift personal language-learning MCP server. Use get_problem_words or get_tutor_prompt to inspect the user’s real mistakes and confusion pairs, then run focused interactive grammar/vocabulary coaching.',
         });
     }
     if (method === 'tools/list') {
@@ -320,7 +326,7 @@ async function handleRpc(db: Db, uid: ObjectId, rpc: JsonRpcReq): Promise<Record
         const langs = langStr ? langStr.split(',').map((s) => s.trim()).filter(Boolean) : undefined;
         const focus = (args.focus === 'vocab' || args.focus === 'full' ? args.focus : 'grammar') as TutorFocus;
         const diag = await buildLearningDiagnostic(db, uid, {langs, days: 30, limit: 20});
-        const text = renderTutorPrompt(diag, {focus});
+        const text = renderTutorPrompt(diag, {focus}) + '\n' + coaching;
         return ok({
             description: 'Personalized LexiDrift grammar & vocabulary coaching session',
             messages: [{role: 'user', content: {type: 'text', text}}],

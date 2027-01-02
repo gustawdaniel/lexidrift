@@ -109,6 +109,7 @@
 </script>
 
 <WithLog>
+<a class="btn-quiet mb-3 inline-flex" href="/grammar">Grammar practice · Pronouns and German particles</a>
 <div class="mb-3 flex flex-wrap items-center gap-2">
 	<input class="field h-9 w-full text-sm sm:h-8 sm:max-w-60" placeholder="Search a word" bind:value={query} />
 	<span class="text-xs text-faint sm:ml-auto">{shown.length} words. Click a column to sort, a word to open its history.</span>

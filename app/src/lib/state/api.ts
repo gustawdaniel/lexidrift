@@ -287,8 +287,8 @@ export interface WordMistakes {
 }
 
 export interface RelatedWords {
-	similar: { word: string; meaning: string; difference: string; example: string; translation: string; learning: boolean; source?: { id: string; author: string } }[]; // source = zdanie z Tatoeba; learning = jest już w kartach ucznia
-	opposite: { word: string; meaning: string; learning: boolean }[];
+	similar: { word: string; meaning: string; difference: string; example: string; translation: string; rank?: number; learning: boolean; source?: { id: string; author: string } }[]; // source = zdanie z Tatoeba; learning = jest już w kartach ucznia
+	opposite: { word: string; meaning: string; rank?: number; learning: boolean }[];
 }
 
 export interface WordMemoryHistory {
@@ -440,6 +440,7 @@ export interface Chunks {
 
 // co karta z odpowiedzią przekazuje do kolejki
 export interface AnswerPayload {
+	judgement?: { grammatical: boolean; sameMeaning: boolean; targetHit: boolean };
 	correct: boolean;
 	hintLevel: number;
 	answer: string;
@@ -466,6 +467,9 @@ export interface Cloze {
 }
 
 export interface Verdict {
+	grammatical?: boolean;
+	sameMeaning?: boolean;
+	targetHit?: boolean;
 	exerciseBroken?: boolean;
 	alternative?: boolean; // też pasuje, ale ćwiczymy inne słowo — nie liczymy, uczeń próbuje dalej
 	correct: boolean;

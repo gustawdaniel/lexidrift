@@ -1,4 +1,5 @@
 import './sentry';
+import {startBenchmarks} from './v2/calibration';
 import {getFastifyInstance} from './fastify';
 import {getDb} from './db';
 import {startReminderLoop} from './v2/reminders';
@@ -20,6 +21,7 @@ app.listen(
         }
         console.info(`server listening on ${host}`);
         startReminderLoop(getDb);
+        startBenchmarks(getDb);
         startReadestLoop(getDb, lexifyDefine);
         startListenLoop(getDb);
         startEpisodeLoop(getDb);

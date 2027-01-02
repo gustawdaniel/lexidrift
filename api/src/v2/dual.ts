@@ -11,14 +11,14 @@ export function probability(card: Card | undefined, now: Date) {
 
 // Pełny transfer to zwykły krok FSRS w obu pamięciach. Zero zachowuje także datę.
 // Przy częściowym transferze interpolujemy stabilność i trudność oraz czas ostatniej ekspozycji.
-export function step(pair: Pair, mode: string, grade: Grade, now: Date, goal: Goal, matrix: Matrix): Pair {
+export function step(pair: Pair, mode: string, grade: Grade, now: Date, goal: Goal, matrix: Matrix, model = schedulers[goal]): Pair {
     const active = productive(mode);
     const miss = grade === Rating.Again;
     const weight = active ? (miss ? matrix.missProduction : matrix.produce)
         : (miss ? matrix.missRecognition : matrix.recognize);
     function update(old: Card | undefined, w: number) {
         if (!w) return old;
-        const next = schedulers[goal].next(old ?? createEmptyCard(now), now, grade).card;
+        const next = model.next(old ?? createEmptyCard(now), now, grade).card;
         if (w === 1) return next;
         const mix = (a: number, b: number) => a + w * (b - a);
         return {...next, stability: mix(old?.stability ?? 0, next.stability),

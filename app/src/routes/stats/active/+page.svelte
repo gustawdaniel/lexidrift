@@ -5,6 +5,7 @@
 	import { BANDS, byBand, countLevels, difference, goalFor, gapsOf, historyOf, inGoal, LEVELS, MIN_COMPARE, type Rate, split, sumRates, timeToUse, toActivate, writingSummary } from '#lib/stats/vocabulary.js';
 	import { vocabulary } from '#lib/stats/vocabulary.svelte.js';
 	import LangBadge from '#lib/ui/LangBadge.svelte';
+	import RecallMonitor from '#lib/ui/stats/RecallMonitor.svelte';
 	import Bars from '#lib/ui/stats/Bars.svelte';
 	import Metric from '#lib/ui/stats/Metric.svelte';
 	import Panel from '#lib/ui/stats/Panel.svelte';
@@ -294,6 +295,7 @@
 				{/if}
 			</Panel>
 
+			{#if dual && v.monitor}<RecallMonitor monitor={v.monitor} {langs} />{/if}
 			<More count={2}>
 				<Panel title="How long until a word you understand becomes one you can use?" finding={waitFinding} sub="Share of words you have produced yourself, by days since you first understood them." method="Kaplan–Meier estimate. Words you cannot produce yet count up to today, so new words do not distort the result. The curve stops when fewer than five words are left. It also depends on when the app asks, not only on you.">
 					<LineChart series={[{ key: 'use', label: 'Usable', color: 'var(--stage-mature)', points: wait.curve.length > 1 ? wait.curve.map((p) => ({ x: p.x, y: p.y, note: `${p.n} words` })) : [] }]} kind="step" yDomain={[0, 1]} yFormat={pc} xFormat={(d) => `${Math.round(d * 10) / 10} d`} xLabel="days since first understood" height={200} />

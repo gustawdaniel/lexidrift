@@ -26,7 +26,16 @@ export interface TextRow {
 	errors: number;
 	used: [string, number][];
 }
+type Transfer = { recognize: number; missRecognition: number; produce: number; missProduction: number };
+type Benchmark = { matrix: Transfer; scale: number; active: number | null; passive: number | null; n: number[] };
+export interface Monitor {
+	matrix: Transfer;
+	groups: { lang: Lang; skill: string; n: number; expected: number; actual: number; ms: number }[];
+	report?: { current: Benchmark; candidate: Benchmark; independent: Benchmark; shared: Benchmark };
+	updatedAt?: string;
+}
 export interface Vocabulary {
+	monitor?: Monitor;
 	memoryModel?: string;
 	words: VocabWord[];
 	history: { t: number; lang: Lang; passive: number; active: number; gap?: number; untested?: number }[];

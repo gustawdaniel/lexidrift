@@ -3,7 +3,8 @@
 import type {Db, ObjectId} from 'mongodb';
 import {createEmptyCard, Rating, type Card, type Grade} from 'ts-fsrs';
 import {type CardDoc, recallAfter, scheduler} from './srs';
-import {dualVersion, replayStep, type Pair, type Observation} from './dual';
+import {diagnostics} from './calibration';
+import {dualVersion, fitted, replayStep, type Pair, type Observation} from './dual';
 import {ladder, type LadderRow, PROMPTS_SINCE} from './ladder';
 
 const DAY = 86_400_000;
@@ -73,7 +74,7 @@ export async function skillsOf(database: Db, uid: ObjectId, tz = 0): Promise<{ro
     const [user, rows, cards] = await Promise.all([
         database.collection('users').findOne({_id:uid}, {projection:{memoryModel:1}}),
         database.collection<LadderRow & Observation>('srs_reviews')
-            .find({userId: uid, event: {$in: ['answer', null]}} as object, {projection: {_id: 0, definitionId: 1, mode: 1, correct: 1, hintLevel: 1, rating: 1, committed: 1, reviewedAt: 1, lang: 1, prompt: 1, sentenceSource: 1}}).sort({reviewedAt:1, _id:1}).toArray(),
+            .find({userId: uid, event: {$in: ['answer', null]}} as object, {projection: {_id: 0, definitionId: 1, mode: 1, correct: 1, hintLevel: 1, forecast:1, clientEventId:1, practice:1, timeTakenMs:1, rating: 1, committed: 1, reviewedAt: 1, lang: 1, prompt: 1, sentenceSource: 1}}).sort({reviewedAt:1, _id:1}).toArray(),
         database.collection<CardDoc>('srs_cards').find({userId: uid}).toArray(),
     ]);
     if (user?.memoryModel !== dualVersion) return {rows, cards, skills: replay(rows, tz)};
@@ -128,5 +129,7 @@ export async function vocabularyReport(database: Db, uid: ObjectId, tz: number, 
         }
         return [...sums].map(([lang, s]) => ({t, lang, gap: r3(s.gap)!, untested: r3(s.untested)!, passive: Math.round(s.passive * 10) / 10, active: Math.round(s.active * 10) / 10}));
     });
-    return {words, history, novelty, sources, toUse: toUse.map((x) => ({...x, days: Math.round(x.days * 10) / 10}))};
+    const benchmark = await database.collection('srs_benchmarks').findOne({_id:uid, version:dualVersion});
+    return {monitor:{matrix:fitted, groups:diagnostics(rows), report:benchmark?.report, updatedAt:benchmark?.updatedAt},
+        words, history, novelty, sources, toUse: toUse.map((x) => ({...x, days: Math.round(x.days * 10) / 10}))};
 }

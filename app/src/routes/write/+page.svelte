@@ -70,7 +70,7 @@
 		loading = true;
 		error = null;
 		try {
-			const next = await api<WritingTask>(`/v2/writing/task?lang=${lang}&count=${count}`);
+			const next = await api<WritingTask>(`/v2/writing/task?lang=${lang}&count=${count}`, {timeoutMs: 60000});
 			if (mine !== request || !ownDraft()) return; // w międzyczasie zmieniono język albo długość
 			task = next;
 			revealed = [];
@@ -93,7 +93,7 @@
 	}
 
 	async function check() {
-		if (!task || sending || words < 3) return;
+		if (!task || sending || words < 1) return;
 		stopListening();
 		sending = true;
 		error = null;
@@ -218,7 +218,7 @@
 				</div>
 
 				<div class="flex flex-wrap items-center gap-2">
-					<button type="button" class="btn-primary h-11 px-6" onclick={check} disabled={sending || words < 3}>{sending ? 'Checking…' : 'Check my text'}</button>
+					<button type="button" class="btn-primary h-11 px-6" onclick={check} disabled={sending || words < 1}>{sending ? 'Checking…' : 'Check my text'}</button>
 					{#if canSpeak}<button type="button" class="btn h-11 px-5 {listening ? 'btn-on' : ''}" aria-pressed={listening !== null} onclick={speak} disabled={sending}>{listening ? 'Listening, tap to stop' : 'Say a sentence'}</button>{/if}
 					<span class="ml-auto text-[13px] text-muted tabular-nums">{words} {words === 1 ? 'word' : 'words'}</span>
 				</div>

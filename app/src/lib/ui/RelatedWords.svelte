@@ -61,7 +61,7 @@
 						{#each data.similar as s (s.word)}
 							<li class="space-y-0.5 text-sm">
 								<div class="flex flex-wrap items-center gap-x-2">
-									<span class="font-semibold" {lang}>{s.word}</span>
+									<span class="font-semibold" {lang}>{s.word}</span>{#if s.rank}<span class="text-xs text-muted" title="Frequency rank">#{s.rank}</span>{/if}
 									<Speak {lang} text={s.word} />
 									<span class="text-muted">{s.meaning}</span>
 									{#if s.learning}<span class="text-xs text-ok" title="This word is already among your cards">in your cards</span>{/if}
@@ -77,7 +77,7 @@
 					<div class="flex flex-wrap items-center gap-x-4 gap-y-1 text-sm">
 						<span class="text-[13px] text-muted">Opposite:</span>
 						{#each data.opposite as o (o.word)}
-							<span class="inline-flex items-center gap-1.5"><span class="font-semibold" {lang}>{o.word}</span><Speak {lang} text={o.word} /><span class="text-muted">{o.meaning}</span></span>
+							<span class="inline-flex items-center gap-1.5"><span class="font-semibold" {lang}>{o.word}</span>{#if o.rank}<span class="text-xs text-muted" title="Frequency rank">#{o.rank}</span>{/if}<Speak {lang} text={o.word} /><span class="text-muted">{o.meaning}</span></span>
 						{/each}
 					</div>
 				{/if}
