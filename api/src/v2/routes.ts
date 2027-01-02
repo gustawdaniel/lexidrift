@@ -1309,15 +1309,17 @@ async function postCheck(req: FastifyRequest) {
     if (cached) return {...cached.exercise, by: 'ai', cached: true};
     enforceRate('check_ai', user._id, [{max: 60, windowMs: 60_000}, {max: 500, windowMs: 86_400_000}]);
     try {
+        const task = {lang: definition.lang, nativeLang: nativeLanguage, expected: body.expected, answer: body.answer, prompt: body.prompt, translation: body.translation};
         let verdict = body.direction === 'meaning'
             ? await judgeMeaning({
                 lang: definition.lang, nativeLang: nativeLanguage, word: definition.word, expected: body.expected,
                 definition: definition.definition[nativeLanguage] ?? '', answer: body.answer,
             })
-            : await judgeAnswer({lang: definition.lang, nativeLang: nativeLanguage, expected: body.expected, answer: body.answer, prompt: body.prompt, translation: body.translation});
+            : await judgeAnswer(task);
         if (verdict.exerciseBroken && body.exercise && !(await confirmBroken(database, user._id, definition, body.exercise))) {
-            // zadanie jest dobre: zwykła ocena, bez wyjaśnienia sędziego (dotyczyło rzekomego błędu)
-            verdict = {...verdict, exerciseBroken: false, correctForm: body.expected, feedback: ''};
+            // zadanie jest dobre, a tamta ocena dotyczyła rzekomego błędu: pytamy jeszcze raz, tylko o odpowiedź
+            // ("Я тебе говорил" przy oczekiwanym "же" kończyło się inaczej zawsze jako błąd)
+            verdict = {...await judgeAnswer({...task, checked: true}), correctForm: body.expected};
         }
         if (verdict.exerciseBroken && body.exercise) {
             // zepsute zadanie (potwierdzone przez AI): nie liczymy, usuwamy z cache, zapisujemy do przeglądu

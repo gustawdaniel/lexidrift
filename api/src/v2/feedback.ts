@@ -16,7 +16,8 @@ export const COMMENT_MAX = 10_000; // ten sam limit w app/src/lib/ui/ReportDialo
 // v3: ocena zapamiętana osobno dla każdego zdania (wcześniej wyjaśnienie z "mit ___" trafiało do "zu ___ Park")
 // v4: trzecia ocena "też pasuje, ale ćwiczymy inne słowo" (den/einen, вас/тебя); sędzia widzi to samo tłumaczenie co uczeń
 // v5: osobne sygnały poprawności gramatycznej, znaczenia i użycia celu
-const JUDGE_VERSION = 5;
+// v6: najpierw analiza zdania, potem oceny ("ist dich kalt?" przechodziło jako "też pasuje"); dobre zadanie uznane za zepsute oceniane jeszcze raz
+const JUDGE_VERSION = 6;
 
 // Klucz zapamiętanej oceny: ta sama odpowiedź na to samo pytanie = ta sama ocena
 export function verdictKey(p: {

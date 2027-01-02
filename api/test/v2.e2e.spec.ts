@@ -828,7 +828,7 @@ describe('answer check (without AI)', () => {
 
 describe('answer check (AI answers mocked)', () => {
     const sentence = {text: 'Espero que me entiendas.', gapped: 'Espero ___ me entiendas.', answer: 'que', translation: 'I hope you understand me.'};
-    let replies: {judge: object; verifierOk: boolean};
+    let replies: {judge: object; recheck?: object; verifierOk: boolean}; // recheck: drugie pytanie, po potwierdzeniu, że zadanie jest dobre
     let asked: {judge: number; verifier: number};
     let lastPrompt = '';
 
@@ -839,7 +839,7 @@ describe('answer check (AI answers mocked)', () => {
             const verifier = JSON.parse(init.body).messages[0].content.includes('proofreader');
             asked[verifier ? 'verifier' : 'judge']++;
             lastPrompt = JSON.parse(init.body).messages[1].content;
-            const content = JSON.stringify(verifier ? {results: [{i: 0, ok: replies.verifierOk}]} : replies.judge);
+            const content = JSON.stringify(verifier ? {results: [{i: 0, ok: replies.verifierOk}]} : lastPrompt.includes('already verified') ? replies.recheck ?? replies.judge : replies.judge);
             return new Response(JSON.stringify({choices: [{message: {content}}]}));
         });
     });
@@ -860,8 +860,13 @@ describe('answer check (AI answers mocked)', () => {
 
     it('a judge calling a good exercise broken neither deletes it nor voids the answer (reported: "by the time")', async () => {
         const {check, chunks} = await setup();
-        replies = {judge: {exerciseBroken: true, correct: false, feedback: 'made-up rule', correctForm: 'como'}, verifierOk: true};
-        expect(await check('como')).toMatchObject({correct: false, exerciseBroken: false, correctForm: 'que', feedback: ''});
+        const signals = {grammatical: true, sameMeaning: true, targetHit: false};
+        replies = {judge: {exerciseBroken: true, correct: false, feedback: 'made-up rule', correctForm: 'como'}, recheck: {...signals, exerciseBroken: false, result: 'alternative', feedback: 'both fit', correctForm: 'como'}, verifierOk: true};
+        // poprawny zamiennik nie staje się błędem tylko dlatego, że sędzia najpierw czepiał się zadania (reported: Я тебе говорил)
+        expect(await check('como')).toMatchObject({correct: false, alternative: true, exerciseBroken: false, correctForm: 'que', feedback: 'both fit'});
+        expect(asked).toEqual({judge: 2, verifier: 1});
+        replies.recheck = {...signals, grammatical: false, exerciseBroken: false, result: 'wrong', feedback: 'not a conjunction here', correctForm: 'que'};
+        expect(await check('cual')).toMatchObject({correct: false, alternative: false, exerciseBroken: false, correctForm: 'que', feedback: 'not a conjunction here'});
         expect(await chunks()).toBe(3);
         expect(await db.collection('exercise_reports').countDocuments({})).toBe(0);
     });

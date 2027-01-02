@@ -113,6 +113,11 @@ describe('resolveContradiction', () => {
 });
 
 describe('German gaps', () => {
+    it('a wrong answer never counts as "fits too", whatever the separate checks say (reported: Oma, ist dich kalt?)', async () => {
+        const {readVerdict} = await import('./ai');
+        const v = readVerdict({result: 'wrong', grammatical: true, sameMeaning: true, targetHit: false, correct: false, correctForm: 'dir', feedback: '"Dich" is accusative', learnerSentence: 'Oma, ist dich kalt?'});
+        expect(v).toEqual({correct: false, alternative: false, correctForm: 'dir', feedback: '"Dich" is accusative'});
+    });
     it.each([
         ['Ist mir egal.', 'sowieso', false, false],
         ['Es ist kalt.', 'Mir', false, false],

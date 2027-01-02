@@ -132,12 +132,18 @@ export interface AnswerVerdict {
     model?: string;       // który model wydał ostateczną ocenę
 }
 
-type RawVerdict = AnswerVerdict & {result?: 'correct' | 'alternative' | 'wrong'; learnerSentence?: string; learnerMeaning?: string};
+type RawVerdict = AnswerVerdict & {result?: 'correct' | 'alternative' | 'wrong'; learnerSentence?: string; learnerMeaning?: string; grammarCheck?: string};
 
 // Ocena luki ma trzy wyniki ("result"), ocena znaczenia tylko "correct" — dalej używamy jednego kształtu
-export function readVerdict({result, learnerSentence: _s, learnerMeaning: _m, ...raw}: RawVerdict): AnswerVerdict {
+export function readVerdict({result, learnerSentence: _s, learnerMeaning: _m, grammarCheck: _c, ...raw}: RawVerdict): AnswerVerdict {
     if (result && !raw.exerciseBroken && typeof raw.grammatical === 'boolean' && typeof raw.sameMeaning === 'boolean' && typeof raw.targetHit === 'boolean') {
         const fits = raw.grammatical && raw.sameMeaning;
+        // "wrong" i jednocześnie trzy zgodne pola: "ist dich kalt?" dostało grammatical=true obok wyjaśnienia, że to zły przypadek.
+        // Wierzymy werdyktowi, a sprzecznych pól nie pokazujemy.
+        if (fits && result === 'wrong') {
+            const {grammatical: _g, sameMeaning: _sm, targetHit: _t, ...rest} = raw;
+            return {...rest, correct: false, alternative: false};
+        }
         return {...raw, correct: fits && raw.targetHit, alternative: fits && !raw.targetHit};
     }
     return result ? {...raw, correct: result === 'correct', alternative: result === 'alternative'} : raw;
@@ -173,6 +179,7 @@ export function settleAlternative(verdict: AnswerVerdict, expected: string, answ
 export async function judgeAnswer(params: {
     lang: string; nativeLang: string; expected: string; answer: string; prompt: string;
     translation?: string; // tłumaczenie widoczne na ekranie; brak = uczeń go nie widział
+    checked?: boolean; // zadanie przeszło osobną kontrolę: oceniamy tylko odpowiedź
 }): Promise<AnswerVerdict> {
     const lang = langName(params.lang);
     const shown = params.prompt.includes('___')
@@ -186,7 +193,7 @@ export async function judgeAnswer(params: {
         'You are a precise but kind language tutor. Reply with JSON only.',
         `The learner studies ${lang}. Task shown to them: "${params.prompt}". ${shown}
 Expected answer: "${params.expected}". Learner answered: "${params.answer}".
-Step 1 — the exercise itself. Do NOT assume the expected answer is right: put it into the gap and ask whether a native speaker would say that sentence (grammar, case, gender, agreement) with the shown meaning. If not (e.g. German "Wo ist den Hund?" — "sein" takes the nominative, so it must be "der"), or the expected answer is only part of another word, set "exerciseBroken": true and give the truly correct form in "correctForm". Never invent grammar rules to justify the expected answer. When "exerciseBroken" is true, the feedback must explain why "correctForm" is right — never present the expected answer as correct. An exercise is not broken just because other words fit too, or because a phrase is short.
+${params.checked ? 'Step 1 — the exercise itself was already verified: the expected answer is correct. Set "exerciseBroken": false and judge only the learner\'s answer on its own merits.' : `Step 1 — the exercise itself. Do NOT assume the expected answer is right: put it into the gap and ask whether a native speaker would say that sentence (grammar, case, gender, agreement) with the shown meaning. If not (e.g. German "Wo ist den Hund?" — "sein" takes the nominative, so it must be "der"), or the expected answer is only part of another word, set "exerciseBroken": true and give the truly correct form in "correctForm". Never invent grammar rules to justify the expected answer. When "exerciseBroken" is true, the feedback must explain why "correctForm" is right — never present the expected answer as correct. An exercise is not broken just because other words fit too, or because a phrase is short.`}
 Step 2 — the learner's answer. In "learnerSentence" write the whole sentence with the learner's word in the gap, in "learnerMeaning" what that sentence means in English, then choose "result":
 - "correct": it is the expected word itself (ignore case, punctuation, minor accent mistakes and spacing variants produced by dictation, e.g. "не важно" vs "неважно"), or it repeats the sentence or part of it with the expected word in the gap.
 - "alternative": a DIFFERENT ${lang} word (or another article, pronoun, register) that a native speaker could put into this very gap with no grammar mistake, and the sentence still says what the learner was shown. If no translation was shown, any natural, grammatical sentence counts. Examples: "Ich sehe einen Film" for "den" when no translation was shown; Russian "тебя" for "вас" when English shows only "you"; a true synonym.
@@ -195,10 +202,10 @@ Independently mark grammatical (valid grammar and spelling), sameMeaning (matche
 For German, "Ist mir egal" is grammatical but misses "anyway" in "It doesn't matter anyway"; "Es ist kalt" describes temperature, unlike "Mir ist kalt". Both "mal" and "bitte" fit "Ruf mich ___ an" for "Give me a call". Explain tone and separable verbs when relevant.
 Be strict: check the case, gender and verb agreement of the learner's word before you choose "alternative".
 "feedback": max 2 short sentences in ${langName(params.nativeLang)}. For "wrong": say what the learner's word would mean or which rule it breaks in THIS sentence, name only words that are really in this sentence, then why the expected word fits. For "alternative": the difference between the two words. For "correct": empty.
-Return JSON: {"grammatical": true|false, "sameMeaning": true|false, "targetHit": true|false, "exerciseBroken": true|false, "learnerSentence": "...", "learnerMeaning": "...", "result": "correct"|"alternative"|"wrong", "confident": true|false, "feedback": "...", "correctForm": "<best correct answer>"}.
+Return JSON with the fields in this order, so that the verdict follows from your analysis: {"exerciseBroken": true|false, "learnerSentence": "...", "learnerMeaning": "...", "grammarCheck": "<read learnerSentence alone, ignoring the expected word: which case, gender, person or verb form do the OTHER words require of the learner's word, which one does it have, and is the sentence correct>", "grammatical": true|false, "sameMeaning": true|false, "targetHit": true|false, "result": "correct"|"alternative"|"wrong", "confident": true|false, "feedback": "...", "correctForm": "<best correct answer>"}. If grammarCheck finds a wrong form, "grammatical" is false and "result" is "wrong". Being another part of speech than the expected word is not an error: "Я тебе говорил" is correct Russian and means "I told you", even when "же" was expected. A difference only in politeness, emphasis or register keeps "sameMeaning" true.
 Set "confident": false if you are not sure about the grammar or the verdict.`,
     );
-    return settleAlternative(resolveContradiction(verdict, params.expected, params.answer), params.expected, params.answer);
+    return settleAlternative(resolveContradiction(params.checked ? {...verdict, exerciseBroken: false} : verdict, params.expected, params.answer), params.expected, params.answer);
 }
 
 // ---- walidacja ćwiczeń od AI (bez AI): luka musi być w miejscu osobnego słowa ----
