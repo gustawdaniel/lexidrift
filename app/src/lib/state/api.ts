@@ -347,6 +347,27 @@ export interface SessionSync {
 	today: SessionResponse['today'];
 }
 
+// cele pamiętania: jaki odsetek powtórek ma być dobry za pierwszym razem
+export type Targets = Partial<Record<Lang, { active?: number | null; passive?: number | null }>>;
+export interface TargetEffect {
+	perDay: number;
+	real: number; // spodziewany odsetek dobrych odpowiedzi
+	due: number; // słowa na dziś
+}
+export interface TargetGroup {
+	lang: Lang;
+	skill: 'active' | 'passive';
+	words: number;
+	answers: number;
+	current: TargetEffect;
+	points: (TargetEffect & { target: number })[];
+}
+export interface RecallTargets {
+	groups: TargetGroup[];
+	usualPerDay: number | null;
+	check: { n: number; fsrs: number; calibrated: number };
+}
+
 export interface Me {
 	id: string;
 	email: string;
@@ -359,6 +380,8 @@ export interface Me {
 	newPerDayByLang?: Partial<Record<Lang, number>>;
 	activeGoalByLang?: Partial<Record<Lang, number>>; // tyle najczęstszych słów chcę sam używać
 	maxReviewsPerDay?: number; // wszystkie języki razem
+	targetByLang?: Targets; // brak = terminy zwykłego FSRS
+	memoryModel?: string | null;
 	interests?: string[]; // tematy, o których mogą być zdania
 	tone?: string; // ton tych zdań, np. absurdalny humor
 	// wieczorne przypomnienie (Web Push); available = serwer ma klucze VAPID

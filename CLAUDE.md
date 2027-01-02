@@ -54,6 +54,14 @@ Wieczorne przypomnienie: Web Push z API (`api/src/v2/reminders.ts`, pętla co mi
 `push_subscriptions`, ustawienia w `users.reminder` (`time` HH:MM + `tz`). Wysyła raz dziennie, w oknie 2 h od wybranej
 godziny, tylko gdy coś zostało na dziś. iOS: push działa tylko w zainstalowanej PWA (Dodaj do ekranu głównego).
 
+## Cele pamiętania i kalibracja FSRS
+
+`api/src/v2/targets.ts`: FSRS liczy stabilność i trudność, a kalibracja (regresja logistyczna per pamięć i język, `srs_calibration`, odświeżana
+raz na dobę) przelicza jego prognozę na prawdziwą szansę dobrej odpowiedzi. Cele z ustawień (`users.targetByLang`) zmieniają **tylko termin** karty
+(`due`, `scheduled_days`), nigdy pamięci; zapis ustawień przelicza terminy od razu. Brak celu = terminy zwykłego FSRS.
+Każda odpowiedź zapisuje obie prognozy sprzed odpowiedzi (`forecast`, `calibrated`), a `GET /v2/targets` podaje ich porównanie (`check`).
+Nie schodzimy poniżej najniższej szansy, dla której są dane (`low`): krzywa jest płaska i dawałaby przerwy na lata.
+
 ## Notatki i pomyłki na karcie słowa
 
 Notatka użytkownika: `word_notes` (`userId` + `definitionId`, do 500 znaków, zwykły tekst), API w `api/src/v2/notes.ts`, przychodzi

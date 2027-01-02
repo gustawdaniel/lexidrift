@@ -3,7 +3,7 @@ import {default_w, fsrs, generatorParameters, type Grade} from 'ts-fsrs';
 import {dualVersion, fitted, probability, productive, step, type Matrix, type Pair} from './dual';
 import {scheduler} from './srs';
 
-type Trial = {
+export type Trial = {
     definitionId: ObjectId | string; lang: string; mode: string; reviewedAt: Date; correct: boolean | null;
     hintLevel?: number | null; committed?: boolean; rating?: number | null; practice?: boolean;
     forecast?: {model:string; passive:number|null; active:number|null};
@@ -39,7 +39,7 @@ export function diagnostics(rows: Trial[]) {
     return [...groups.values()];
 }
 
-const shared: Matrix = {recognize:1,missRecognition:1,produce:1,missProduction:1};
+export const shared: Matrix = {recognize:1,missRecognition:1,produce:1,missProduction:1};
 const independent: Matrix = {recognize:0,missRecognition:0,produce:0,missProduction:0};
 
 export async function calibrate(rows:Trial[]) {

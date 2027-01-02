@@ -288,6 +288,74 @@ describe('daily review limit', () => {
     });
 });
 
+describe('recall targets', () => {
+    const DAY = 86_400_000;
+    async function setup() {
+        const app = await testApp();
+        const {id, auth} = await seedUser(db, {memoryModel: 'dual-v1'});
+        const headers = {...auth, 'x-tz-offset': String(noonOffset())};
+        const definitionId = defs.get('casa')!;
+        const reviewed = new Date(Date.now() - 2 * DAY);
+        const memory = {stability: 20, difficulty: 5, reps: 3, lapses: 0, state: 2, learning_steps: 0, scheduled_days: 20, due: new Date(+reviewed + 20 * DAY), last_review: reviewed};
+        const at = new Date();
+        await db.collection('srs_cards').insertOne({...memory, userId: id, definitionId, lang: LANG, word: 'casa', rank: 1, dual: {active: memory, passive: {...memory, stability: 40}}, createdAt: reviewed, updatedAt: at});
+        const card = () => db.collection('srs_cards').findOne({userId: id, definitionId});
+        const put = (targetByLang: object) => app.inject({method: 'PUT', url: '/v2/settings', headers, payload: {targetByLang}});
+        const answer = async (path = '') => (await app.inject({method: 'POST', url: `/v2/review${path}`, headers, payload: {definitionId: String(definitionId), mode: 'cloze', correct: true, rating: 3, answer: 'casa', expected: 'casa'}})).json();
+        return {app, id, headers, definitionId, card, put, answer, reviewed};
+    }
+
+    it('moves only the due dates it governs, and gives FSRS dates back when removed', async () => {
+        const {card, put, reviewed} = await setup();
+        const before = await card();
+        const saved = await put({[LANG]: {active: 0.7}});
+        expect(saved.json().targetByLang).toEqual({[LANG]: {active: 0.7}});
+        const low = await card();
+        expect(+low!.due).toBeGreaterThan(+before!.due);
+        expect(low).toMatchObject({stability: 20, difficulty: 5, reps: 3, last_review: reviewed});
+        expect(low!.dual).toEqual(before!.dual);
+        await put({[LANG]: {active: 0.95}});
+        expect(+(await card())!.due).toBeLessThan(+before!.due);
+        await put({[LANG]: {passive: 0.6}}); // to słowo jest do używania: cel bierny go nie dotyczy
+        expect(+(await card())!.due).toBeLessThan(+before!.due);
+        expect((await put({[LANG]: {active: null, passive: null}})).json().targetByLang).toEqual({});
+        expect(Math.abs(+(await card())!.due - +before!.due)).toBeLessThanOrEqual(1.1 * DAY);
+        expect((await put({[LANG]: {active: 1}})).statusCode).toBe(400);
+    });
+
+    it('uses the target for the next answer, the same in the preview and after saving', async () => {
+        const {card, put, answer} = await setup();
+        await put({[LANG]: {active: 0.7}});
+        const preview = await answer('/preview');
+        await answer();
+        const low = await card();
+        expect(new Date(preview.after.due).toDateString()).toBe(low!.due.toDateString());
+        expect(low!.scheduled_days).toBeGreaterThan(40); // FSRS przy 90% dałby tyle dni, ile wynosi stabilność
+        expect(low!.scheduled_days).toBeGreaterThan(low!.stability * 1.5);
+    });
+
+    it('stores the calibrated forecast made before the answer without changing the date when no target is set', async () => {
+        const {id, card, answer} = await setup();
+        await answer();
+        const row = await db.collection('srs_reviews').findOne({userId: id});
+        expect(row!.calibrated.active).toBeCloseTo(row!.forecast.active, 2); // bez historii kalibracja = FSRS
+        const c = await card();
+        expect(Math.abs(c!.scheduled_days - c!.stability)).toBeLessThan(c!.stability * 0.2);
+    });
+
+    it('tells how many reviews a day every target means, for its owner only', async () => {
+        const {app, headers} = await setup();
+        const {groups, check} = (await app.inject({method: 'GET', url: '/v2/targets', headers})).json();
+        expect(groups).toHaveLength(1);
+        expect(groups[0]).toMatchObject({lang: LANG, skill: 'active', words: 1});
+        const perDay = groups[0].points.map((p: {perDay: number}) => p.perDay);
+        expect(perDay).toEqual([...perDay].sort((a, b) => a - b));
+        expect(check.n).toBe(0);
+        const other = await seedUser(db, {email: 'other@example.com'});
+        expect((await app.inject({method: 'GET', url: '/v2/targets', headers: other.auth})).json().groups).toEqual([]);
+    });
+});
+
 describe('mixed-up pairs', () => {
     async function setup() {
         const app = await testApp();
@@ -388,7 +456,7 @@ describe('mixed-up pairs', () => {
         });
         try {
             const lesson = (await post('', {lang: LANG, words: ['casa', 'perro']})).json();
-            expect(lesson.items.map((i: {answer: string}) => i.answer)).toEqual(['casa', 'perro', 'casa', 'perro']);
+            expect(lesson.items.map((i: {answer: string}) => i.answer).sort()).toEqual(['casa', 'casa', 'perro', 'perro']); // kolejność jest losowa
             expect(JSON.stringify(lesson.items)).not.toContain('gusta');
             await post('', {lang: LANG, words: ['perro', 'casa']});
             expect(generated).toBe(1);

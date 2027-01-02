@@ -7,6 +7,7 @@ import {withAddress} from './address';
 import type {AnswerVerdict, Chunk} from './ai';
 import {normalize, quickMatch} from './compare';
 import {productive, replayStep, type Observation, type Pair} from './dual';
+import {dueFor, planFor, type Targets} from './targets';
 import {DEFAULT_ACTIVE_GOAL, goalOf, Rating, review, State, type CardDoc, type Goal} from './srs';
 import type {Card, Grade} from 'ts-fsrs';
 
@@ -129,7 +130,7 @@ async function recalculate(db: Db, original: Row): Promise<CardResult> {
     const cards = db.collection<CardDoc>('srs_cards');
     const doc = await cards.findOne({userId, definitionId});
     if (!doc) return 'not-needed';
-    const user = await db.collection('users').findOne({_id: userId}, {projection: {activeGoalByLang: 1}});
+    const user = await db.collection('users').findOne({_id: userId}, {projection: {activeGoalByLang: 1, memoryModel: 1, targetByLang: 1}});
     const goal = goalOf(doc.rank, user?.activeGoalByLang?.[doc.lang] ?? DEFAULT_ACTIVE_GOAL);
     const rest = await db.collection<Row>('srs_reviews').find({userId, definitionId, committed: true, _id: {$ne: original._id}} as object,
         {projection: {mode: 1, reviewedAt: 1, rating: 1, committed: 1}}).toArray() as Row[];
@@ -140,10 +141,12 @@ async function recalculate(db: Db, original: Row): Promise<CardResult> {
     if (!sameMemory(doc, before)) return sameMemory(doc, after) ? 'recalculated' : 'diverged'; // zgodne z `after`: przerwane wcześniej zatwierdzenie
     const now = new Date();
     const c = after.card;
+    const planned = c && user ? dueFor({...doc, ...after, stability: c.stability, last_review: c.last_review}, goal,
+        await planFor(db, user as unknown as {_id: ObjectId; memoryModel?: string; targetByLang?: Targets})) : null;
     const {modifiedCount} = await cards.updateOne({userId, definitionId, updatedAt: doc.updatedAt}, c ? {
         $set: {
             due: c.due, stability: c.stability, difficulty: c.difficulty, scheduled_days: c.scheduled_days, learning_steps: c.learning_steps,
-            state: c.state, last_review: c.last_review, reps: Math.max(0, doc.reps - 1),
+            state: c.state, last_review: c.last_review, ...planned, reps: Math.max(0, doc.reps - 1),
             lapses: Math.max(0, doc.lapses + after.lapses - before.lapses), updatedAt: now, ...(dual ? {dual: after.dual} : {}),
         },
     } : { // to była jedyna odpowiedź: słowo wraca jako niesprawdzone

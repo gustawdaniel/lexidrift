@@ -1,4 +1,5 @@
 import {dictionary, lookup} from './dictionary';
+import {calibrationFor, dueFor, mergeTargets, planFor, realChance, requiredChance, reschedule, TARGET_MAX, TARGET_MIN, targetGroups, type Targets} from './targets';
 import {COMMENT_MAX, ensureFeedbackIndexes, verdictKey} from './feedback';
 // API v2 dla app.lexidrift.com: jedna sesja, w której nowe słowa i powtórki z kilku języków są przemieszane,
 // planowanie FSRS (ts-fsrs) i ćwiczenia z AI. Własne kolekcje: srs_cards, srs_reviews, ai_exercises.
@@ -111,6 +112,7 @@ interface UserDoc {
     newPerDayByLang?: Partial<Record<Lang, number>>;
     maxReviewsPerDay?: number;
     activeGoalByLang?: Partial<Record<Lang, number>>; // tyle najczęstszych słów chcę sam używać
+    targetByLang?: Targets; // cele pamiętania; brak = zwykły FSRS
     interests?: string[]; // tematy, o których mogą być zdania
     tone?: string; // ton tych zdań, np. absurdalny humor
     reminder?: Reminder;
@@ -183,6 +185,7 @@ function settingsOf(user: UserDoc) {
         newPerDay: fallbackNew,
         maxReviewsPerDay: user.maxReviewsPerDay ?? DEFAULT_MAX_REVIEWS,
         activeGoalByLang: Object.fromEntries(learning.map((l) => [l, user.activeGoalByLang?.[l] ?? DEFAULT_ACTIVE_GOAL])) as Record<Lang, number>,
+        targetByLang: user.targetByLang ?? {},
         interests: user.interests ?? [],
         tone: user.tone ?? '',
         newPerDayByLang: Object.fromEntries(learning.map((l) => [l, user.newPerDayByLang?.[l] ?? fallbackNew])) as Record<Lang, number>,
@@ -501,6 +504,7 @@ async function getMe(req: FastifyRequest) {
     return {
         id: user._id.toHexString(), email: user.email, fullName: user.fullName, avatar: user.avatar,
         ...settingsOf(user),
+        memoryModel: user.memoryModel ?? null,
         reminder: {enabled: Boolean(user.reminder?.enabled), time: user.reminder?.time ?? DEFAULT_REMINDER_TIME, available: pushConfigured()},
     };
 }
@@ -571,6 +575,7 @@ async function postPushTest(req: FastifyRequest) {
     return {sent};
 }
 
+const targetSchema = z.number().min(TARGET_MIN).max(TARGET_MAX).nullish(); // null = bez własnego celu
 const settingsBody = z.object({
     nativeLanguage: langSchema.optional(),
     learningLanguages: z.array(langSchema).min(1).max(5).optional(),
@@ -580,6 +585,7 @@ const settingsBody = z.object({
     newPerDayByLang: z.partialRecord(langSchema, z.number().int().min(0).max(100)).optional(),
     maxReviewsPerDay: z.number().int().min(10).max(1000).optional(),
     activeGoalByLang: z.partialRecord(langSchema, z.number().int().min(0).max(20_000)).optional(),
+    targetByLang: z.partialRecord(langSchema, z.object({active: targetSchema, passive: targetSchema})).optional(),
     interests: z.array(z.string().trim().min(2).max(40)).max(MAX_INTERESTS).optional(),
     tone: z.string().trim().max(120).optional(),
 });
@@ -601,8 +607,40 @@ async function putSettings(req: FastifyRequest) {
     if (body.explainVia) set.explainVia = body.explainVia;
     if (body.tone !== undefined) set.tone = body.tone;
     if (body.interests) set.interests = body.interests.filter((t, i, all) => all.findIndex((x) => normalize(x) === normalize(t)) === i);
+    const before = body.targetByLang ? (await loadUser(database, uid)).targetByLang ?? {} : {};
+    if (body.targetByLang) set.targetByLang = mergeTargets(before, body.targetByLang);
     await database.collection('users').updateOne({_id: uid}, {$set: set});
+    if (body.targetByLang) {
+        const user = await loadUser(database, uid);
+        const {activeGoalByLang} = settingsOf(user);
+        await reschedule(database, uid, before, await planFor(database, user), (lang) => activeGoalByLang[lang as Lang] ?? DEFAULT_ACTIVE_GOAL);
+    }
     return getMe(req);
+}
+
+// Suwaki celów: ile powtórek dziennie oznacza każdy cel i jak trafne są prognozy
+async function getTargets(req: FastifyRequest) {
+    const database = await db();
+    const user = await loadUser(database, userId(req));
+    const {learningLanguages, activeGoalByLang} = settingsOf(user);
+    const now = new Date();
+    const tz = tzOf(req);
+    const [{calibration, check}, cards, recent] = await Promise.all([
+        calibrationFor(database, user._id, user.memoryModel),
+        database.collection<CardDoc>('srs_cards').find({userId: user._id, lang: {$in: learningLanguages}}).toArray(),
+        database.collection('srs_reviews').find({userId: user._id, committed: true, stateBefore: {$ne: State.New}, reviewedAt: {$gte: new Date(now.getTime() - 14 * DAY_MS)}},
+            {projection: {reviewedAt: 1}}).toArray(),
+    ]);
+    const byDay = new Map<number, number>();
+    for (const r of recent) {
+        const day = startOfDay(r.reviewedAt, tz).getTime();
+        byDay.set(day, (byDay.get(day) ?? 0) + 1);
+    }
+    const days = [...byDay.values()].sort((a, b) => a - b);
+    return {
+        groups: targetGroups(cards, calibration, (c) => goalOf(c.rank, activeGoalByLang[c.lang as Lang] ?? DEFAULT_ACTIVE_GOAL), endOfDay(now, tz)),
+        usualPerDay: days[Math.floor(days.length / 2)] ?? null, check,
+    };
 }
 
 const sessionQuery = z.object({
@@ -718,10 +756,11 @@ async function getSession(req: FastifyRequest) {
             }
         }
     }
+    const plan = Object.keys(user.targetByLang ?? {}).length ? await planFor(database, user) : null;
     const dueCards = dueCandidates
         .map(c => {
             const q = dualSession && c.dual ? question(c.dual, now, goal(c), false) : undefined;
-            return {c, r:q?.r ?? retrievability(c, now), target:q?.mode === 'recognize' ? RETENTION.understand : RETENTION[goal(c)]};
+            return {c, r:q?.r ?? retrievability(c, now), target:q?.mode === 'recognize' ? RETENTION.understand : requiredChance(plan, c.lang, goal(c))};
         })
         .sort((a,b) => a.r / a.target - b.r / b.target || a.c.rank - b.c.rank)
         .slice(0, Math.min(limit, reviewSlots));
@@ -1043,6 +1082,10 @@ async function planReview(database: Db, uid: ObjectId, body: z.infer<typeof revi
         if (!memory.active && !memory.passive) memory = {passive: toFsrsCard(existing, now), active: toFsrsCard(existing, now)};
     }
     const forecast = dual ? {model: dualVersion, passive: probability(memory.passive, now), active: probability(memory.active, now)} : undefined;
+    const plan = await planFor(database, user);
+    // Skalibrowana prognoza sprzed odpowiedzi: do porównania z FSRS na tych samych pytaniach
+    const calibrated = forecast && Object.fromEntries((['passive', 'active'] as const).map((k) =>
+        [k, forecast[k] === null ? null : realChance(plan.calibration[k], definition.lang, forecast[k])]));
     let doc: Omit<CardDoc, 'createdAt'> | null = null;
     if (body.commit && body.event === 'answer') {
         // Jeden termin na słowo, wyznaczony przez faktycznie ćwiczoną kompetencję.
@@ -1057,8 +1100,9 @@ async function planReview(database: Db, uid: ObjectId, body: z.infer<typeof revi
             lapses: dual ? (existing?.lapses ?? 0) + Number(!!existing && rating === Rating.Again) : next.lapses,
             state: next.state, last_review: next.last_review, updatedAt: now,
         };
+        Object.assign(doc, dueFor(doc, goal, plan)); // własny cel zmienia tylko termin
     }
-    return {answerLength, medianLatency, score, rating, existing, now, dual, memory, forecast, doc};
+    return {answerLength, medianLatency, score, rating, existing, now, dual, memory, forecast, calibrated, doc};
 }
 
 type Levels = Partial<Record<'passive' | 'active' | 'shared', [number, number]>>; // [stabilność w dniach, trudność 1-10]
@@ -1093,7 +1137,7 @@ async function saveReview(uid: ObjectId, body: z.infer<typeof reviewBody>) {
     const definition = await database.collection<DefinitionDoc>('definitions').findOne({_id: new ObjectId(body.definitionId)});
     if (!definition) throw Object.assign(new Error('Definition not found'), {statusCode: 404});
 
-    const {answerLength, medianLatency, score, rating, existing, now, dual, memory, forecast, doc} = await planReview(database, uid, body, definition);
+    const {answerLength, medianLatency, score, rating, existing, now, dual, memory, forecast, calibrated, doc} = await planReview(database, uid, body, definition);
     const cards = database.collection<CardDoc>('srs_cards');
     const definitionOid = definition._id;
     let card: CardDoc | null = existing;
@@ -1114,7 +1158,7 @@ async function saveReview(uid: ObjectId, body: z.infer<typeof reviewBody>) {
     }
     await database.collection('srs_reviews').insertOne({
         userId: uid, definitionId: new ObjectId(body.definitionId), lang: definition.lang, word: definition.word,
-        ...(forecast ? {forecast} : {}),
+        ...(forecast ? {forecast, calibrated} : {}),
         ...(body.judgement ? {judgement:body.judgement} : {}),
         mode: body.mode, event: body.event, correct: body.correct ?? null, hintLevel: body.hintLevel, answer: body.answer ?? null, expected: body.expected ?? null,
         timeTakenMs: body.timeTakenMs, answerLength, latencyNorm: body.correct ? normalizedLatency(body.timeTakenMs, answerLength) : null,
@@ -2493,6 +2537,7 @@ export function registerV2(server: FastifyInstance) {
     server.post('/v2/push/test', PROTECTED, wrap(postPushTest));
     server.put('/v2/reminder', PROTECTED, wrap(putReminder));
     server.put('/v2/settings', PROTECTED, wrap(putSettings));
+    server.get('/v2/targets', PROTECTED, wrap(getTargets));
     server.get('/v2/queue', PROTECTED, wrap(getQueue));
     server.post('/v2/queue', PROTECTED, wrap(postQueue));
     server.post('/v2/queue/sync', PROTECTED, wrap(postQueueSync));

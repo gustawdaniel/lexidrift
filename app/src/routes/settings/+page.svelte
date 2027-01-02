@@ -1,10 +1,11 @@
 <script lang="ts">
 	import { goto } from '$app/navigation';
-	import { api, errorMessage, type Me } from '#lib/state/api.js';
+	import { api, errorMessage, type Me, type Targets } from '#lib/state/api.js';
 	import { session } from '#lib/state/session.svelte.js';
 	import { vocabulary } from '#lib/stats/vocabulary.svelte.js';
 	import { learn } from '#lib/state/learn.svelte.js';
 	import { DEFAULT_GOAL } from '#lib/stats/vocabulary.js';
+	import RecallTargets from '#lib/ui/RecallTargets.svelte';
 	import TopicPicker from '#lib/ui/TopicPicker.svelte';
 	import { LANG_FLAG, LANG_NAME, LANGS, type Lang } from '#lib/langs.js';
 
@@ -14,6 +15,8 @@
 	let newPerDayByLang = $state<Partial<Record<Lang, number>>>({});
 	let maxReviews = $state(60);
 	let activeGoal = $state<Partial<Record<Lang, number>>>({});
+	let targets = $state<Targets>({});
+	let targetsKey = $state(0); // po zapisie suwaki liczą się od nowa
 	let interests = $state<string[]>([]);
 	let tone = $state('');
 	let explainVia = $state<Partial<Record<Lang, Lang>>>({});
@@ -29,6 +32,7 @@
 		newPerDayByLang = { ...me.newPerDayByLang };
 		maxReviews = me.maxReviewsPerDay ?? 60;
 		activeGoal = { ...me.activeGoalByLang };
+		targets = { ...me.targetByLang };
 		interests = [...(me.interests ?? [])];
 		tone = me.tone ?? '';
 		explainVia = { ...me.explainVia };
@@ -57,12 +61,14 @@
 					newPerDayByLang: perLang,
 					maxReviewsPerDay: Math.max(10, Math.min(1000, Math.round(maxReviews) || 60)),
 					activeGoalByLang: Object.fromEntries(learning.map((l) => [l, Math.max(0, Math.min(20_000, Math.round(activeGoal[l] ?? DEFAULT_GOAL)))])),
+					targetByLang: $state.snapshot(targets),
 					interests: $state.snapshot(interests),
 					tone: tone.trim(),
 					explainVia: Object.fromEntries(learning.map((l) => [l, explainVia[l] ?? native]))
 				}
 			});
 			learn.reset();
+			targetsKey++;
 			vocabulary.data = null; // cele się zmieniły
 			message = { ok: true, text: 'Saved.' };
 		} catch (e) {
@@ -131,10 +137,10 @@
 				</tbody>
 			</table>
 			<p class="mt-2 text-[13px] text-muted">
-				“Use the first” is how many of the most frequent words you want to say and write yourself. You are asked to produce those and they come back at a 90% chance of recall. Rarer words are asked only for their meaning, at 80%, so they return less often.
+				“Use the first” is how many of the most frequent words you want to say and write yourself. You are asked to produce those. Rarer words are asked only for their meaning, so they return less often.
 			</p>
 			<p class="mt-2 text-[13px] text-muted">
-				New words slow down when more than 50 reviews wait and stop above 100. Words you know for three weeks are asked in the language itself, with the translation as a hint.
+				{#if session.me?.memoryModel}When more reviews wait than your daily limit below, you get fewer new words: twice the limit means half of them.{:else}New words slow down when more than 50 reviews wait and stop above 100.{/if} Words you know for three weeks are asked in the language itself, with the translation as a hint.
 			</p>
 		</div>
 	{/if}
@@ -144,6 +150,8 @@
 		<input id="max-reviews" type="number" min="10" max="1000" step="5" class="field w-24" bind:value={maxReviews} />
 		<p class="mt-2 text-[13px] text-muted">Words closest to being forgotten come first; the rest moves to the next days. You can always ask for more after a session.</p>
 	</div>
+
+	{#key targetsKey}<RecallTargets bind:targets limit={maxReviews} />{/key}
 
 	<TopicPicker bind:topics={interests} bind:tone />
 
