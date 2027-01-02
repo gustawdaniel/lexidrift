@@ -11,6 +11,8 @@ const MOVED: Record<string, string> = {
 };
 
 export function movedTo(url: URL): string | null {
-	const to = MOVED[url.pathname.replace(/\/$/, '')];
+	const path = url.pathname.replace(/\/$/, '');
+	if (path === '/grammar') return '/settings/ai';
+	const to = MOVED[path];
 	return to ? to + url.search + url.hash : null;
 }

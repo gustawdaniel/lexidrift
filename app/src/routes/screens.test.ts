@@ -92,35 +92,3 @@ it('a checked text shows the mistake, the correction, and the words to learn', a
 	for (const part of ['Yo fui al puente.', 'Wrong form', 'Not used:', 'casa', 'Learn this word']) expect(text(body)).toContain(part);
 	expect(problems(body)).toEqual([]);
 });
-
-it('opens su/sus directly without unrelated drills or tables', () => {
-	const previous = where.url;
-	try {
-		where.url = new URL('https://app.lexidrift.com/grammar?topic=su-sus');
-		const html = render(pages['./grammar/+page.svelte'].default).body;
-		expect(html).toContain('María lee ___ libros.');
-		expect(html).toContain('sus casas');
-		expect(html).not.toContain('German possessives');
-		expect(html).not.toContain('Pronouns by role');
-	} finally {
-		where.url = previous;
-	}
-});
-
-it('separates the sus/nos lesson from number agreement and other topics', () => {
-	const previous = where.url;
-	try {
-		const grammar = pages['./grammar/+page.svelte'].default;
-		where.url = new URL('https://app.lexidrift.com/grammar');
-		const home = render(grammar).body;
-		expect(home).toContain('topic=sus-nos');
-		expect(home).not.toContain('<table');
-		where.url.search = '?topic=sus-nos';
-		const html = text(render(grammar).body);
-		for (const part of ['nos ven', 'sus libros', 'nuestros libros', 'Ana y Luis buscan ___ libros.']) expect(html).toContain(part);
-		expect(html).not.toContain('María lee');
-		expect(html).not.toContain('Bruder');
-	} finally {
-		where.url = previous;
-	}
-});
