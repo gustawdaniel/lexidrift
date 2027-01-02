@@ -14,6 +14,8 @@
 		dashed?: boolean;
 		markers?: boolean; // false = sama linia (np. gładka krzywa modelu przy kind="linepoints")
 		line?: boolean; // false = same punkty (np. obserwacje z przedziałami)
+		r?: number; // promień punktu
+		ring?: string; // obwódka wyróżnionego punktu
 	}
 </script>
 
@@ -239,7 +241,7 @@
 						{#if band && typeof p.lo === 'number' && typeof p.hi === 'number'}
 							<line x1={sx(p.x)} x2={sx(p.x)} y1={sy(p.lo)} y2={sy(p.hi)} stroke={s.color} stroke-width="1.5" opacity="0.7" />
 						{/if}
-						<circle cx={sx(p.x)} cy={sy(p.y)} r="4" fill={s.color} stroke="var(--panel)" stroke-width="2" />
+						<circle cx={sx(p.x)} cy={sy(p.y)} r={s.r ?? 4} fill={s.color} stroke={s.ring ?? 'var(--panel)'} stroke-width="2" />
 					{/each}
 				{/if}
 			{/each}

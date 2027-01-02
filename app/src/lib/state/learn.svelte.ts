@@ -4,7 +4,7 @@ import type { Lang } from '../langs';
 import { isTransient, outbox, type ReviewBody } from './outbox.svelte';
 import { notes } from './notes.svelte';
 import type { NoteView } from '../ui/WordMemory.svelte';
-import { api, ApiError, type Definition, type AnswerMode, type AnswerPayload, type Mode, type ReviewResult, type SessionItem, type SessionResponse, type ContrastLesson, type MixedUp, type MixedUpResponse, type PairPlan, type SessionSync, type Stats, type WordNote, type Chunks, type Cloze } from './api';
+import { api, ApiError, type Definition, type AnswerMode, type AnswerPayload, type Mode, type ReviewPreview, type ReviewResult, type SessionItem, type SessionResponse, type ContrastLesson, type MixedUp, type MixedUpResponse, type PairPlan, type SessionSync, type Stats, type WordNote, type Chunks, type Cloze } from './api';
 
 // ---------------------------------------------------------------------------
 // Sesja nauki: dwa poziomy planowania.
@@ -778,7 +778,8 @@ class LearnState {
 		this.afterChange();
 	}
 
-	async answer(entry: Entry, p: AnswerPayload): Promise<ReviewResult> {
+	// Co odpowiedź znaczy dla karty i co wyślemy. Bez zmian stanu: używa tego zapis i podgląd skutku.
+	private plan(entry: Entry, p: AnswerPayload) {
 		const attempts = entry.attempts + 1;
 		const streak = p.correct ? entry.streak + 1 : 0;
 		const errors = entry.errors + (p.correct ? 0 : 1);
@@ -803,7 +804,7 @@ class LearnState {
 		const rawGapMs = entry.shownAt === null ? undefined : Date.now() - entry.shownAt;
 		const gapMs = rawGapMs !== undefined && rawGapMs >= 0 && rawGapMs <= MAX_GAP_MS ? rawGapMs : undefined;
 
-		const res = await this.reviewOrDrop(entry, {
+		const body: ReviewBody = {
 				definitionId: entry.item.definition.id,
 				mode: entry.mode,
 				correct: p.correct,
@@ -829,7 +830,18 @@ class LearnState {
 				gapMs,
 				variant: VARIANT,
 				probe: entry.isProbe || undefined
-		});
+		};
+		return { attempts, streak, errors, graduates, commit, knownOnProbe, body };
+	}
+
+	// Skutek odpowiedzi z ekranu dla pamięci i terminu; nic nie zapisuje
+	preview(entry: Entry, p: AnswerPayload): Promise<ReviewPreview> {
+		return api<ReviewPreview>('/v2/review/preview', { method: 'POST', body: this.plan(entry, p).body, timeoutMs: 15_000 });
+	}
+
+	async answer(entry: Entry, p: AnswerPayload): Promise<ReviewResult> {
+		const { attempts, streak, errors, graduates, commit, knownOnProbe, body } = this.plan(entry, p);
+		const res = await this.reviewOrDrop(entry, body);
 		if (!res) return { score: null, rating: 0, committed: false, card: null };
 		void notes.flush(ownerId());
 		if (res.contrast) void this.prepareLesson(res.contrast);

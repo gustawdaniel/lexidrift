@@ -1014,18 +1014,8 @@ function reviewResult(score: number | null, rating: number, committed: boolean, 
     };
 }
 
-async function saveReview(uid: ObjectId, body: z.infer<typeof reviewBody>) {
-    const database = await db();
-    if (body.clientEventId) {
-        const done = await database.collection('srs_reviews').findOne({userId: uid, clientEventId: body.clientEventId});
-        if (done) {
-            const card = await database.collection<CardDoc>('srs_cards').findOne({userId: uid, definitionId: done.definitionId});
-            return reviewResult(done.score, done.rating ?? Rating.Good, done.committed, card);
-        }
-    }
-    const definition = await database.collection<DefinitionDoc>('definitions').findOne({_id: new ObjectId(body.definitionId)});
-    if (!definition) throw Object.assign(new Error('Definition not found'), {statusCode: 404});
-
+// Co odpowiedź zmieni w karcie: ocena, nowa pamięć i termin. Niczego nie zapisuje, więc liczy z tego i zapis, i podgląd przed "Next".
+async function planReview(database: Db, uid: ObjectId, body: z.infer<typeof reviewBody>, definition: DefinitionDoc) {
     const answerLength = (body.expected ?? body.answer ?? definition.word).length;
     const medians = await medianLatencies(database, uid);
     const medianLatency = medians[`${definition.lang}:${body.mode}`] ?? medians[body.mode] ?? DEFAULT_MEDIAN_LATENCY;
@@ -1038,7 +1028,6 @@ async function saveReview(uid: ObjectId, body: z.infer<typeof reviewBody>) {
     const definitionOid = definition._id;
     const existing = await cards.findOne({userId: uid, definitionId: definitionOid});
     const now = reviewTime(body, existing?.last_review);
-    let card: CardDoc | null = existing;
     const user = await loadUser(database, uid);
     const dual = user.memoryModel === dualVersion;
     const {activeGoalByLang} = settingsOf(user);
@@ -1054,11 +1043,12 @@ async function saveReview(uid: ObjectId, body: z.infer<typeof reviewBody>) {
         if (!memory.active && !memory.passive) memory = {passive: toFsrsCard(existing, now), active: toFsrsCard(existing, now)};
     }
     const forecast = dual ? {model: dualVersion, passive: probability(memory.passive, now), active: probability(memory.active, now)} : undefined;
+    let doc: Omit<CardDoc, 'createdAt'> | null = null;
     if (body.commit && body.event === 'answer') {
         // Jeden termin na słowo, wyznaczony przez faktycznie ćwiczoną kompetencję.
         const updated = dual ? step(memory, body.mode, rating, now, goal, fitted) : undefined;
         const next = updated ? updated[productive(body.mode) ? 'active' : 'passive']! : review(existing, rating, now, goal);
-        const doc: Omit<CardDoc, 'createdAt'> = {
+        doc = {
             ...(updated ? {dual: updated} : {}),
             userId: uid, definitionId: definitionOid, lang: definition.lang, word: definition.word, rank: definition.rank,
             due: next.due, stability: next.stability, difficulty: next.difficulty, scheduled_days: next.scheduled_days,
@@ -1067,6 +1057,47 @@ async function saveReview(uid: ObjectId, body: z.infer<typeof reviewBody>) {
             lapses: dual ? (existing?.lapses ?? 0) + Number(!!existing && rating === Rating.Again) : next.lapses,
             state: next.state, last_review: next.last_review, updatedAt: now,
         };
+    }
+    return {answerLength, medianLatency, score, rating, existing, now, dual, memory, forecast, doc};
+}
+
+type Levels = Partial<Record<'passive' | 'active' | 'shared', [number, number]>>; // [stabilność w dniach, trudność 1-10]
+function levelsOf(card: Pick<CardDoc, 'stability' | 'difficulty'> | null, pair: Pair | null): Levels {
+    if (!pair) return card ? {shared: [card.stability, card.difficulty]} : {};
+    return Object.fromEntries((['passive', 'active'] as const).flatMap((k) => pair[k] ? [[k, [pair[k]!.stability, pair[k]!.difficulty]]] : []));
+}
+
+// Skutek odpowiedzi widoczny na karcie, zanim uczeń kliknie "Next". Termin ma losowy rozrzut FSRS, więc po zapisie może się różnić o dzień lub kilka.
+async function postReviewPreview(req: FastifyRequest) {
+    const body = reviewBody.parse(req.body);
+    const database = await db();
+    const definition = await database.collection<DefinitionDoc>('definitions').findOne({_id: new ObjectId(body.definitionId)});
+    if (!definition) throw Object.assign(new Error('Definition not found'), {statusCode: 404});
+    const {score, rating, existing, now, dual, memory, doc} = await planReview(database, userId(req), body, definition);
+    return {
+        committed: doc !== null, score, rating, at: now.toISOString(), skill: productive(body.mode) ? 'active' : 'passive',
+        before: {due: existing?.due.toISOString() ?? null, memory: levelsOf(existing, dual ? memory : null)},
+        after: doc ? {due: doc.due.toISOString(), memory: levelsOf(doc, dual ? doc.dual ?? {} : null)} : null,
+    };
+}
+
+async function saveReview(uid: ObjectId, body: z.infer<typeof reviewBody>) {
+    const database = await db();
+    if (body.clientEventId) {
+        const done = await database.collection('srs_reviews').findOne({userId: uid, clientEventId: body.clientEventId});
+        if (done) {
+            const card = await database.collection<CardDoc>('srs_cards').findOne({userId: uid, definitionId: done.definitionId});
+            return reviewResult(done.score, done.rating ?? Rating.Good, done.committed, card);
+        }
+    }
+    const definition = await database.collection<DefinitionDoc>('definitions').findOne({_id: new ObjectId(body.definitionId)});
+    if (!definition) throw Object.assign(new Error('Definition not found'), {statusCode: 404});
+
+    const {answerLength, medianLatency, score, rating, existing, now, dual, memory, forecast, doc} = await planReview(database, uid, body, definition);
+    const cards = database.collection<CardDoc>('srs_cards');
+    const definitionOid = definition._id;
+    let card: CardDoc | null = existing;
+    if (doc) {
         await cards.updateOne({userId: uid, definitionId: definitionOid}, {$set: doc, $setOnInsert: {createdAt: now}}, {upsert: true});
         card = {...doc, createdAt: existing?.createdAt ?? now};
         // oznacz słowo z kolejki (np. z Readest) jako rozpoczęte
@@ -2504,6 +2535,7 @@ export function registerV2(server: FastifyInstance) {
     server.get('/v2/words/:definitionId/related', PROTECTED, wrap(getRelated));
     server.get('/v2/words/:definitionId/memory', PROTECTED, wrap(getWordMemory));
     server.post('/v2/review', PROTECTED, wrap(postReview));
+    server.post('/v2/review/preview', PROTECTED, wrap(postReviewPreview));
     server.post('/v2/exercise/cloze', PROTECTED, wrap(postCloze));
     server.post('/v2/exercise/chunks', PROTECTED, wrap(postChunks));
     server.get('/v2/writing/task', PROTECTED, wrap(getWritingTask));

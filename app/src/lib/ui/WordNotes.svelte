@@ -1,13 +1,14 @@
 <script lang="ts">
 	import { untrack } from 'svelte';
-	import { api, errorMessage, type WordMistakes } from '../state/api';
+	import { api, errorMessage, type AnswerPayload, type WordMistakes } from '../state/api';
 	import { learn, type Entry } from '../state/learn.svelte';
 	import WordMemory from './WordMemory.svelte';
 	import RelatedWords from './RelatedWords.svelte';
 	import WordProgress from './WordProgress.svelte';
 
 	// Notatka i wcześniejsze pomyłki pod kartą, tylko po odpowiedzi. Po błędzie pomyłki ładują się same, inaczej na życzenie.
-	let { entry, wrong = false }: { entry: Entry; wrong?: boolean } = $props();
+	// answer = odpowiedź z ekranu, jeszcze niezapisana: wykres pokazuje, co zmieni
+	let { entry, wrong = false, answer }: { entry: Entry; wrong?: boolean; answer?: () => AnswerPayload } = $props();
 	// Niezapisany szkic zapisuje się przy zamykaniu karty, a wtedy `entry` ze strony wskazuje już następne słowo
 	const own = untrack(() => entry);
 	const id = own.item.definition.id;
@@ -45,4 +46,4 @@
 	onshowmistakes={() => void loadMistakes()}
 />
 <RelatedWords {id} lang={own.item.lang} />
-<WordProgress {id} lang={own.item.lang} rank={own.item.definition.rank} />
+<WordProgress {id} lang={own.item.lang} rank={own.item.definition.rank} learning={own.isNew} preview={answer && (() => learn.preview(own, answer()))} />

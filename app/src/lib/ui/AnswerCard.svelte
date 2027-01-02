@@ -378,31 +378,35 @@
 		}
 	});
 
+	function payload(correct: boolean): AnswerPayload {
+		const snap = timing ?? timer.freeze();
+		return {
+			correct,
+			hintLevel,
+			answer,
+			expected,
+			prompt: promptText.slice(0, 500),
+			shownTranslation: shownTranslation()?.slice(0, 500),
+			sentenceSource,
+			judgement: verdict?.grammatical !== undefined && verdict.sameMeaning !== undefined && verdict.targetHit !== undefined
+				? { grammatical: verdict.grammatical, sameMeaning: verdict.sameMeaning, targetHit: verdict.targetHit }
+				: undefined,
+			timeTakenMs: snap.timeTakenMs,
+			shownAt: snap.shownAt,
+			answeredAt: snap.answeredAt,
+			wallTimeMs: snap.wallTimeMs,
+			pausedMs: snap.pausedMs,
+			pauseCount: snap.pauseCount
+		};
+	}
+
 	async function submit(correct: boolean) {
 		if (sending) return;
 		sending = true;
 		sendError = null;
 		try {
 			stopSpeaking();
-			const snap = timing ?? timer.freeze();
-			await onanswer({
-				correct,
-				hintLevel,
-				answer,
-				expected,
-				prompt: promptText.slice(0, 500),
-				shownTranslation: shownTranslation()?.slice(0, 500),
-				sentenceSource,
-				judgement: verdict?.grammatical !== undefined && verdict.sameMeaning !== undefined && verdict.targetHit !== undefined
-					? { grammatical: verdict.grammatical, sameMeaning: verdict.sameMeaning, targetHit: verdict.targetHit }
-					: undefined,
-				timeTakenMs: snap.timeTakenMs,
-				shownAt: snap.shownAt,
-				answeredAt: snap.answeredAt,
-				wallTimeMs: snap.wallTimeMs,
-				pausedMs: snap.pausedMs,
-				pauseCount: snap.pauseCount
-			});
+			await onanswer(payload(correct));
 		} catch (e) {
 			sendError = errorMessage(e);
 			// 400/5xx przy zapisie odpowiedzi to błąd kontraktu lub serwera — zgłaszamy do Bugsinka (bez błędów sieci/offline)
@@ -736,7 +740,7 @@
 			{/if}
 			{#if origin}<p class="text-[13px] text-faint">{origin}</p>{/if}
 		</div>
-		{#if entry}<WordNotes {entry} wrong={!verdict.correct} />{/if}
+		{#if entry}<WordNotes {entry} wrong={!verdict.correct} answer={() => payload(verdict!.correct)} />{/if}
 		{#if sendError}<p class="notice-bad">Could not save the answer: {sendError}</p>{/if}
 		<div class="actions-bar">
 			{#if !verdict.correct}

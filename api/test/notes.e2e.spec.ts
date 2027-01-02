@@ -145,8 +145,37 @@ describe('memory of a word over time', () => {
             row(me.id, 6, {committed: false}), row(me.id, 7, {event: 'invalid', correct: null}), row(other.id, 8),
         ]);
         expect((await call(me, 'GET', path('libro', 'memory'))).json()).toEqual({
-            points: [{at: '2026-12-03T00:00:00.000Z', ok: true, days: 3}, {at: '2026-12-05T00:00:00.000Z', ok: false, days: 5}, {at: '2026-12-09T00:00:00.000Z', ok: true, days: 9}],
+            points: [[3, true], [5, false], [9, true]].map(([day, ok]) => ({at: `2026-12-0${day}T00:00:00.000Z`, ok, days: day, skill: 'active', memory: {shared: [day, null]}})),
             answers: 4, correct: 3,
         });
+    });
+
+    it('the preview shows what the save will do and saves nothing; understanding and using stay apart', async () => {
+        await db.collection('users').updateOne({_id: me.id}, {$set: {memoryModel: 'dual-v1'}});
+        const id = defs.get('libro')!;
+        const answer = (mode: string, correct: boolean, commit = true) => ({definitionId: id.toHexString(), mode, correct, answer: 'x', expected: 'libro', timeTakenMs: 3000, commit});
+        expect((await call(me, 'POST', '/v2/review', answer('produce', true))).statusCode).toBe(200);
+        await db.collection('srs_cards').updateOne({userId: me.id, definitionId: id}, {$set: {due: new Date()}});
+        const state = async () => JSON.stringify([await db.collection('srs_cards').find({userId: me.id}).toArray(), await db.collection('srs_reviews').countDocuments({})]);
+        const untouched = await state();
+        const preview = (await call(me, 'POST', '/v2/review/preview', answer('recognize', false))).json();
+        expect(await state()).toBe(untouched);
+        expect(preview).toMatchObject({committed: true, rating: 1, skill: 'passive'});
+        expect(preview.before.memory.active).toHaveLength(2);
+
+        await call(me, 'POST', '/v2/review', answer('recognize', false));
+        const card = (await db.collection('srs_cards').findOne({userId: me.id, definitionId: id}))!;
+        for (const skill of ['passive', 'active']) {
+            expect(preview.after.memory[skill][0]).toBeCloseTo(card.dual[skill].stability, 2);
+            expect(preview.after.memory[skill][1]).toBeCloseTo(card.dual[skill].difficulty, 2);
+        }
+        expect(Math.abs(Date.parse(preview.after.due) - card.due.getTime())).toBeLessThan(86_400_000);
+        const last = (await call(me, 'GET', path('libro', 'memory'))).json().points.at(-1);
+        expect(last).toMatchObject({ok: false, skill: 'passive'});
+        expect(last.memory.passive[0]).toBeCloseTo(card.dual.passive.stability, 2);
+        expect(last.memory.active[0]).toBeCloseTo(card.dual.active.stability, 2);
+
+        const practice = (await call(me, 'POST', '/v2/review/preview', answer('recognize', true, false))).json();
+        expect(practice).toMatchObject({committed: false, after: null});
     });
 });

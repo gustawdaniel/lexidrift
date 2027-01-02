@@ -291,8 +291,21 @@ export interface RelatedWords {
 	opposite: { word: string; meaning: string; rank?: number; learning: boolean }[];
 }
 
+// [stabilność w dniach, trudność 1–10]; shared = konta z jedną pamięcią na słowo
+export type MemoryLevels = Partial<Record<'passive' | 'active' | 'shared', [number, number | null]>>;
+// Co zmieni odpowiedź z ekranu, zanim się zapisze; after = null: nie zmienia harmonogramu
+export interface ReviewPreview {
+	committed: boolean;
+	rating: number;
+	at: string;
+	skill: 'passive' | 'active';
+	before: { due: string | null; memory: MemoryLevels };
+	after: { due: string; memory: MemoryLevels } | null;
+}
+
 export interface WordMemoryHistory {
-	points: { at: string; ok: boolean; days: number }[]; // po każdej zaplanowanej powtórce, od najstarszej
+	// po każdej zaplanowanej powtórce, od najstarszej; skill = co sprawdzało pytanie
+	points: { at: string; ok: boolean; days: number; skill?: 'passive' | 'active'; memory?: MemoryLevels }[];
 	answers: number;
 	correct: number;
 }

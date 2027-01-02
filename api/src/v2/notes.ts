@@ -1,5 +1,6 @@
 // Pamięć słowa na karcie: własna notatka użytkownika (word_notes) i jego wcześniejsze złe odpowiedzi (srs_reviews).
 // Notatka to zwykły tekst — aplikacja nigdy nie wstawia jej jako HTML.
+import {dualVersion, productive, replayStep, type Observation, type Pair} from './dual';
 import {type Db, MongoServerError, ObjectId} from 'mongodb';
 import {z} from 'zod';
 
@@ -96,14 +97,38 @@ export async function wrongAnswers(db: Db, userId: ObjectId, definitionId: Objec
     return {mistakes: rows.map((r) => ({answer: r.answer, expected: r.expected ?? null, mode: r.mode, at: r.reviewedAt.toISOString()})), total};
 }
 
-// Jak słowo trzymało się w pamięci: stabilność FSRS (po ilu dniach szansa przypomnienia spada do 90%) po każdej zapisanej powtórce, od najstarszej
+type Level = [number, number | null]; // [stabilność w dniach, trudność 1-10]
+interface MemoryRow extends Observation {
+    correct: boolean | null; stabilityAfter: number | null; difficultyAfter?: number | null;
+    skillChanges?: Partial<Record<'passive' | 'active', (number | null)[]>>; // [S przed, S po, D przed, D po]
+}
+
+// Jak słowo trzymało się w pamięci po każdej zapisanej powtórce, od najstarszej. Stabilność: po ilu dniach szansa przypomnienia
+// spada do 90%. W modelu podwójnym rozumienie i użycie to osobne pamięci: jedna linia mieszałaby je zależnie od rodzaju pytania.
 export async function memoryHistory(db: Db, userId: ObjectId, definitionId: ObjectId, limit = 300) {
     const answered = {userId, definitionId, event: 'answer', correct: {$in: [true, false]}};
-    const reviews = db.collection<{correct: boolean; stabilityAfter: number; reviewedAt: Date}>('srs_reviews');
-    const [rows, answers, correct] = await Promise.all([
-        reviews.find({...answered, committed: true, stabilityAfter: {$gt: 0}}, {projection: {correct: 1, stabilityAfter: 1, reviewedAt: 1}}).sort({reviewedAt: -1, _id: -1}).limit(limit).toArray(),
-        reviews.countDocuments(answered),
-        reviews.countDocuments({...answered, correct: true}),
+    const reviews = db.collection<MemoryRow>('srs_reviews');
+    const [user, rows, answers, correct] = await Promise.all([
+        db.collection('users').findOne({_id: userId}, {projection: {memoryModel: 1}}),
+        reviews.find({userId, definitionId, event: {$in: ['answer', null]}, committed: true} as object, {projection: {correct: 1, stabilityAfter: 1, difficultyAfter: 1, skillChanges: 1, reviewedAt: 1, mode: 1, rating: 1, committed: 1}})
+            .sort({reviewedAt: 1, _id: 1}).toArray(),
+        reviews.countDocuments(answered as object),
+        reviews.countDocuments({...answered, correct: true} as object),
     ]);
-    return {points: rows.reverse().map((r) => ({at: r.reviewedAt.toISOString(), ok: r.correct, days: r.stabilityAfter})), answers, correct};
+    const dual = user?.memoryModel === dualVersion;
+    let pair: Pair = {};
+    const points = rows.flatMap((r) => {
+        pair = replayStep(pair, r);
+        // zapisany wynik ma pierwszeństwo przed odtworzonym (historia mogła być poprawiana)
+        for (const k of ['passive', 'active'] as const) {
+            const [, stability, , difficulty] = r.skillChanges?.[k] ?? [];
+            if (pair[k] && stability && difficulty) pair = {...pair, [k]: {...pair[k], stability, difficulty}};
+        }
+        if (typeof r.correct !== 'boolean' || !r.stabilityAfter) return [];
+        const memory: Partial<Record<'passive' | 'active' | 'shared', Level>> = dual
+            ? Object.fromEntries((['passive', 'active'] as const).flatMap((k) => pair[k] ? [[k, [pair[k]!.stability, pair[k]!.difficulty]]] : []))
+            : {shared: [r.stabilityAfter, r.difficultyAfter ?? null]};
+        return [{at: r.reviewedAt.toISOString(), ok: r.correct, days: r.stabilityAfter, skill: productive(r.mode) ? 'active' : 'passive', memory}];
+    });
+    return {points: points.slice(-limit), answers, correct};
 }
