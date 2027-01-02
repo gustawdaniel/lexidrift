@@ -1,4 +1,12 @@
 <script lang="ts">
+	import { page } from '$app/state';
+	const focused = $derived(page.url.searchParams.get('topic') === 'su-sus');
+	const possessives = [
+		['Her books', 'María lee ___ libros.', 'sus', 'su', 'Libros is plural. One owner can have several books.'],
+		['Their house', 'Ana y Luis venden ___ casa.', 'su', 'sus', 'Casa is singular even though two people own it.'],
+		['Your keys (formal)', 'Señora, aquí están ___ llaves.', 'sus', 'su', 'Llaves is plural. The same form works for his, her, their and formal your.'],
+		['His sister', 'Pedro llama a ___ hermana.', 'su', 'sus', 'Hermana is singular. Gender does not change su.']
+	];
 	const headings = ['Subject · kto?', 'Direct · kogo? co?', 'Indirect · komu?', 'With · z kim?', 'Possessive', 'Reflexive'];
 	const tables = {
 		English: [
@@ -7,9 +15,9 @@
 			'you|you|you|with you|your|yourselves', 'they|them|them|with them|their|themselves'
 		],
 		Spanish: [
-			'yo|me|me|conmigo|mi|me', 'tú|te|te|contigo|tu|te', 'él|lo|le|con él|su|se', 'ella|la|le|con ella|su|se',
-			'usted|lo/la|le|con usted|su|se', 'nosotros/as|nos|nos|con nosotros/as|nuestro|nos',
-			'vosotros/as|os|os|con vosotros/as|vuestro|os', 'ellos/as|los/las|les|con ellos/as|su|se', 'ustedes|los/las|les|con ustedes|su|se'
+			'yo|me|me|conmigo|mi/mis|me', 'tú|te|te|contigo|tu/tus|te', 'él|lo|le|con él|su/sus|se', 'ella|la|le|con ella|su/sus|se',
+			'usted|lo/la|le|con usted|su/sus|se', 'nosotros/as|nos|nos|con nosotros/as|nuestro/a/os/as|nos',
+			'vosotros/as|os|os|con vosotros/as|vuestro/a/os/as|os', 'ellos/as|los/las|les|con ellos/as|su/sus|se', 'ustedes|los/las|les|con ustedes|su/sus|se'
 		],
 		German: [
 			'ich|mich|mir|mit mir|mein|mich', 'du|dich|dir|mit dir|dein|dich', 'er|ihn|ihm|mit ihm|sein|sich',
@@ -33,7 +41,7 @@
 		['ankommen', 'Ich komme an.', 'Komm gut an!', 'arrive'],
 		['anmachen', 'Ich mache das Licht an.', 'Mach das Licht an!', 'switch on']
 	];
-	const questions = [
+	const general = [
 		['I see my brother', 'Ich sehe ___ Bruder.', 'meinen', 'meinem', 'Sehen takes an accusative object. Bruder is masculine, so mein takes -en.'],
 		['With my brother', 'Mit ___ Bruder.', 'meinem', 'meinen', 'Mit takes dative. Masculine and neuter use -em.'],
 		['With my sister', 'Mit ___ Schwester.', 'meiner', 'meine', 'Schwester is feminine. Mit takes dative, so use meiner.'],
@@ -51,16 +59,32 @@
 		['Reassure a friend', 'Das wird ___ klappen.', 'schon', 'nie', 'Schon conveys confidence here. Without it, you simply predict success.'],
 		['Complete anrufen (to call)', 'Ich rufe dich ___.', 'an', 'mit', 'Rufe and an belong together. Mich or dich is the accusative object. Compare an der Tür, where an is a preposition.']
 	];
+	const questions = $derived(focused ? possessives : general);
 	let index = $state(0);
 	let answer = $state('');
-	const q = $derived(questions[index]);
+	$effect(() => {
+		void focused;
+		index = 0;
+		answer = '';
+	});
+	const q = $derived(questions[index % questions.length]);
 	const options = $derived([q[2],q[3]].sort());
 </script>
 
 <svelte:head><title>Grammar practice · LexiDrift</title></svelte:head>
 <main class="mx-auto max-w-3xl space-y-5 px-4 py-6">
 	<a href="/words" class="text-sm text-accent-ink">← Words</a>
-	<h1 class="text-2xl font-semibold">Grammar in context</h1>
+	<h1 class="text-2xl font-semibold">{focused ? 'Spanish · su or sus?' : 'Grammar in context'}</h1>
+	{#if focused}
+		<p>Choose by the number of the noun that follows. The number of owners and the gender of the noun do not change the form.</p>
+		<div class="grid gap-3 sm:grid-cols-2">
+			<div class="card p-4"><strong>su · one</strong><p>su libro · su casa</p></div>
+			<div class="card p-4"><strong>sus · more than one</strong><p>sus libros · sus casas</p></div>
+		</div>
+		<p>Both can mean his, her, its, their or your (usted / ustedes). For example, <b>sus libros</b> can mean her books or their books. Use <b>los libros de ella</b> to make the owner explicit.</p>
+	{:else}
+		<a class="text-accent-ink" href="/grammar?topic=su-sus">Spanish possessives · Practice su vs. sus →</a>
+	{/if}
 	<section class="space-y-4 rounded-2xl border border-line bg-panel p-5">
 		<p class="text-sm text-muted">{index + 1} / {questions.length} · {q[0]}</p>
 		<p class="text-xl font-semibold">{q[1]}</p>
@@ -74,6 +98,9 @@
 			<button class="btn-primary" onclick={() => { index = (index + 1) % questions.length; answer = ''; }}>{index === questions.length - 1 ? 'Start again' : 'Next'}</button>
 		{/if}
 	</section>
+	{#if focused}
+		<a class="text-accent-ink" href="/grammar">All grammar topics →</a>
+	{:else}
 	<h2 class="text-xl font-semibold">Pronouns by role</h2>
 	<p>Personal, possessive and reflexive describe types of words. Case describes their form in a sentence. Compare German <b>mit mir</b> (dative) and Polish <b>ze mną</b> (instrumental). The questions below are cues. Each language chooses its own case.</p>
 	<p class="text-sm text-muted">Possessives show a base form before a noun. Endings can change with the noun. Reflexives show the direct object form, as in ich wasche mich. Compare ich wasche mir die Hände.</p>
@@ -106,4 +133,5 @@
 	{#each verbs as [verb, statement, command, meaning]}
 		<div class="rounded-xl bg-sunken p-3"><strong>{verb}</strong> · {meaning}<p>{statement} → {command}</p></div>
 	{/each}
+	{/if}
 </main>

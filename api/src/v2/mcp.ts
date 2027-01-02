@@ -1,3 +1,4 @@
+import {challenge, resource, scope} from './oauth';
 // Serwer MCP (Model Context Protocol — Streamable HTTP, JSON-RPC 2.0) dla LexiDrift: POST /mcp
 // Autoryzacja osobistym tokenem API (`Authorization: Bearer ld_...`, hashowanym SHA-256 w `api_tokens`)
 // lub standardowym JWT użytkownika. Udostępnia narzędzia (tools) i prompty coachingowe (prompts)
@@ -64,7 +65,10 @@ async function authenticateMcp(db: Db, req: FastifyRequest): Promise<ObjectId | 
     if (raw.startsWith('ld_')) {
         await ensureApiTokenIndexes(db);
         const col = db.collection<ApiTokenDoc>('api_tokens');
-        const hit = await col.findOne({tokenHash: hashApiToken(raw)});
+        const hit = await col.findOne({
+            tokenHash: hashApiToken(raw),
+            $or: [{clientId: {$exists: false}}, {resource, scope, accessUntil: {$gt: new Date()}}],
+        });
         if (!hit) return null;
         void col.updateOne({_id: hit._id}, {$set: {lastUsedAt: new Date()}}).catch(() => {});
         return hit.userId;
@@ -303,7 +307,11 @@ async function handleRpc(db: Db, uid: ObjectId, rpc: JsonRpcReq): Promise<Record
         });
     }
     if (method === 'tools/list') {
-        return ok({tools: MCP_TOOLS});
+        return ok({tools: MCP_TOOLS.map(tool => ({
+            ...tool,
+            annotations: {readOnlyHint: tool.name.startsWith('get_'), destructiveHint: false, openWorldHint: false},
+            securitySchemes: [{type: 'oauth2', scopes: [scope]}],
+        }))});
     }
     if (method === 'tools/call') {
         const toolName = String(params.name ?? '');
@@ -339,7 +347,7 @@ export async function mcpPostHandler(req: FastifyRequest, reply: FastifyReply) {
     const db = await getDb();
     const uid = await authenticateMcp(db, req);
     if (!uid) {
-        return reply.code(401).send({
+        return reply.header('WWW-Authenticate', challenge).code(401).send({
             jsonrpc: '2.0',
             id: null,
             error: {code: -32001, message: 'Unauthorized: provide Authorization: Bearer <ld_... token or JWT>'},
@@ -367,6 +375,7 @@ export async function mcpPostHandler(req: FastifyRequest, reply: FastifyReply) {
     return reply.code(200).header('Content-Type', 'application/json').send(res);
 }
 
-export async function mcpGetHandler(_req: FastifyRequest, reply: FastifyReply) {
-    return reply.code(405).header('Allow', 'POST, OPTIONS').send({error: 'Stateless Streamable HTTP MCP server: use POST /mcp'});
+export async function mcpGetHandler(req: FastifyRequest, reply: FastifyReply) {
+    if (!req.headers.authorization) return reply.header('WWW-Authenticate', challenge).code(401).send({error: 'Unauthorized'});
+    return reply.header('WWW-Authenticate', challenge).code(405).header('Allow', 'POST, OPTIONS').send({error: 'Stateless Streamable HTTP MCP server: use POST /mcp'});
 }

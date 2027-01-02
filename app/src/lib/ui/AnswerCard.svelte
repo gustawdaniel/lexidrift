@@ -756,7 +756,9 @@
 				<div class="flex items-center gap-2"><span>{example[definition.lang]}</span><Speak lang={definition.lang} text={example[definition.lang]} label="Play example" /></div>
 				{#if bridge}<p class="text-muted">{example[native]}</p>{/if}
 			{/if}
-			<a href="/grammar" target="_blank" rel="noopener" class="text-sm text-accent-ink">Grammar reference ↗</a>
+			{#if definition.lang === 'es' && [definition.word, ...(answerLang === 'es' ? [answer, expected, verdict.correctForm] : [])].some(w => /^(su|sus)$/i.test(w?.trim() ?? ''))}
+				<a href="/grammar?topic=su-sus" target="_blank" rel="noopener" class="text-sm text-accent-ink">Practice su vs. sus ↗</a>
+			{/if}
 			{#if breakdown}
 				<div class="space-y-1 rounded-xl bg-sunken p-3 text-sm">
 					<p><strong>Word by word</strong> · {breakdown.literal}</p>

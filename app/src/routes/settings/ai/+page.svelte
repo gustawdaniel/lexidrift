@@ -26,7 +26,7 @@
 
 	// Osobiste tokeny MCP
 	let tokens = $state<ApiTokenItem[]>([]);
-	let tokenName = $state('Claude / ChatGPT MCP');
+	let tokenName = $state('Desktop MCP');
 	let creatingToken = $state(false);
 	let justCreated = $state<CreatedApiToken | null>(null);
 	let copiedMcp = $state(false);
@@ -36,6 +36,22 @@
 	);
 
 	const mcpEndpoint = `${API_URL.replace(/\/+$/, '')}/mcp`;
+
+	const setup = [
+		['Name', 'LexiDrift'],
+		['Description', 'Practice languages using your own mistakes, vocabulary and review history.'],
+		['MCP server URL', mcpEndpoint],
+		['Default scope', 'lexidrift']
+	];
+	let copiedField = $state('');
+	async function copyField(label: string, value: string) {
+		try {
+			await navigator.clipboard.writeText(value);
+			copiedField = label;
+		} catch {
+			copiedField = '';
+		}
+	}
 
 	const mcpConfigSnippet = $derived(
 		JSON.stringify(
@@ -236,12 +252,26 @@
 		{/if}
 	</section>
 
-	<!-- Sekcja 2: Serwer MCP (bezpośrednie podpięcie pod Claude / Cursor / ChatGPT / Antigravity) -->
+	<section class="card space-y-4 p-5 sm:p-7" id="chatgpt">
+		<h2 class="text-lg font-semibold">Connect ChatGPT</h2>
+		<p class="text-sm">Create a custom connector in <a class="text-accent hover:underline" href="https://chatgpt.com/plugins" target="_blank" rel="noreferrer">ChatGPT ↗</a>. Choose <strong>OAuth</strong> and <strong>Dynamic client registration (DCR)</strong>. Leave the client ID and secret empty.</p>
+		<a class="inline-flex items-center gap-3 text-sm text-accent" href="/icon-maskable-512.png" download="lexidrift.png">
+			<img class="size-12 rounded-xl" src="/icon-maskable-512.png" alt="" /> Download icon · PNG · 512 × 512 · 5.3 KB
+		</a>
+		{#each setup as [label, value]}
+			<div class="flex items-center justify-between gap-3">
+				<div class="min-w-0"><p class="text-xs text-muted">{label}</p><p class="select-all break-words">{value}</p></div>
+				<button class="btn shrink-0" aria-label="Copy {label}" onclick={() => copyField(label,value)}>{copiedField === label ? 'Copied' : 'Copy'}</button>
+			</div>
+		{/each}
+		<p class="text-sm text-muted">Sign in and approve access on LexiDrift. ChatGPT can read your learning data, add words and record practice. Revoke access in the list below.</p>
+	</section>
+
 	<section class="card space-y-5 p-5 sm:p-7">
 		<div>
-			<h2 class="text-lg font-semibold">Direct connection (MCP)</h2>
+			<h2 class="text-lg font-semibold">Connections & personal tokens</h2>
 			<p class="mt-0.5 text-sm text-muted">
-				An assistant connected this way sees your mistakes live and can add words to your queue. Create a token, then paste the configuration into Claude Desktop, Cursor or another MCP client.
+				For clients that accept a Bearer header, create a personal token and copy the JSON configuration. ChatGPT uses OAuth above.
 			</p>
 		</div>
 

@@ -24,7 +24,10 @@
 	const isLogin = $derived(page.url.pathname.startsWith('/login'));
 
 	$effect(() => {
-		if (!session.loggedIn && !isLogin) void goto('/login');
+		if (!session.loggedIn && !isLogin) {
+			const request = page.url.pathname === '/connect' && page.url.searchParams.get('request');
+			void goto(request && /^[A-Za-z0-9_-]{43}$/.test(request) ? '/login?connect=' + request : '/login');
+		}
 	});
 
 	$effect(() => {

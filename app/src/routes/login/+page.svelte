@@ -1,9 +1,12 @@
 <script lang="ts">
+	import { page } from '$app/state';
 	import { goto } from '$app/navigation';
 	import { api, errorMessage } from '#lib/state/api.js';
 	import { session } from '#lib/state/session.svelte.js';
 	import ThemeToggle from '#lib/ui/ThemeToggle.svelte';
 
+	const request = $derived(page.url.searchParams.get('connect'));
+	const destination = $derived(request && /^[A-Za-z0-9_-]{43}$/.test(request) ? '/connect?request=' + request : '/');
 	const CLIENT_ID: string =
 		import.meta.env.VITE_GOOGLE_CLIENT_ID ?? '659003851076-p3f3osumj0la8ug98t11kf7ihek003bg.apps.googleusercontent.com';
 
@@ -12,7 +15,7 @@
 	let error = $state('');
 
 	$effect(() => {
-		if (session.loggedIn) void goto('/');
+		if (session.loggedIn) void goto(destination);
 	});
 
 	async function onCredential(response: { credential: string }) {
@@ -21,7 +24,7 @@
 		try {
 			const res = await api<{ token: string }>('/google-verify', { method: 'POST', body: { credential: response.credential }, auth: false });
 			session.login(res.token);
-			await goto('/');
+			await goto(destination);
 		} catch (e) {
 			error = errorMessage(e);
 		} finally {

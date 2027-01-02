@@ -1,3 +1,4 @@
+import {registerOAuth} from './v2/oauth';
 import {FastifyInstance, FastifyPluginOptions} from 'fastify';
 
 import {version} from './controllers/app/version';
@@ -23,6 +24,7 @@ export function router(server: FastifyInstance, _options: FastifyPluginOptions, 
     server.post('/mcp', PUBLIC, mcpPostHandler);
     server.get('/mcp', PUBLIC, mcpGetHandler);
 
+    registerOAuth(server);
     registerV2(server);
     next();
 }
