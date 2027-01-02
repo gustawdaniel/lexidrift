@@ -39,6 +39,7 @@
 	</div>
 {:else}
 	<div class="space-y-6">
+		<a class="btn inline-flex" href="/words/mix-ups/history">Sentence history · choices and timing →</a>
 		{#if learn.lessonError}<p class="notice-bad">{learn.lessonError}</p>{/if}
 		{#if !learn.pairsLoaded}
 			{#if !learn.lessonError}<div class="h-64 animate-pulse rounded-2xl bg-sunken" aria-label="Loading your mix-ups"></div>{/if}

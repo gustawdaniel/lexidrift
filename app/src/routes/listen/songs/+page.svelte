@@ -537,7 +537,7 @@
 						<div class="flex items-center gap-2">
 							<LangBadge lang={active.lang} />
 							<span class="text-xs text-faint">
-								{active.stats.coveragePct}% known · {active.stats.queuedCount} queued · {active.stats.newCount} to review
+								You understand about {active.stats.coveragePct}% of its words · {active.stats.queuedCount} queued · {active.stats.newCount} to review
 							</span>
 						</div>
 						<h2 class="mt-1.5 text-lg font-semibold leading-snug">{active.artist ? `${active.artist} — ${active.title}` : active.title}</h2>
@@ -845,7 +845,7 @@
 					<div class="rounded-2xl border border-line bg-panel p-6 text-center">
 						<p class="font-medium">All words in this song have been reviewed!</p>
 						<p class="mt-1 text-sm text-muted">
-							{active.stats.coveragePct}% known · {active.stats.queuedCount} waiting in your learning queue.
+							You understand about {active.stats.coveragePct}% of its words · {active.stats.queuedCount} waiting in your learning queue.
 						</p>
 						<div class="mt-4 flex justify-center gap-2">
 							<a href="/" class="btn-primary text-sm">Go learn them →</a>
@@ -877,7 +877,7 @@
 							<div class="h-full rounded-full bg-ok" style="width:{song.stats.coveragePct}%"></div>
 						</div>
 						<div class="flex items-center justify-between text-xs text-faint">
-							<span>{song.stats.coveragePct}% known · {song.stats.queuedCount} queued · {song.stats.newCount} new</span>
+							<span>about {song.stats.coveragePct}% understood · {song.stats.queuedCount} queued · {song.stats.newCount} new</span>
 							<button type="button" class="hover:text-bad" onclick={() => removeSong(song.id)}>×</button>
 						</div>
 					</div>

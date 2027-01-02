@@ -1,4 +1,5 @@
 import { dayKey, groupBy, median, pc, type Answer, type Log, type MemoryChange } from './log';
+import { choiceText } from './choices';
 import { minutesOf } from './summary';
 
 export type View = 'schedule' | 'active' | 'passive';
@@ -36,6 +37,7 @@ function pathOf(updates: Answer[], skill: 'active' | 'passive' | null, [s, , d]:
 
 export function daily(log: Log, date: string, languages: string[], view: View = 'schedule') {
 	const selected = new Set(languages);
+	const choices = (log.choices ?? []).filter(c => selected.has(c.lang) && dayKey(Date.parse(c.answeredAt)) === date);
 	const days = groupBy(log.answers.filter(a => selected.has(a.lang)), a => dayKey(a.t));
 	const rows = days.get(date) ?? [];
 	const partial = log.truncated ? dayKey(log.answers[0]?.t) : '';
@@ -84,7 +86,7 @@ export function daily(log: Log, date: string, languages: string[], view: View = 
 			attempts: attempts.length, errors: mistakes(attempts).map(k => labels[k]),
 			modes: [...new Set(attempts.map(a => a.mode))] };
 	});
-	return { date, languages, view, words, count: rows.length, correct: rows.length - errors.length, accuracy: accuracy(rows),
+	return { date, languages, view, words, choices, count: rows.length, correct: rows.length - errors.length, accuracy: accuracy(rows),
 		minutes: minutesOf(rows), prior: previous.length, average: mean(previous.map(d => d.accuracy)),
 		avgCount: mean(previous.map(d => d.count)), trend: previous.slice(-7), breakdown,
 		newWords: words.filter(w => w.status === 'New').length, practice: words.filter(w => w.status === 'Practice').length,
@@ -110,6 +112,7 @@ export function dayText(day: Day) {
 		...(day.replayed ? ['Memory values for this date are recalculated from the answer history.'] : []),
 		...(['stability','difficulty'] as const).map(key => key + ': ' + day[key].map(b =>
 			`${['down','flat','up'][b.sign+1]} ${b.count} (${pc(b.share,1)}), median Δ ${delta(b.median)}`).join(' | ')),
-		...day.words.map(w => `${w.lang} ${w.word} · ${w.status}${w.skill ? ' · ' + w.skill : ''} · S ${number(w.s)} → ${number(w.sa)} (${delta(w.ds)}) · D ${number(w.d)} → ${number(w.da)}${w.inferred ? '*' : ''} (${delta(w.dd)}) · ${w.attempts} attempts · ${w.modes.join(', ')} · ${w.errors.join(', ') || 'OK'}`)
+		...day.words.map(w => `${w.lang} ${w.word} · ${w.status}${w.skill ? ' · ' + w.skill : ''} · S ${number(w.s)} → ${number(w.sa)} (${delta(w.ds)}) · D ${number(w.d)} → ${number(w.da)}${w.inferred ? '*' : ''} (${delta(w.dd)}) · ${w.attempts} attempts · ${w.modes.join(', ')} · ${w.errors.join(', ') || 'OK'}`),
+		...(day.choices.length ? [choiceText(day.choices)] : [])
 	].join('\n');
 }

@@ -1,9 +1,26 @@
 // Surowy log odpowiedzi (/v2/stats/log) + narzędzia statystyczne liczone w przeglądarce.
+import type { TimingSnapshot } from '../timer';
 import type { Lang } from '#lib/langs.js';
 
 export type MemoryChange = [number | null, number | null, number | null, number | null];
 type SkillChanges = Record<'active' | 'passive', MemoryChange>;
+export interface Choice extends TimingSnapshot {
+	runId: string;
+	lang: Lang;
+	words: [string, string];
+	step: number;
+	index: number;
+	total: number;
+	prompt: string;
+	translation: string;
+	ruleText: string;
+	rule: 'initial' | 'hidden' | 'opened' | 'after-error';
+	answer: string | null;
+	expected: string;
+	correct: boolean | null;
+}
 export interface LogResponse {
+	choices?: Choice[];
 	skillChanges?: Record<number, SkillChanges>;
 	skillsSavedFrom?: number | null; // wcześniejsze zmiany obu pamięci są odtworzone z historii
 	generatedAt: string;
@@ -73,6 +90,7 @@ export interface CardRow {
 }
 
 export interface Log {
+	choices?: Choice[];
 	skillsSavedFrom?: number | null;
 	generatedAt: string;
 	truncated: boolean;
@@ -152,7 +170,7 @@ export function decodeLog(res: LogResponse): Log {
 		};
 	});
 	const words = res.words.map(([word, lang, rank]) => ({ word, lang: lang as Lang, rank }));
-	return { generatedAt: res.generatedAt, truncated: res.truncated, answers, cards, modes: res.modes, words, skillsSavedFrom: res.skillsSavedFrom ?? null };
+	return { choices: res.choices ?? [], generatedAt: res.generatedAt, truncated: res.truncated, answers, cards, modes: res.modes, words, skillsSavedFrom: res.skillsSavedFrom ?? null };
 }
 
 // ---------- statystyka ----------

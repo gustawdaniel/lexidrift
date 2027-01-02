@@ -72,6 +72,8 @@ Krzywa używania = krzywa rozumienia przesunięta o lukę ≥ 0. Uczą ją tylko
 Krzywa słownictwa uczy się tylko z szybkich sprawdzeń i mówi o słowach spoza nauki; słowa z nauki liczy ich własna pamięć. Nie dodawaj do krzywej powtórek:
 mierzą naukę w apce, nie wcześniejszą wiedzę. Sesja (dual) dokłada sprawdzenia ponad limit nowych słów (`dailyCheck`, po jednym, do 5 dziennie na język):
 słowo i umiejętność, które najbardziej zmniejszą niewiedzę modelu (`informativeChecks`), a po pierwszym tylko, gdy pytanie dużo wniesie. `GET /v2/stats/known` (`knownWords`) podaje, ile i których słów uczeń rozumie i umie użyć; to źródło mapy słów.
+Procent przy piosence to średnia tych samych szans rozumienia po różnych słowach tekstu (`userSongState`); sama karta w nauce nie liczy się jako znana.
+Wybory w lekcjach mylonych par (`contrast_answers`) to tylko historia: nie zmieniają FSRS ani kolejności powtórek.
 
 ## Plan dnia (`studyPlan.ts`)
 

@@ -9,7 +9,7 @@ import { load, save } from './storage';
 export type ReviewBody = Record<string, unknown> & { definitionId: string };
 interface Pending {
 	owner: string; // konto, z którego padła odpowiedź — cudzych nie wysyłamy
-	body: ReviewBody & { clientEventId: string };
+	body: (ReviewBody | { contrast: Record<string, unknown> }) & { clientEventId: string };
 }
 
 const KEY = 'ld.reviewOutbox';
@@ -30,7 +30,7 @@ class Outbox {
 	}
 
 	definitionIds(owner: string | null): string[] {
-		return this.pending.filter((p) => p.owner === owner).map((p) => p.body.definitionId);
+		return this.pending.flatMap(p => p.owner === owner && 'definitionId' in p.body ? [p.body.definitionId] : []);
 	}
 
 	// Wysyła odpowiedź; null = zapisana lokalnie do wysłania później. Inne błędy (4xx, 500) lecą do wywołującego.
@@ -46,6 +46,12 @@ class Outbox {
 			if (!owner || !isTransient(e)) throw e;
 			return this.add(owner, event);
 		}
+	}
+
+	// Kliknięcie zapisujemy przed żądaniem, także gdy użytkownik od razu zamknie kartę.
+	recordChoice(owner: string, contrast: Record<string, unknown>) {
+		this.add(owner, { contrast, clientEventId: crypto.randomUUID() });
+		void this.flush(owner);
 	}
 
 	private add(owner: string, body: Pending['body']): null {
@@ -82,7 +88,8 @@ class Outbox {
 			if (session.userId !== owner) return false;
 			const { body } = next;
 			try {
-				await post({ ...body, delayed: true });
+				if ('contrast' in body) await api('/v2/exercise/contrast/answer', { method: 'POST', body: body.contrast, timeoutMs: TIMEOUT_MS });
+				else await post({ ...body, delayed: true });
 			} catch (e) {
 				// 401: token wygasł — odpowiedzi czekają na ponowne zalogowanie
 				if (isTransient(e) || (e instanceof ApiError && e.status === 401)) return false;

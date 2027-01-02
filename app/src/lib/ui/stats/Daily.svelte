@@ -18,6 +18,7 @@
 	import Segmented from '../Segmented.svelte';
 	import CopyReview from '../CopyReview.svelte';
 	import Metric from './Metric.svelte';
+	import ChoiceHistory from './ChoiceHistory.svelte';
 
 	let { compact = false }: { compact?: boolean } = $props();
 	const today = dayKey(Date.now());
@@ -105,7 +106,7 @@
 
 <div class="space-y-4">
 	<div class="flow-root">
-		{#if report?.count && !stats.loading && !pending}
+		{#if (report?.count || report?.choices.length) && !stats.loading && !pending}
 			<CopyReview label="Copy daily review for ChatGPT" review={() => report ? dayText(report) : ''} />
 		{/if}
 		{#if compact}
@@ -125,6 +126,8 @@
 		<p class="notice-bad">{stats.error} <button class="btn" onclick={() => stats.load(true)}>Retry</button></p>
 	{:else if stats.loading || !stats.log}
 		<p role="status" class="text-sm text-muted">Loading daily review…</p>
+	{:else if report?.choices.length && !report.count}
+		<ChoiceHistory choices={report.choices} {compact} />
 	{:else if !languages.length || !report?.count}
 		<p class="text-muted">{report?.partial ? 'This date is outside the complete history.' : 'No answers for this date and language selection.'}</p>
 	{:else}
@@ -237,5 +240,6 @@
 				</div>
 			</section>
 		{/if}
+		{#if r.choices.length}<ChoiceHistory choices={r.choices} {compact} />{/if}
 	{/if}
 </div>

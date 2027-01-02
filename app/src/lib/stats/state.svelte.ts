@@ -38,7 +38,7 @@ class StatsState {
 
 	get langs(): Lang[] {
 		if (!this.log) return [];
-		return [...new Set([...this.log.answers.map((a) => a.lang), ...this.log.cards.map((c) => c.lang)])].sort(byVizOrder);
+		return [...new Set([...this.log.answers.map((a) => a.lang), ...this.log.cards.map((c) => c.lang), ...(this.log.choices ?? []).map(c => c.lang)])].sort(byVizOrder);
 	}
 
 	get activeLangs(): Lang[] {

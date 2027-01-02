@@ -301,6 +301,8 @@ export async function statsLog(database: Db, uid: ObjectId) {
         .find({userId: uid, correct: {$in: [true, false]}}, {projection: {userId: 0}})
         .sort({reviewedAt: -1, _id: -1}).limit(LOG_LIMIT).toArray();
     rows.reverse();
+    const choices = await database.collection('contrast_answers').find({userId:uid},
+        {projection:{_id:0,userId:0,exerciseId:0}}).sort({answeredAt:-1}).limit(LOG_LIMIT).toArray();
     const cards = await database.collection<CardDoc>('srs_cards').find({userId: uid}).toArray();
 
     const words: [string, string, number | null][] = []; // [słowo, język, ranga]
@@ -410,7 +412,7 @@ export async function statsLog(database: Db, uid: ObjectId) {
 
     return {
         generatedAt: now.toISOString(),
-        columns: LOG_COLUMNS, modes, words, rows: data, skillChanges, skillsSavedFrom: skills.savedFrom, errorClasses: ERROR_CLASSES, truncated: rows.length >= LOG_LIMIT,
+        columns: LOG_COLUMNS, modes, words, rows: data, choices, skillChanges, skillsSavedFrom: skills.savedFrom, errorClasses: ERROR_CLASSES, truncated: rows.length >= LOG_LIMIT,
         cardColumns: ['w', 'S', 'D', 'state', 'due', 'reps', 'lapses', 'R', 'created'],
         cards: cardRows,
     };

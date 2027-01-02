@@ -509,7 +509,7 @@ describe('mixed-up pairs', () => {
             payload: {definitionId: defs.get(word)!.toHexString(), mode: 'cloze', correct: false, commit: false, answer, expected: word}})).json();
         const pairs = async () => (await app.inject({method: 'GET', url: '/v2/contrasts', headers: auth})).json().pairs;
         const post = (path: string, payload: object) => app.inject({method: 'POST', url: `/v2/exercise/contrast${path}`, headers: auth, payload});
-        return {id, wrong, pairs, post};
+        return {id, auth, wrong, pairs, post};
     }
 
     it('the second mistake between the same two words, in either direction, asks for a lesson; typos never do', async () => {
@@ -580,7 +580,7 @@ describe('mixed-up pairs', () => {
     });
 
     it('the lesson keeps only sentences where the other word is impossible, and is generated once', async () => {
-        const {wrong, post} = await setup();
+        const {auth, wrong, post} = await setup();
         await wrong('perro');
         await wrong('perro');
         const sentences = [['Mi casa es azul.', 'casa'], ['El perro come.', 'perro'], ['La casa es vieja.', 'casa'], ['Veo un perro.', 'perro'], ['Me gusta mi casa.', 'casa']];
@@ -602,6 +602,21 @@ describe('mixed-up pairs', () => {
         try {
             const lesson = (await post('', {lang: LANG, words: ['casa', 'perro']})).json();
             expect(lesson.items.map((i: {answer: string}) => i.answer).sort()).toEqual(['casa', 'casa', 'perro', 'perro']); // kolejność jest losowa
+            const index = lesson.items.findIndex((i: {answer: string}) => i.answer === 'casa');
+            const choice = {exerciseId:lesson.exerciseId, runId:crypto.randomUUID(), words:lesson.words, index, step:0, picked:1,
+                rule:'initial', shownAt:'2027-01-02T09:00:00Z', answeredAt:'2027-01-02T09:00:05Z',
+                timeTakenMs:3500, wallTimeMs:5000, pausedMs:1500, pauseCount:1};
+            expect((await post('/answer',choice)).statusCode).toBe(200);
+            expect((await post('/answer',{...choice,picked:0})).statusCode).toBe(200);
+            expect((await post('/answer',{...choice,index:(index + 1) % 4,wallTimeMs:1})).statusCode).toBe(400);
+            const saved = await db.collection('contrast_answers').find({runId:choice.runId}).toArray();
+            expect(saved).toHaveLength(1);
+            expect(saved[0]).toMatchObject({answer:'perro',expected:'casa',correct:false,timeTakenMs:3500,prompt:lesson.items[index].gapped});
+            const other = await seedUser(db,{email:'other@example.com'});
+            const app = await testApp();
+            const history = async (headers:typeof other.auth) => (await app.inject({url:'/v2/stats/log',headers})).json().choices;
+            expect(await history(other.auth)).toEqual([]);
+            expect(await history(auth)).toHaveLength(1);
             expect(JSON.stringify(lesson.items)).not.toContain('gusta');
             await post('', {lang: LANG, words: ['perro', 'casa']});
             expect(generated).toBe(1);
@@ -1376,7 +1391,7 @@ describe('stats log', () => {
 
     it('serves cached songs, supports queueing/marking known words, and feeds song lines into /v2/session', async () => {
         const app = await testApp();
-        const {auth} = await seedUser(db, {newPerDay: 2});
+        const {id, auth} = await seedUser(db, {newPerDay: 2});
         const now = new Date();
         await db.collection('songs').insertOne({
             youtubeId: 'iax855jAlak',
@@ -1405,7 +1420,11 @@ describe('stats log', () => {
         });
         expect(addRes.statusCode).toBe(200);
         const songId = addRes.json().id;
-        expect(addRes.json().stats).toEqual({totalVocab: 2, knownCount: 0, queuedCount: 0, newCount: 2, coveragePct: 0});
+        // procent mówi, ile słów piosenki pewnie rozumiesz: częste słowa mają szansę z krzywej, zanim trafią do nauki
+        const first = addRes.json();
+        expect(first.stats).toMatchObject({totalVocab: 2, knownCount: 0, queuedCount: 0, newCount: 2});
+        expect(first.stats.coveragePct).toBe(Math.round((first.vocab[0].pKnow + first.vocab[1].pKnow) * 50));
+        expect(first.vocab[0].pKnow).toBeGreaterThan(0);
 
         // backup w języku ojczystym użytkownika (tu en == nativeLang, więc zwraca od razu bez AI)
         const backupRes = await app.inject({method: 'GET', url: `/v2/songs/${songId}/backup`, headers: auth});
@@ -1417,11 +1436,20 @@ describe('stats log', () => {
         expect(qWord.statusCode).toBe(200);
         const kWord = await app.inject({method: 'POST', url: `/v2/songs/${songId}/word`, headers: auth, payload: {word: 'agua', action: 'know'}});
         expect(kWord.statusCode).toBe(200);
-        expect(kWord.json().stats).toEqual({totalVocab: 2, knownCount: 1, queuedCount: 1, newCount: 0, coveragePct: 50});
+        expect(kWord.json().stats).toMatchObject({totalVocab: 2, knownCount: 1, queuedCount: 1, newCount: 0});
+        expect(kWord.json().vocab.find((v: {word: string}) => v.word === 'agua').pKnow).toBe(1);
+        // sama karta w nauce nie znaczy, że słowo jest znane: liczy się jego pamięć
+        const perro = await db.collection('definitions').findOne({word: 'perro'});
+        const card = {userId: id, definitionId: perro!._id, lang: LANG, word: 'perro', rank: 5, difficulty: 5, due: now, scheduled_days: 1, learning_steps: 0, reps: 3, lapses: 2, state: 2, createdAt: now, updatedAt: now};
+        await db.collection('srs_cards').insertOne({...card, stability: 0.1, last_review: new Date(+now - 30 * 86_400_000)});
+        const weak = (await app.inject({method: 'GET', url: `/v2/songs/${songId}`, headers: auth})).json();
+        expect(weak.vocab.find((v: {word: string}) => v.word === 'perro')).toMatchObject({status: 'card'});
+        expect(weak.stats.coveragePct).toBeLessThan(75);
+        await db.collection('srs_cards').deleteMany({userId: id});
 
         const list = await app.inject({method: 'GET', url: '/v2/songs', headers: auth});
         expect(list.json().songs).toHaveLength(1);
-        expect(list.json().songs[0].stats.coveragePct).toBe(50);
+        expect(list.json().songs[0].stats.coveragePct).toBe(kWord.json().stats.coveragePct);
 
         // "perro" trafia na pierwszą pozycję w sesji ze źródłem "song" i wersem z piosenki
         const sess = await app.inject({method: 'GET', url: '/v2/session?limit=5&lang=es', headers: auth});

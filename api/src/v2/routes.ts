@@ -1,4 +1,5 @@
 import {dictionary, lookup} from './dictionary';
+import {saveChoice} from './contrastAnswers';
 import {calibrationFor, dueFor, mergeTargets, planFor, realChance, requiredChance, reschedule, chancesOf, gainFor, type Plan, TARGET_MAX, TARGET_MIN, targetGroups, type Targets, useShares, withMemory} from './targets';
 import type {EpisodeDoc} from './episodes';
 import {dayOf, ensureStudyIndexes, needOf, planDay, reviewLimit, saveStudyTime, spentSince, type StudyPlan, studyPlanSchema, studyTimeSchema} from './studyPlan';
@@ -40,7 +41,7 @@ import {DEFAULT_MAX_REVIEWS, reviewLoad} from './load';
 import {isProperName} from './names';
 import {type CaseWord, isCaseDuplicate} from './case-duplicates';
 import {ensureRelatedIndexes, relatedWords} from './related';
-import {fullRanks} from './fullList';
+import {fullRanks, UNRANKED} from './fullList';
 import {deleteNote, ensureNoteIndexes, getNote, mistakesQuery, noteBody, noteDeleteQuery, notesFor, putNote, withNotes, memoryHistory, wrongAnswers} from './notes';
 import {informativeChecks, chooseWords, PROBE, pKnow, posterior, jointPosterior, useCurve, summarize, type Evidence, type Posterior} from './vocab';
 import {type Chunk, type ContrastLesson, cutGap, generateContrast, validGap, generateChunks, generateCloze, assessWriting, judgeAnswer, verifyGapped, judgeMeaning, normalize, quickMatch, transcribe} from './ai';
@@ -149,6 +150,8 @@ async function db(): Promise<Db> {
         await database.collection('ai_exercises').createIndex({userId:1, signature:1}, {partialFilterExpression:{kind:'writing-topic'}});
         await database.collection('ai_exercises').createIndex({definitionId: 1, nativeLang: 1, kind: 1});
         await database.collection('ai_exercises').createIndex({definitionId: 1, kind: 1, answer: 1});
+        await database.collection('contrast_answers').createIndex({userId:1,runId:1,index:1},{unique:true});
+        await database.collection('contrast_answers').createIndex({userId:1,answeredAt:-1});
         await database.collection('contrast_lessons').createIndex({userId: 1, at: -1});
         await database.collection('writings').createIndex({userId: 1, createdAt: -1});
         await database.collection('writings').createIndex({userId: 1, clientId: 1}, {unique: true});
@@ -1605,10 +1608,10 @@ async function postContrast(req: FastifyRequest) {
     const earlier = await cache.find(key).toArray();
     const labelled = (l: ContrastLesson): ContrastLesson => ({...l, items: l.items.map((i) => ({...i, translation: withAddress(lang, key.nativeLang, {...i, sentence: i.gapped})}))});
     const cached = earlier.find((e) => (e.round ?? 0) === round);
-    if (cached) return {lang, words, step: own.step, ...labelled(cached.exercise as ContrastLesson)};
+    if (cached) return {exerciseId:String(cached._id), lang, words, step: own.step, ...labelled(cached.exercise as ContrastLesson)};
     const exercise = await generateContrast(own.words, lang, key.nativeLang, earlier.flatMap((e) => (e.exercise as ContrastLesson).items.map((i) => i.gapped)));
-    await cache.insertOne({...key, round, exercise, model: config.CHECK_MODEL, createdAt: new Date()});
-    return {lang, words, step: own.step, ...labelled(exercise)};
+    const {insertedId} = await cache.insertOne({...key, round, exercise, model: config.CHECK_MODEL, createdAt: new Date()});
+    return {exerciseId:String(insertedId), lang, words, step: own.step, ...labelled(exercise)};
 }
 
 const contrastDoneBody = contrastBody.extend({correct: z.number().int().min(0).max(20), total: z.number().int().min(0).max(20)});
@@ -2117,30 +2120,42 @@ function requireServiceToken(req: FastifyRequest) {
     }
 }
 
-async function userSongState(database: Db, uid: ObjectId, lang: Lang, withVocabModel = false) {
-    const [cardDocs, queueDocs, evidence] = await Promise.all([
-        database.collection<CardDoc>('srs_cards').find({userId: uid, lang}, {projection: {word: 1}}).toArray(),
+// Szansa, że rozumiesz słowo z piosenki, liczona jak na mapie słów: słowa z nauki z ich pamięci, reszta z krzywej.
+// Słowo spoza nawet pełnej listy liczymy jak rangę UNRANKED.
+async function userSongState(database: Db, uid: ObjectId, lang: Lang) {
+    const user = await loadUser(database, uid);
+    const {activeGoalByLang} = settingsOf(user);
+    const now = new Date();
+    const [cards, queueDocs, plan] = await Promise.all([
+        database.collection<CardDoc>('srs_cards').find({userId: uid, lang}).toArray(),
         database.collection<QueueDoc>('user_queue').find({userId: uid, lang, status: 'pending'}, {projection: {word: 1}}).toArray(),
-        withVocabModel ? vocabEvidence(database, uid, lang) : Promise.resolve([]),
+        planFor(database, user),
     ]);
+    const remembered = user.memoryModel === dualVersion ? await withMemory(database, uid, cards, (c) => goalOf(c.rank, activeGoalByLang[lang] ?? DEFAULT_ACTIVE_GOAL)) : cards;
+    const {known, post} = await knownOf(database, uid, lang, remembered, plan, now);
     return {
-        cards: new Set(cardDocs.map((c) => c.word.toLowerCase())),
+        cards: new Set(cards.map((c) => c.word.toLowerCase())),
         queued: new Set(queueDocs.map((q) => q.word.toLowerCase())),
-        post: evidence.length ? posterior(evidence) : null,
+        understood: (word: string, rank: number | null) => {
+            const k = known.get(word);
+            return k?.passive === undefined ? curveAt(post, rank ?? UNRANKED) : Math.max(k.passive, k.active ?? 0);
+        },
     };
 }
 
-function posteriorPKnow(post: Posterior | null, rank: number | null): number | null {
-    if (!post || !rank || rank <= 0) return null;
-    let sum = 0;
-    for (const c of post.cells) sum += c.w * pKnow(rank, c.lnTheta, c.beta);
-    return Math.round(sum * 100) / 100;
+function curveAt(post: Posterior, rank: number): number {
+    let sum = 0, weight = 0;
+    for (const c of post.cells) {
+        sum += c.w * pKnow(rank, c.lnTheta, c.beta);
+        weight += c.w;
+    }
+    return sum / weight;
 }
 
 function buildSongDetail(
     userSong: UserSongDoc,
     song: SongDoc,
-    state: {cards: Set<string>; queued: Set<string>; post: Posterior | null},
+    state: Awaited<ReturnType<typeof userSongState>>,
     nativeLanguage?: Lang,
 ) {
     const knownSet = new Set((userSong.knownWords ?? []).map((w) => w.toLowerCase()));
@@ -2153,11 +2168,12 @@ function buildSongDetail(
                 : knownSet.has(key)
                     ? 'known'
                     : 'new';
-        return {...v, status, pKnow: posteriorPKnow(state.post, v.rank)};
+        // „Know” kliknięte przy piosence to odpowiedź ucznia, nie prognoza
+        return {...v, status, pKnow: status === 'known' ? 1 : Math.round(state.understood(v.word, v.rank) * 100) / 100};
     });
     const knownCount = vocab.filter((v) => v.status === 'card' || v.status === 'known').length;
     const queuedCount = vocab.filter((v) => v.status === 'queued').length;
-    const coveragePct = vocab.length ? Math.round((knownCount / vocab.length) * 100) : 0;
+    const coveragePct = vocab.length ? Math.round(vocab.reduce((s, v) => s + v.pKnow, 0) / vocab.length * 100) : 0; // ile różnych słów piosenki pewnie rozumiesz
     const backupLang = nativeLanguage && nativeLanguage !== song.nativeLang && nativeLanguage !== song.lang ? nativeLanguage : null;
     return {
         id: userSong._id!.toHexString(),
@@ -2271,7 +2287,7 @@ async function getSongById(req: FastifyRequest) {
         await database.collection<UserSongDoc>('user_songs').updateOne({_id: us._id}, {$set: {songId: song._id!, updatedAt: new Date()}});
     }
 
-    const state = await userSongState(database, uid, song.lang, true);
+    const state = await userSongState(database, uid, song.lang);
     return buildSongDetail(us, song, state, nativeLanguage);
 }
 
@@ -2401,7 +2417,7 @@ async function postSong(req: FastifyRequest, reply: FastifyReply) {
         {upsert: true},
     );
     const savedUs = (await userSongsCol.findOne({userId: uid, youtubeId}))!;
-    const state = await userSongState(database, uid, song.lang, true);
+    const state = await userSongState(database, uid, song.lang);
     return buildSongDetail(savedUs, song, state, nativeLanguage);
 }
 
@@ -2465,7 +2481,7 @@ async function postSongWord(req: FastifyRequest) {
 
     const updatedUs = (await userSongsCol.findOne({_id: us._id}))!;
     const user = await loadUser(database, uid);
-    const state = await userSongState(database, uid, song.lang, true);
+    const state = await userSongState(database, uid, song.lang);
     return buildSongDetail(updatedUs, song, state, settingsOf(user).nativeLanguage);
 }
 
@@ -2762,6 +2778,7 @@ export function registerV2(server: FastifyInstance) {
     server.get('/v2/vocabulary', PROTECTED, wrap(getVocabulary));
     server.get('/v2/contrasts', PROTECTED, wrap(getContrasts));
     server.post('/v2/exercise/contrast', PROTECTED, wrap(postContrast));
+    server.post('/v2/exercise/contrast/answer', PROTECTED, wrap(async req => saveChoice(await db(), userId(req), req.body)));
     server.post('/v2/exercise/contrast/done', PROTECTED, wrap(postContrastDone));
     server.post('/v2/check', PROTECTED, wrap(postCheck));
     server.post('/v2/exercise/report', PROTECTED, wrap(postReport));

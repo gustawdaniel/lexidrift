@@ -204,3 +204,45 @@ export class ActiveTimer {
 		return this.snapshot;
 	}
 }
+
+export const initialPause = () => {
+	if (typeof document === 'undefined') return null;
+	if (document.hidden) return 'hidden' as const;
+	if (!document.hasFocus()) return 'blur' as const;
+	return null;
+};
+
+// stoper aktywnego czasu: pauza przy zmianie zakładki/okna, uśpieniu i po 30 s bezczynności
+export function watchTimer(timer: ActiveTimer) {
+	let lastMouseMove = 0;
+	const onVis = () => (document.hidden ? timer.pause('hidden') : document.hasFocus() && timer.resume());
+	const onBlur = () => timer.pause('blur');
+	const onFocus = () => {
+		if (!document.hidden) timer.resume();
+	};
+	const onActivity = () => timer.activity();
+	const onMouseMove = () => {
+		const now = Date.now();
+		if (now - lastMouseMove < 1000) return;
+		lastMouseMove = now;
+		timer.activity();
+	};
+	const id = setInterval(() => timer.tick(), 1000);
+	document.addEventListener('visibilitychange', onVis);
+	window.addEventListener('blur', onBlur);
+	window.addEventListener('focus', onFocus);
+	window.addEventListener('keydown', onActivity, { passive: true });
+	window.addEventListener('pointerdown', onActivity, { passive: true });
+	window.addEventListener('touchstart', onActivity, { passive: true });
+	window.addEventListener('mousemove', onMouseMove, { passive: true });
+	return () => {
+		clearInterval(id);
+		document.removeEventListener('visibilitychange', onVis);
+		window.removeEventListener('blur', onBlur);
+		window.removeEventListener('focus', onFocus);
+		window.removeEventListener('keydown', onActivity);
+		window.removeEventListener('pointerdown', onActivity);
+		window.removeEventListener('touchstart', onActivity);
+		window.removeEventListener('mousemove', onMouseMove);
+	};
+}
