@@ -1,5 +1,5 @@
 import {expect, it} from 'vitest';
-import {addressOf, choosesAddress, withAddress} from './address';
+import {addressOf, choosesAddress, withAddress, withCasual} from './address';
 
 it.each([
     ['es', '___ tiene razón.', 'Usted', 'You are right.', 'formal'],
@@ -30,6 +30,15 @@ it('adds the note only to English translations of other languages', () => {
     expect(withAddress('es', 'en', s)).toBe('You are right. (formal)');
     expect(withAddress('es', 'pl', {...s, translation: 'Ma pan rację.'})).toBe('Ma pan rację.');
     expect(withAddress('en', 'en', {sentence: '___ are right.', answer: 'You', translation: 'You are correct.'})).toBe('You are correct.');
+});
+
+it('says that a casual short form is wanted, so that "habe" is not the obvious answer (reported: hab)', () => {
+    const s = {sentence: 'Ich ___ zwei Äpfel.', answer: 'hab', translation: 'I have two apples.'};
+    expect(withAddress('de', 'en', s)).toBe('I have two apples. (casual short form)');
+    expect(withAddress('de', 'pl', {...s, translation: 'Mam dwa jabłka.'})).toBe('Mam dwa jabłka. (casual short form)');
+    expect(withCasual('de', {...s, translation: withAddress('de', 'en', s)})).toBe('I have two apples. (casual short form)');
+    expect(withAddress('de', 'en', {...s, answer: 'habe'})).toBe('I have two apples.');
+    expect(withAddress('de', 'en', {sentence: '___ Geduld!', answer: 'Hab', translation: 'Be patient!'})).toBe('Be patient!');
 });
 
 it('knows which words need a sentence that shows who is spoken to', () => {

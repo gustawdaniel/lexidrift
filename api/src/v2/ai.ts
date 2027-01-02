@@ -2,7 +2,7 @@
 import {normalize, quickMatch} from './compare';
 export {normalize, quickMatch};
 import {config} from '../config';
-import {choosesAddress} from './address';
+import {choosesAddress, withCasual} from './address';
 import {findLeaks} from './leak';
 
 // czy słowo (małe litery) jest normalnym słowem języka — do odróżnienia zapożyczeń od nieprzetłumaczonych słów
@@ -362,7 +362,7 @@ export async function verifyGapped(lang: string, items: { gapped: string; answer
 }
 
 async function verifyWith(model: string, lang: string, items: { gapped: string; answer: string; translation: string }[], playful: boolean): Promise<{ ok: boolean; sure: boolean }[]> {
-    const list = items.map((it, i) => `${i}. "${it.gapped}" — answer: "${it.answer}" — meaning: "${it.translation}"`).join('\n');
+    const list = items.map((it, i) => `${i}. "${it.gapped}" — answer: "${it.answer}" — meaning: "${withCasual(lang, {...it, sentence: it.gapped})}"`).join('\n');
     const res = await chatJson<{ results: { i: number; ok: boolean; sure?: boolean; reason?: string }[] }>(
         'You are a strict native-speaker proofreader and grammar teacher. Reply with JSON only.',
         `Check these ${langName(lang)} gap-fill exercises. For each, put the answer into "___" and decide:

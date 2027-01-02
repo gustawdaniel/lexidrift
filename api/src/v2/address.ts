@@ -50,10 +50,28 @@ export function addressOf(lang: string, sentence: string, answer: string, transl
     return null;
 }
 
+// Potoczne skróty, obok których istnieje pełna forma (hab/habe, щас/сейчас). Bez podpisu "Ich ___ zwei Äpfel" to zwykłe "habe":
+// sędzia uznawał zadanie za zepsute, a korektor odrzucał każde nowe zdanie.
+const CASUAL: Record<string, Set<string>> = {
+    de: set('hab nix nich nen'),
+    en: set("gonna wanna gotta kinda gimme lemme dunno ain't"),
+    es: set('pa'),
+    ru: set('щас ща чё'),
+};
+const CASUAL_LABEL = 'casual short form';
+
+export function withCasual(lang: string, s: {sentence: string; answer: string; translation: string}): string {
+    const word = s.answer.toLowerCase();
+    if (!s.translation || s.translation.includes(CASUAL_LABEL) || !CASUAL[lang]?.has(word)) return s.translation;
+    // "Hab Geduld!" to tryb rozkazujący, zwykła forma, a nie skrót od "habe"
+    if (lang === 'de' && word === 'hab' && !tokensOf(s.sentence).some((w) => w.toLowerCase() === 'ich')) return s.translation;
+    return `${s.translation} (${CASUAL_LABEL})`;
+}
+
 // Tłumaczenie, które widzi uczeń (i sędzia). Inne języki objaśnień same rozróżniają ty/pan albo opisują znaczenie.
 export function withAddress(lang: string, nativeLang: string, s: {sentence: string; answer: string; translation: string}): string {
     const address = nativeLang === 'en' && lang !== 'en' ? addressOf(lang, s.sentence, s.answer, s.translation) : null;
-    return address ? `${s.translation} (${LABEL[address]})` : s.translation;
+    return address ? `${s.translation} (${LABEL[address]})` : withCasual(lang, s);
 }
 
 // Czy ćwiczone słowo samo wybiera formę zwracania się do kogoś — wtedy zdanie musi pokazać, do kogo się mówi
