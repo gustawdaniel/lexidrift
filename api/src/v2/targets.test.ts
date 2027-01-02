@@ -1,6 +1,6 @@
 import {ObjectId} from 'mongodb';
 import {expect, it} from 'vitest';
-import {compare, fitCurve, fsrsChance, mergeTargets, realChance, targetGroups, fitCalibration, type Sample} from './targets';
+import {compare, fitCurve, planDays, fsrsChance, mergeTargets, realChance, targetGroups, fitCalibration, type Sample} from './targets';
 import type {CardDoc} from './srs';
 
 // Powtarzalne "losowanie"
@@ -64,4 +64,24 @@ it('compares both forecasts on the same honest first tries', () => {
     expect(check.n).toBe(1);
     expect(check.calibrated).toBeCloseTo(Math.log(2), 6);
     expect(check.fsrs).toBeCloseTo(-Math.log(0.1), 6);
+});
+
+it('a target for using words moves only dates at which the use will be asked (reported: it pulled in 18 questions about meaning)', () => {
+    const now = new Date();
+    const memory = (stability: number) => ({stability, difficulty: 5, last_review: now, due: now, reps: 3, lapses: 0, state: 2, scheduled_days: 1, learning_steps: 0});
+    const card = (active: number, passive: number) => ({definitionId: new ObjectId('65a000000000000000000001'), lang: 'de', rank: 1, stability: active, last_review: now, dual: {active: memory(active), passive: memory(passive)}}) as unknown as CardDoc;
+    const usual = planDays(card(20, 200), 'use', 0.9);
+    expect(usual.asks).toBe('use');
+    expect(planDays(card(20, 200), 'use', 0.97).days).toBeLessThan(usual.days);
+    expect(planDays(card(20, 200), 'use', 0.7).days).toBeGreaterThan(usual.days);
+    // znaczenie słabsze niż użycie: w zwykłym terminie i tak padnie pytanie o znaczenie
+    const weak = planDays(card(20, 0.5), 'use', 0.9);
+    expect(weak.asks).toBe('meaning');
+    expect(planDays(card(20, 0.5), 'use', 0.97)).toEqual(weak);
+    // niski cel nie odsuwa słowa poza dzień, w którym znaczenie byłoby już niepewne
+    const low = planDays(card(20, 15), 'use', 0.6);
+    expect(low.asks).toBe('use');
+    expect(low.days).toBeLessThan(planDays(card(20, 200), 'use', 0.6).days);
+    const days = [0.5, 0.6, 0.7, 0.8, 0.9, 0.95, 0.99].map((r) => planDays(card(20, 4), 'use', r).days);
+    expect(days).toEqual([...days].sort((a, b) => b - a));
 });

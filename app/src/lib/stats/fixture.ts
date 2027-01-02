@@ -17,7 +17,7 @@ export function fakeLog(n: number, now = Date.now(), langs: Lang[] = ['en', 'es'
 		const S = known ? 0.3 + rnd() * 20 : null;
 		return {
 			t: now - (1 - i / Math.max(1, n)) * 15 * DAY, wi, ...words[wi], mode: pick(['chunk', 'cloze', 'produce', 'recognize']), ok, ms: rnd() < 0.05 ? null : 1500 + rnd() * 20_000, med: 5000,
-			hint: rnd() < 0.1 ? 1 : 0, R: known ? 0.4 + rnd() * 0.6 : null, committed, score: ok ? 0.8 : 0, elapsed: known ? rnd() * 10 : null, S, Sa: committed ? (S ?? 1) * (ok ? 2 : 0.4) : null, D: known ? 1 + rnd() * 9 : null,
+			hint: rnd() < 0.1 ? 1 : 0, Rc: null, R: known ? 0.4 + rnd() * 0.6 : null, committed, score: ok ? 0.8 : 0, elapsed: known ? rnd() * 10 : null, S, Sa: committed ? (S ?? 1) * (ok ? 2 : 0.4) : null, D: known ? 1 + rnd() * 9 : null,
 			stateBefore: known ? 2 : 0, rating: committed ? 1 + Math.floor(rnd() * 4) : null, source: pick<AnswerSource>(['new', 'review', 'relearn', 'drill']), attempt: 1 + Math.floor(rnd() * 6), gap: rnd() < 0.2 ? null : Math.floor(rnd() * 20), len: 5,
 			shownAt: null, answeredAt: null, wallMs: old ? null : 9000, pausedMs: old ? null : rnd() < 0.2 ? 4000 : 0, pauseCount: old ? null : 0,
 			err: ok || old ? null : pick<ErrorClass>(['typo', 'form', 'confusion', 'other', 'blank']), cw: ok || old ? null : (wi + langs.length) % words.length

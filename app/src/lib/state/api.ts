@@ -351,6 +351,7 @@ export interface SessionSync {
 export type Targets = Partial<Record<Lang, { active?: number | null; passive?: number | null }>>;
 export interface TargetEffect {
 	perDay: number;
+	meaning?: number; // do tego powtórki dziennie, które pytają najpierw o znaczenie
 	real: number; // spodziewany odsetek dobrych odpowiedzi
 	due: number; // słowa na dziś
 }

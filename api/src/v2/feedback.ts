@@ -146,7 +146,7 @@ async function recalculate(db: Db, original: Row): Promise<CardResult> {
     const {modifiedCount} = await cards.updateOne({userId, definitionId, updatedAt: doc.updatedAt}, c ? {
         $set: {
             due: c.due, stability: c.stability, difficulty: c.difficulty, scheduled_days: c.scheduled_days, learning_steps: c.learning_steps,
-            state: c.state, last_review: c.last_review, ...planned, reps: Math.max(0, doc.reps - 1),
+            state: c.state, last_review: c.last_review, ...planned, fsrsDue: {due: c.due, scheduled_days: c.scheduled_days}, reps: Math.max(0, doc.reps - 1),
             lapses: Math.max(0, doc.lapses + after.lapses - before.lapses), updatedAt: now, ...(dual ? {dual: after.dual} : {}),
         },
     } : { // to była jedyna odpowiedź: słowo wraca jako niesprawdzone

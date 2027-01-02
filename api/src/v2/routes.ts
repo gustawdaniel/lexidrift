@@ -1,5 +1,5 @@
 import {dictionary, lookup} from './dictionary';
-import {calibrationFor, dueFor, mergeTargets, planFor, realChance, requiredChance, reschedule, TARGET_MAX, TARGET_MIN, targetGroups, type Targets} from './targets';
+import {calibrationFor, dueFor, mergeTargets, planFor, realChance, requiredChance, reschedule, TARGET_MAX, TARGET_MIN, targetGroups, type Targets, withMemory} from './targets';
 import {COMMENT_MAX, ensureFeedbackIndexes, verdictKey} from './feedback';
 // API v2 dla app.lexidrift.com: jedna sesja, w której nowe słowa i powtórki z kilku języków są przemieszane,
 // planowanie FSRS (ts-fsrs) i ćwiczenia z AI. Własne kolekcje: srs_cards, srs_reviews, ai_exercises.
@@ -613,7 +613,7 @@ async function putSettings(req: FastifyRequest) {
     if (body.targetByLang) {
         const user = await loadUser(database, uid);
         const {activeGoalByLang} = settingsOf(user);
-        await reschedule(database, uid, before, await planFor(database, user), (lang) => activeGoalByLang[lang as Lang] ?? DEFAULT_ACTIVE_GOAL);
+        await reschedule(database, uid, before, await planFor(database, user), (lang) => activeGoalByLang[lang as Lang] ?? DEFAULT_ACTIVE_GOAL, user.memoryModel === dualVersion);
     }
     return getMe(req);
 }
@@ -637,8 +637,10 @@ async function getTargets(req: FastifyRequest) {
         byDay.set(day, (byDay.get(day) ?? 0) + 1);
     }
     const days = [...byDay.values()].sort((a, b) => a - b);
+    const goal = (c: CardDoc) => goalOf(c.rank, activeGoalByLang[c.lang as Lang] ?? DEFAULT_ACTIVE_GOAL);
+    const remembered = user.memoryModel === dualVersion ? await withMemory(database, user._id, cards, goal) : cards;
     return {
-        groups: targetGroups(cards, calibration, (c) => goalOf(c.rank, activeGoalByLang[c.lang as Lang] ?? DEFAULT_ACTIVE_GOAL), endOfDay(now, tz)),
+        groups: targetGroups(remembered, calibration, goal, endOfDay(now, tz), user.targetByLang),
         usualPerDay: days[Math.floor(days.length / 2)] ?? null, check,
     };
 }
@@ -1100,7 +1102,7 @@ async function planReview(database: Db, uid: ObjectId, body: z.infer<typeof revi
             lapses: dual ? (existing?.lapses ?? 0) + Number(!!existing && rating === Rating.Again) : next.lapses,
             state: next.state, last_review: next.last_review, updatedAt: now,
         };
-        Object.assign(doc, dueFor(doc, goal, plan)); // własny cel zmienia tylko termin
+        Object.assign(doc, dueFor(doc, goal, plan), {fsrsDue: {due: next.due, scheduled_days: next.scheduled_days}}); // własny cel zmienia tylko termin
     }
     return {answerLength, medianLatency, score, rating, existing, now, dual, memory, forecast, calibrated, doc};
 }

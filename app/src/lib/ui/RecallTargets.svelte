@@ -29,7 +29,7 @@
 	const set = (g: TargetGroup, v: number | null) => (targets = { ...targets, [g.lang]: { ...targets[g.lang], [g.skill]: v } });
 
 	const langs = $derived([...new Set((data?.groups ?? []).map((g) => g.lang))] as Lang[]);
-	const total = $derived((data?.groups ?? []).reduce((s, g) => s + effect(g).perDay, 0));
+	const total = $derived((data?.groups ?? []).reduce((s, g) => s + effect(g).perDay + (effect(g).meaning ?? 0), 0));
 	const due = $derived((data?.groups ?? []).reduce((s, g) => s + effect(g).due, 0));
 </script>
 
@@ -73,7 +73,7 @@
 							{/if}
 							<div class="flex min-h-7 flex-wrap items-center justify-between gap-x-3 text-[13px] text-muted">
 								<span>
-									Expected: {pc(now.real)} right{#if v !== null && now.due > g.current.due}<span>{' · '}{now.due - g.current.due} more today</span>{/if}
+									Expected: {pc(now.real)} right{#if now.meaning}{' · '}{about(now.meaning)} more a day ask for the meaning first{/if}{#if v !== null && now.due > g.current.due}<span>{' · '}{now.due - g.current.due} more today</span>{/if}
 								</span>
 								{#if v !== null}<button type="button" class="btn-quiet h-7 px-2 text-[13px]" onclick={() => set(g, null)}>Back to automatic</button>{/if}
 							</div>
@@ -88,7 +88,7 @@
 			{#if total > limit}<span class="text-warn">That is above your daily limit of {limit}, so some words will come later than planned.</span>{/if}
 		</p>
 		<p class="mt-2 text-[13px] text-muted">
-			Automatic keeps the plain FSRS dates. The expected result can stay below the target, because no word comes back sooner than the next day. As words get stronger, the same target costs fewer reviews. Dates change when you save.
+			Automatic keeps the plain FSRS dates. The expected result can stay below the target, because no word comes back sooner than the next day. Words whose meaning is still weak keep their usual dates: you are asked for the meaning first. As words get stronger, the same target costs fewer reviews. Dates change when you save.
 			{#if data.check.n >= 20}
 				Checked on your last {data.check.n} first tries: the error of these forecasts is {data.check.calibrated.toFixed(2)}, of plain FSRS {data.check.fsrs.toFixed(2)} (lower is better).
 			{/if}

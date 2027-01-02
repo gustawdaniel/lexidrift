@@ -319,8 +319,25 @@ describe('recall targets', () => {
         await put({[LANG]: {passive: 0.6}}); // to słowo jest do używania: cel bierny go nie dotyczy
         expect(+(await card())!.due).toBeLessThan(+before!.due);
         expect((await put({[LANG]: {active: null, passive: null}})).json().targetByLang).toEqual({});
-        expect(Math.abs(+(await card())!.due - +before!.due)).toBeLessThanOrEqual(1.1 * DAY);
+        expect((await card())!.due).toEqual(before!.due); // dokładnie termin FSRS, razem z jego rozrzutem
         expect((await put({[LANG]: {active: 1}})).statusCode).toBe(400);
+    });
+
+    it('leaves a word alone when its meaning is weak, also when both memories must be replayed from history', async () => {
+        const {id, card, put, definitionId, reviewed} = await setup();
+        await db.collection('srs_cards').updateOne({userId: id}, {$set: {'dual.passive.stability': 0.5}});
+        const before = await card();
+        await put({[LANG]: {active: 0.95}});
+        expect((await card())!.due).toEqual(before!.due);
+        await put({[LANG]: {active: null}});
+        await db.collection('srs_cards').updateOne({userId: id}, {$unset: {dual: ''}});
+        await db.collection('srs_reviews').insertMany([['recognize', 1, 2.01], ['cloze', 3, 2]].map(([mode, rating, ago]) => (
+            {userId: id, definitionId, lang: LANG, mode, rating, committed: true, correct: rating === 3, event: 'answer', reviewedAt: new Date(Date.now() - Number(ago) * DAY)})));
+        await put({[LANG]: {active: 0.95}});
+        const after = await card();
+        expect(after!.due).toEqual(before!.due);
+        expect(after!.dual).toBeUndefined(); // odtworzona pamięć służy tylko do decyzji
+        expect(after!.last_review).toEqual(reviewed);
     });
 
     it('uses the target for the next answer, the same in the preview and after saving', async () => {
@@ -335,9 +352,11 @@ describe('recall targets', () => {
     });
 
     it('stores the calibrated forecast made before the answer without changing the date when no target is set', async () => {
-        const {id, card, answer} = await setup();
+        const {app, headers, id, card, answer} = await setup();
         await answer();
+        const log = (await app.inject({url: '/v2/stats/log', headers})).json();
         const row = await db.collection('srs_reviews').findOne({userId: id});
+        expect(log.rows[0][log.columns.indexOf('Rc')]).toBeCloseTo(row!.calibrated.active, 3);
         expect(row!.calibrated.active).toBeCloseTo(row!.forecast.active, 2); // bez historii kalibracja = FSRS
         const c = await card();
         expect(Math.abs(c!.scheduled_days - c!.stability)).toBeLessThan(c!.stability * 0.2);

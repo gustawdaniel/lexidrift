@@ -3,13 +3,13 @@ import type {Db, ObjectId} from 'mongodb';
 import {type CardDoc, retrievability, State} from './srs';
 import {normalize} from './ai';
 import {classifyError, ERROR_CLASSES} from './errors';
-import {dualVersion, replaySaved, type Observation, type Pair, type SkillChanges} from './dual';
+import {dualVersion, productive, replaySaved, type Observation, type Pair, type SkillChanges} from './dual';
 
 interface ReviewRow {
     definitionId: ObjectId; lang: string; word: string; mode: string; event?: string;
     correct: boolean | null; score?: number | null; rating?: number | null; committed?: boolean;
     hintLevel?: number; timeTakenMs?: number; attempt?: number | null; gapCards?: number | null; gapMs?: number | null;
-    variant?: string | null; retrievabilityBefore?: number | null; elapsedDaysBefore?: number | null; reviewedAt: Date;
+    variant?: string | null; calibrated?: Partial<Record<'active' | 'passive', number | null>>; retrievabilityBefore?: number | null; elapsedDaysBefore?: number | null; reviewedAt: Date;
 }
 
 const DAY = 86_400_000;
@@ -262,6 +262,7 @@ export const LOG_COLUMNS = [
     'err', // klasa błędu (indeks w `errorClasses`: blank/typo/form/confusion/other/meaning), null = dobrze
     'cw', // przy pomyłce z innym słowem: indeks tamtego słowa w `words`
     'Da', // trudność po odpowiedzi
+    'Rc', // R po kalibracji na odpowiedziach ucznia, zapisane przed odpowiedzią (null = sprzed 2027-01-02)
 ] as const;
 
 const LOG_LIMIT = 100_000;
@@ -396,6 +397,7 @@ export async function statsLog(database: Db, uid: ObjectId) {
             err ? ERROR_CLASSES.indexOf(err.cls) : null,
             err?.confusedWith ?? null,
             r3(r.difficultyAfter),
+            r3(r.calibrated?.[productive(r.mode) ? 'active' : 'passive']),
         ];
     });
 

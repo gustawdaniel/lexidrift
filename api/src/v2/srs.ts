@@ -38,6 +38,7 @@ export interface CardDoc {
     lapses: number;
     state: State;
     last_review?: Date;
+    fsrsDue?: {due: Date; scheduled_days: number}; // termin samego FSRS (z jego losowym rozrzutem), gdy `due` zależy od celu ucznia
     createdAt: Date;
     updatedAt: Date;
 }

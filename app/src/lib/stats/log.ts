@@ -31,6 +31,7 @@ export interface Answer {
 	med: number | null;
 	hint: number;
 	R: number | null;
+	Rc: number | null; // ta sama prognoza po kalibracji na odpowiedziach ucznia (od 2027-01-02)
 	committed: boolean;
 	score: number | null;
 	elapsed: number | null;
@@ -85,7 +86,7 @@ const SOURCES: AnswerSource[] = ['new', 'review', 'relearn', 'drill'];
 
 export function decodeLog(res: LogResponse): Log {
 	const col = (name: string) => res.columns.indexOf(name);
-	const ix = Object.fromEntries(['t', 'w', 'm', 'ok', 'ms', 'med', 'h', 'R', 'c', 'sc', 'el', 'S', 'D', 'att', 'gap', 'len', 'shown', 'ans', 'wall', 'pms', 'pcnt', 'Sa', 'st', 'rat', 'src', 'err', 'cw', 'Da'].map((k) => [k, col(k)]));
+	const ix = Object.fromEntries(['t', 'w', 'm', 'ok', 'ms', 'med', 'h', 'R', 'c', 'sc', 'el', 'S', 'D', 'att', 'gap', 'len', 'shown', 'ans', 'wall', 'pms', 'pcnt', 'Sa', 'st', 'rat', 'src', 'err', 'cw', 'Da', 'Rc'].map((k) => [k, col(k)]));
 	const answers = res.rows.map((r, i): Answer => {
 		const wi = r[ix.w] as number;
 		const [word, lang, rank] = res.words[wi];
@@ -107,6 +108,7 @@ export function decodeLog(res: LogResponse): Log {
 			med: r[ix.med],
 			hint: (r[ix.h] as number) ?? 0,
 			R,
+			Rc: r[ix.Rc] ?? null,
 			committed,
 			score: r[ix.sc],
 			elapsed: r[ix.el],

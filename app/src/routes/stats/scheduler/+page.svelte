@@ -1,6 +1,7 @@
 <script lang="ts">
 	import LangBadge from '#lib/ui/LangBadge.svelte';
 	import { statsWordUrl, type Lang } from '#lib/langs.js';
+	import { calibratedDrift } from '#lib/stats/drift.js';
 	import { binOf, calib, days, groupBy, makeBins, num, pc, pp, signed, sortRows, wilson, type Answer, type Calib } from '#lib/stats/log.js';
 	import { stats, vizColor } from '#lib/stats/state.svelte.js';
 	import Bars from '#lib/ui/stats/Bars.svelte';
@@ -118,6 +119,7 @@
 			return { key: l, label: label(l), color: vizColor(l), points };
 		})
 	);
+	const drift = $derived([...cumulative, ...calibratedDrift(rows).map((d): Series => ({ key: `${d.lang}-calibrated`, label: `${label(d.lang)} calibrated`, color: vizColor(d.lang), dashed: true, points: d.points }))]);
 
 	// ---- według rodzaju pytania ----
 	const byMode = $derived<DivRow[]>(
@@ -233,15 +235,15 @@
 			</Panel>
 				<Panel
 			title="Is the difference growing?"
-			sub="Running total of words recalled above expectation."
-			method="running Σ(recalled − R). A line climbing steadily = consistently beating the model; the shaded band is ±2σ of pure chance (shown when ≤2 languages are visible)."
+			sub="Running total of words recalled above expectation. Solid: plain FSRS, dashed: the forecast calibrated on your answers, counted from 2 January 2027. The dashed line should stay near zero."
+			method="running Σ(recalled − R). A line climbing steadily = consistently beating the model; the shaded band is ±2σ of pure chance (shown when one language is visible). Dashed = Σ(recalled without a hint − calibrated R), because that is what the calibration predicts."
 			guide={{
 				why: 'Sequential hypothesis test over time — spots systematic drift or sudden regime changes (fatigue, new rules, better sleep).',
 				read: 'Inside the ±2σ cone = normal random fluctuation. Breaking cleanly outside the cone means a real, non-random shift.',
-				action: 'Filter to 1–2 languages to inspect the ±2σ band and pinpoint the exact day a language broke upward or downward.'
+				action: 'Filter to one language to inspect the ±2σ band and pinpoint the exact day a language broke upward or downward.'
 			}}
 		>
-			<LineChart series={cumulative} kind="line" xScale="time" xFormat={dateFmt} yFormat={(v) => signed(v)} ref={{ type: 'y', value: 0 }} yLabel="words above expectation" height={260} />
+			<LineChart series={drift} kind="line" xScale="time" xFormat={dateFmt} yFormat={(v) => signed(v)} ref={{ type: 'y', value: 0 }} yLabel="words above expectation" height={260} />
 		</Panel>
 				<Panel title="Which exercise is harder than predicted?" sub="All visible languages together." method="all visible languages pooled">
 			<DivBars rows={byMode} format={(v) => pp(v)} />
