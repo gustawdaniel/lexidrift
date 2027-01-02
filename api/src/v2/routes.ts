@@ -1,5 +1,6 @@
 import {dictionary, lookup} from './dictionary';
-import {calibrationFor, dueFor, mergeTargets, planFor, realChance, requiredChance, reschedule, TARGET_MAX, TARGET_MIN, targetGroups, type Targets, withMemory} from './targets';
+import {calibrationFor, dueFor, mergeTargets, planFor, realChance, requiredChance, reschedule, chancesOf, gainFor, type Plan, TARGET_MAX, TARGET_MIN, targetGroups, type Targets, useShares, withMemory} from './targets';
+import {BALANCE_DEFAULT, BALANCE_MAX, BALANCE_MIN, bestGain, type Coverage, coverage, type KnownWord, useWeight} from './knowledge';
 import {COMMENT_MAX, ensureFeedbackIndexes, verdictKey} from './feedback';
 // API v2 dla app.lexidrift.com: jedna sesja, w której nowe słowa i powtórki z kilku języków są przemieszane,
 // planowanie FSRS (ts-fsrs) i ćwiczenia z AI. Własne kolekcje: srs_cards, srs_reviews, ai_exercises.
@@ -38,7 +39,7 @@ import {isProperName} from './names';
 import {type CaseWord, isCaseDuplicate} from './case-duplicates';
 import {ensureRelatedIndexes, relatedWords} from './related';
 import {deleteNote, ensureNoteIndexes, getNote, mistakesQuery, noteBody, noteDeleteQuery, notesFor, putNote, withNotes, memoryHistory, wrongAnswers} from './notes';
-import {chooseWords, FIRST_REVIEW, PROBE, pKnow, posterior, summarize, type Evidence, type Posterior} from './vocab';
+import {chooseWords, FIRST_REVIEW, PROBE, pKnow, posterior, jointPosterior, useCurve, summarize, type Evidence, type Posterior} from './vocab';
 import {type Chunk, type ContrastLesson, cutGap, generateContrast, validGap, generateChunks, generateCloze, assessWriting, judgeAnswer, verifyGapped, judgeMeaning, normalize, quickMatch, transcribe} from './ai';
 import {reportApiError} from '../sentry';
 import {skillsOf, vocabularyReport} from './skills';
@@ -112,6 +113,7 @@ interface UserDoc {
     newPerDayByLang?: Partial<Record<Lang, number>>;
     maxReviewsPerDay?: number;
     activeGoalByLang?: Partial<Record<Lang, number>>; // tyle najczęstszych słów chcę sam używać
+    balanceByLang?: Partial<Record<Lang, number>>; // 0 = liczy się rozumienie, 1 = używanie; brak = środek
     targetByLang?: Targets; // cele pamiętania; brak = zwykły FSRS
     interests?: string[]; // tematy, o których mogą być zdania
     tone?: string; // ton tych zdań, np. absurdalny humor
@@ -186,6 +188,7 @@ function settingsOf(user: UserDoc) {
         maxReviewsPerDay: user.maxReviewsPerDay ?? DEFAULT_MAX_REVIEWS,
         activeGoalByLang: Object.fromEntries(learning.map((l) => [l, user.activeGoalByLang?.[l] ?? DEFAULT_ACTIVE_GOAL])) as Record<Lang, number>,
         targetByLang: user.targetByLang ?? {},
+        balanceByLang: user.balanceByLang ?? {},
         interests: user.interests ?? [],
         tone: user.tone ?? '',
         newPerDayByLang: Object.fromEntries(learning.map((l) => [l, user.newPerDayByLang?.[l] ?? fallbackNew])) as Record<Lang, number>,
@@ -239,12 +242,12 @@ function endOfDay(now: Date, tz = 0): Date {
 }
 
 // Lista frekwencyjna języka w pamięci (50k słów) — odświeżana co 10 minut
-const wordListCache = new Map<string, {at: number; words: {word: string; rank: number}[]}>();
+const wordListCache = new Map<string, {at: number; words: {word: string; rank: number; count: number}[]}>();
 export async function wordList(database: Db, lang: string) {
     const hit = wordListCache.get(lang);
     if (hit && Date.now() - hit.at < 600_000) return hit.words;
-    const words = await database.collection<{word: string; rank: number}>('words')
-        .find({lang, correctness: {$ne: false}}, {projection: {_id: 0, word: 1, rank: 1}}).sort({rank: 1}).toArray();
+    const words = await database.collection<{word: string; rank: number; count: number}>('words')
+        .find({lang, correctness: {$ne: false}}, {projection: {_id: 0, word: 1, rank: 1, count: 1}}).sort({rank: 1}).toArray();
     wordListCache.set(lang, {at: Date.now(), words});
     return words;
 }
@@ -255,7 +258,7 @@ export async function wordList(database: Db, lang: string) {
 export async function vocabEvidence(database: Db, uid: ObjectId, lang: string): Promise<(Evidence & {word: string})[]> {
     const rows = await database.collection('srs_reviews')
         .find({userId: uid, lang, correct: {$in: [true, false]}},
-            {projection: {definitionId: 1, word: 1, correct: 1, hintLevel: 1, committed: 1, stateBefore: 1, practice: 1, probe: 1, elapsedDaysBefore: 1}})
+            {projection: {definitionId: 1, word: 1, correct: 1, hintLevel: 1, committed: 1, stateBefore: 1, practice: 1, probe: 1, probeSkill: 1, elapsedDaysBefore: 1}})
         .sort({reviewedAt: 1}).toArray();
     if (!rows.length) return [];
     const rankOf = new Map((await wordList(database, lang)).map((w) => [w.word, w.rank]));
@@ -271,7 +274,7 @@ export async function vocabEvidence(database: Db, uid: ObjectId, lang: string): 
         if (!rank) continue;
         const probe = list.find((r) => r.probe);
         if (probe) {
-            out.push({rank, word: probe.word, ok: probe.correct === true && !(probe.hintLevel > 0), ...PROBE, kind: 'probe'});
+            out.push({rank, word: probe.word, ok: probe.correct === true && !(probe.hintLevel > 0), ...PROBE, kind: 'probe', ...(probe.probeSkill === 'active' ? {skill: 'active' as const} : {})});
             continue;
         }
         const normal = list.filter((r) => !r.practice);
@@ -346,7 +349,7 @@ async function spellingVariants(database: Db, lang: Lang, list: {word: string}[]
 // Następne nowe słowa: najpierw kolejka użytkownika (np. z Readest — bez quick-checka),
 // potem model znajomości słownictwa (vocab.ts). Uczeń nie czeka na AI: bierzemy słowa z gotową definicją, a brakujące
 // powstają w tle na następne pobranie (do 2026-12-24 sesja czekała na nie do 14 s). Czekamy tylko, gdy nie ma żadnego gotowego.
-async function nextNewDefinitions(database: Db, uid: ObjectId, lang: Lang, count: number, budget: { lexifyCalls: number }, excludedIds: string[] = []): Promise<{def: DefinitionDoc; probe: boolean; queued?: QueuedMeta}[]> {
+async function nextNewDefinitions(database: Db, uid: ObjectId, lang: Lang, count: number, budget: { lexifyCalls: number }, excludedIds: string[] = [], useWeightOf?: (rank: number) => number): Promise<{def: DefinitionDoc; probe: boolean; probeSkill?: 'active'; queued?: QueuedMeta}[]> {
     if (count <= 0) return [];
     const list = await wordList(database, lang);
     const cardDocs = await database.collection<CardDoc>('srs_cards').find({userId: uid, lang}, {projection: {word: 1}}).toArray();
@@ -361,7 +364,7 @@ async function nextNewDefinitions(database: Db, uid: ObjectId, lang: Lang, count
         }
     }
 
-    const result: {def: DefinitionDoc; probe: boolean; queued?: QueuedMeta}[] = [];
+    const result: {def: DefinitionDoc; probe: boolean; probeSkill?: 'active'; queued?: QueuedMeta}[] = [];
     const findDefinition = (word: string) => database.collection<DefinitionDoc>('definitions').findOne({lang, style: 'wordup', word});
     const prepare = (word: string) => {
         if (budget.lexifyCalls <= 0) return;
@@ -431,38 +434,39 @@ async function nextNewDefinitions(database: Db, uid: ObjectId, lang: Lang, count
     };
     const candidates = list.filter((w) => !started.has(w.word) && !names.has(w.word) && !isSecondSpelling(w.word)).map((w) => w.rank);
     const evidence = await vocabEvidence(database, uid, lang);
-    const post = posterior(evidence);
+    const post = useWeightOf ? jointPosterior(evidence) : posterior(evidence);
     // oblane sprawdzenie = obserwacja "nie znasz" dla tego słowa (P ≈ b), zostaje w puli i czeka na swoją kolej
     const rankOfWord = new Map(list.map((w) => [w.word, w.rank]));
     const probes = evidence.filter((e) => e.kind === 'probe');
-    const observed = new Map(probes.filter((e) => !e.ok).map((e) => [e.rank, PROBE.b]));
+    const observedUse = new Map(probes.filter((e) => !e.ok && e.skill === 'active').map((e) => [e.rank, PROBE.b]));
+    const observed = new Map(probes.filter((e) => !e.ok && e.skill !== 'active').map((e) => [e.rank, PROBE.b]));
     const noProbe = new Set(probes.map((e) => rankOfWord.get(e.word) ?? e.rank));
     const learnCost = await learnCostFor(database, uid, lang);
     const remaining = count - result.length;
     // z zapasem: część słów może nie mieć jeszcze definicji
-    const missing: {word: string; probe: boolean}[] = [];
-    for (const pick of chooseWords(post, candidates, remaining * 2, {learnCost, observed, noProbe})) {
+    const missing: {word: string; probe: boolean; probeSkill?: 'active'}[] = [];
+    for (const pick of chooseWords(post, candidates, remaining * 2, {learnCost, observed, noProbe, useWeight: useWeightOf, observedUse})) {
         // mamy komplet: idziemy dalej tylko po to, żeby przygotować definicje na następny raz
         const word = wordAt.get(pick.rank)!;
         const def = await findDefinition(word);
         if (!def) {
-            missing.push({word, probe: pick.probe});
+            missing.push({word, probe: pick.probe, probeSkill: pick.skill});
         } else if (isProperName(def)) { // definicja świeższa niż lista nazw
             names.add(def.word);
         } else if (result.length < count && !isTaken(def)) { // ponownie: definicja mogła powstać po zapytaniu o pisownie
             take(def);
-            result.push({def, probe: pick.probe});
+            result.push({def, probe: pick.probe, ...(pick.skill ? {probeSkill: pick.skill} : {})});
         }
     }
     // pierwszy raz w tym języku: nie ma nic gotowego, więc czekamy na jedno słowo
     while (!result.length && missing.length && budget.lexifyCalls > 0) {
-        const {word, probe} = missing.shift()!;
+        const {word, probe, probeSkill} = missing.shift()!;
         budget.lexifyCalls--;
         const def = (await lexifyDefine(word, lang)) ? await findDefinition(word) : null;
         if (def && isProperName(def)) names.add(def.word);
         else if (def && !isTaken(def)) {
             take(def);
-            result.push({def, probe});
+            result.push({def, probe, ...(probeSkill ? {probeSkill} : {})});
         }
     }
     for (const {word} of missing) prepare(word);
@@ -585,6 +589,7 @@ const settingsBody = z.object({
     newPerDayByLang: z.partialRecord(langSchema, z.number().int().min(0).max(100)).optional(),
     maxReviewsPerDay: z.number().int().min(10).max(1000).optional(),
     activeGoalByLang: z.partialRecord(langSchema, z.number().int().min(0).max(20_000)).optional(),
+    balanceByLang: z.partialRecord(langSchema, z.number().min(BALANCE_MIN).max(BALANCE_MAX)).optional(),
     targetByLang: z.partialRecord(langSchema, z.object({active: targetSchema, passive: targetSchema})).optional(),
     interests: z.array(z.string().trim().min(2).max(40)).max(MAX_INTERESTS).optional(),
     tone: z.string().trim().max(120).optional(),
@@ -604,18 +609,36 @@ async function putSettings(req: FastifyRequest) {
     if (body.newPerDayByLang) set.newPerDayByLang = body.newPerDayByLang;
     if (body.maxReviewsPerDay !== undefined) set.maxReviewsPerDay = body.maxReviewsPerDay;
     if (body.activeGoalByLang) set.activeGoalByLang = body.activeGoalByLang;
+    for (const [lang, balance] of Object.entries(body.balanceByLang ?? {})) set[`balanceByLang.${lang}`] = balance;
     if (body.explainVia) set.explainVia = body.explainVia;
     if (body.tone !== undefined) set.tone = body.tone;
     if (body.interests) set.interests = body.interests.filter((t, i, all) => all.findIndex((x) => normalize(x) === normalize(t)) === i);
-    const before = body.targetByLang ? (await loadUser(database, uid)).targetByLang ?? {} : {};
+    const old = body.targetByLang || body.balanceByLang ? await loadUser(database, uid) : null;
+    const before = old?.targetByLang ?? {};
+    const moved = Object.entries(body.balanceByLang ?? {}).filter(([lang, b]) => b !== (old?.balanceByLang?.[lang as Lang] ?? BALANCE_DEFAULT)).map(([lang]) => lang);
     if (body.targetByLang) set.targetByLang = mergeTargets(before, body.targetByLang);
     await database.collection('users').updateOne({_id: uid}, {$set: set});
-    if (body.targetByLang) {
+    if (old) {
         const user = await loadUser(database, uid);
         const {activeGoalByLang} = settingsOf(user);
-        await reschedule(database, uid, before, await planFor(database, user), (lang) => activeGoalByLang[lang as Lang] ?? DEFAULT_ACTIVE_GOAL, user.memoryModel === dualVersion);
+        await reschedule(database, uid, before, await planFor(database, user), (lang) => activeGoalByLang[lang as Lang] ?? DEFAULT_ACTIVE_GOAL, user.memoryModel === dualVersion, moved);
     }
     return getMe(req);
+}
+
+// Jaką część zwykłego tekstu rozumiesz i ile z tego umiesz użyć: słowa z nauki według pamięci, reszta z krzywej słownictwa
+async function knowledgeOf(database: Db, uid: ObjectId, lang: Lang, cards: CardDoc[], plan: Plan, now: Date): Promise<{coverage: Coverage; useChecks: {n: number; ok: number}}> {
+    const evidence = await vocabEvidence(database, uid, lang);
+    const known = new Map<string, KnownWord>();
+    for (const e of evidence) if (e.kind === 'probe' && !e.ok) known.set(e.word, e.skill === 'active' ? {active: PROBE.b} : {passive: PROBE.b, active: PROBE.b});
+    for (const c of cards) {
+        if (!c.last_review) continue;
+        const r = retrievability(c, now);
+        const {passive, active} = c.dual ? chancesOf(plan, lang, c.dual, now) : {passive: r, active: null};
+        known.set(c.word, {...(passive === null ? {} : {passive}), ...(active === null ? {} : {active})});
+    }
+    const use = evidence.filter((e) => e.skill === 'active');
+    return {coverage: coverage(jointPosterior(evidence), await wordList(database, lang), known), useChecks: {n: use.length, ok: use.filter((e) => e.ok).length}};
 }
 
 // Suwaki celów: ile powtórek dziennie oznacza każdy cel i jak trafne są prognozy
@@ -639,8 +662,14 @@ async function getTargets(req: FastifyRequest) {
     const days = [...byDay.values()].sort((a, b) => a - b);
     const goal = (c: CardDoc) => goalOf(c.rank, activeGoalByLang[c.lang as Lang] ?? DEFAULT_ACTIVE_GOAL);
     const remembered = user.memoryModel === dualVersion ? await withMemory(database, user._id, cards, goal) : cards;
+    const plan: Plan = {targets: user.targetByLang ?? {}, calibration, balance: user.balanceByLang};
     return {
-        groups: targetGroups(remembered, calibration, goal, endOfDay(now, tz), user.targetByLang),
+        groups: targetGroups(remembered, plan, goal, endOfDay(now, tz)),
+        knowledge: await Promise.all(learningLanguages.map(async (lang) => ({
+            lang, balance: user.balanceByLang?.[lang] ?? BALANCE_DEFAULT,
+            ...await knowledgeOf(database, user._id, lang, remembered.filter((c) => c.lang === lang), plan, now),
+            shares: useShares(remembered.filter((c) => c.lang === lang && goal(c) === 'use'), plan, now),
+        }))),
         usualPerDay: days[Math.floor(days.length / 2)] ?? null, check,
     };
 }
@@ -664,6 +693,7 @@ type SessionItem = {
     explain: { via: Lang; mono: boolean };
     definition: ReturnType<typeof publicDefinition>;
     probe?: boolean;
+    probeSkill?: 'active'; // sprawdzenie, czy umiesz użyć słowa
     queued?: QueuedMeta;
 };
 
@@ -744,27 +774,17 @@ async function getSession(req: FastifyRequest) {
     // powtórki czekające już w kolejce na urządzeniu też mieszczą się w limicie
     const reviewSlots = Math.max(0, load.left - (allDue.length - dueCandidates.length));
     const dualSession = user.memoryModel === dualVersion;
-    if (dualSession) {
-        const missing = dueCandidates.filter(c => !c.dual);
-        const byId = new Map(missing.map(c => [String(c.definitionId), c]));
-        if (missing.length) {
-            const rows = database.collection<Observation & {definitionId:ObjectId}>('srs_reviews').find(
-                {userId:uid, committed:true, definitionId:{$in:missing.map(c => c.definitionId)}} as object,
-                {projection:{definitionId:1, mode:1, reviewedAt:1, rating:1, committed:1}},
-            ).sort({reviewedAt:1, _id:1});
-            for await (const row of rows) {
-                const c = byId.get(String(row.definitionId))!;
-                c.dual = replayStep(c.dual ?? {}, row, goal(c));
-            }
-        }
-    }
-    const plan = Object.keys(user.targetByLang ?? {}).length ? await planFor(database, user) : null;
-    const dueCards = dueCandidates
+    const remembered = dualSession ? await withMemory(database, uid, dueCandidates, goal) : dueCandidates;
+    const plan = dualSession || Object.keys(user.targetByLang ?? {}).length ? await planFor(database, user) : null;
+    const dueCards = remembered
         .map(c => {
-            const q = dualSession && c.dual ? question(c.dual, now, goal(c), false) : undefined;
-            return {c, r:q?.r ?? retrievability(c, now), target:q?.mode === 'recognize' ? RETENTION.understand : requiredChance(plan, c.lang, goal(c))};
+            const q = dualSession && c.dual ? question(c.dual, now, goal(c), false, gainFor(plan!, c.lang)) : undefined;
+            // najpierw słowa, na których zyskasz najwięcej: częstość (prawo Zipfa) × brakująca znajomość
+            const value = dualSession && c.dual ? bestGain(goal(c) === 'use' ? gainFor(plan!, c.lang)(c.dual, now)
+                : {meaning: 1 - (chancesOf(plan!, c.lang, c.dual, now).passive ?? 0), use: 0}) / c.rank : 0;
+            return {c, value, r:q?.r ?? retrievability(c, now), target:q?.mode === 'recognize' ? RETENTION.understand : requiredChance(plan, c.lang, goal(c))};
         })
-        .sort((a,b) => a.r / a.target - b.r / b.target || a.c.rank - b.c.rank)
+        .sort((a,b) => b.value - a.value || a.r / a.target - b.r / b.target || a.c.rank - b.c.rank)
         .slice(0, Math.min(limit, reviewSlots));
 
     // W eksperymencie zaległość mierzymy w dniach powtórek przy limicie użytkownika.
@@ -772,7 +792,7 @@ async function getSession(req: FastifyRequest) {
         : load.waiting > 100 ? 0 : load.waiting > 50 ? 0.5 : 1;
     const budget = {lexifyCalls: MAX_LEXIFY_CALLS_PER_SESSION};
     const newLeft: Record<string, number> = {};
-    const freshDefs: {def: DefinitionDoc; probe: boolean; queued?: QueuedMeta}[] = [];
+    const freshDefs: {def: DefinitionDoc; probe: boolean; probeSkill?: 'active'; queued?: QueuedMeta}[] = [];
     const freeSlots = Math.max(0, limit - dueCards.length);
     const perLangSlots = Math.max(1, Math.ceil(Math.max(freeSlots, Math.ceil(limit * 0.3)) / activeLangs.length));
     for (const lang of activeLangs) {
@@ -783,7 +803,8 @@ async function getSession(req: FastifyRequest) {
         const allowance = dualSession ? Math.max(0, Math.round(langLimit * throttle) - pending)
             : Math.floor(Math.max(0, langLimit - pending) * throttle);
         newLeft[lang] = allowance;
-        const defs = await nextNewDefinitions(database, uid, lang, Math.min(allowance, perLangSlots), budget, excluded);
+        const defs = await nextNewDefinitions(database, uid, lang, Math.min(allowance, perLangSlots), budget, excluded,
+            dualSession ? (rank) => (goal({lang, rank}) === 'use' ? useWeight(user.balanceByLang?.[lang]) : 0) : undefined);
         freshDefs.push(...defs.filter((d) => !excluded.includes(d.def._id.toHexString())).slice(0, Math.min(allowance, perLangSlots)));
     }
 
@@ -796,15 +817,15 @@ async function getSession(req: FastifyRequest) {
         if (!def) return [];
         return [{
             kind: 'review' as const, dualRecall: dualSession, lang: c.lang, mode: dualSession && c.dual
-                ? question(c.dual, now, goal(c), isFunctionWord(def.examples)).mode
+                ? question(c.dual, now, goal(c), isFunctionWord(def.examples), gainFor(plan!, c.lang)).mode
                 : modeFor(c, isFunctionWord(def.examples), goal(c)), goal: goal(c), dueAt: c.due.toISOString(),
             card: {state: c.state, stability: c.stability, reps: c.reps, lapses: c.lapses, retrievability: r},
             explain: explainFor(c.lang as Lang, explainVia[c.lang as Lang], c, mature[c.lang] ?? 0),
             definition: publicDefinition(def),
         }];
     });
-    const newItems = freshDefs.map(({def: d, probe, queued}) => ({
-        kind: 'new' as const, dualRecall: dualSession, lang: d.lang, mode: 'learn' as const, goal: goal(d), probe,
+    const newItems = freshDefs.map(({def: d, probe, probeSkill, queued}) => ({
+        kind: 'new' as const, dualRecall: dualSession, lang: d.lang, mode: 'learn' as const, goal: goal(d), probe, ...(probeSkill ? {probeSkill} : {}),
         ...(queued ? {queued} : {}),
         explain: explainFor(d.lang, explainVia[d.lang], null, mature[d.lang] ?? 0),
         definition: publicDefinition(d),
@@ -1005,6 +1026,7 @@ const reviewBody = z.object({
     sentenceSource: z.enum(['everyday', 'interest', 'own', 'examples']).optional(),
     // pierwsze zetknięcie z nowym słowem jako pytanie (bez nauki) — dowód dla modelu znajomości słownictwa
     probe: z.boolean().optional(),
+    probeSkill: z.literal('active').optional(), // próba użycia; brak = próba rozumienia (też `chunk` na starym modelu pamięci)
     // identyfikator odpowiedzi nadany przez aplikację: ponowienie z tym samym id zwraca zapisany wynik
     clientEventId: z.string().min(8).max(64).optional(),
     // odpowiedź czekała na telefonie/komputerze na powrót sieci: liczy się chwila odpowiedzi (answeredAt), nie wysłania
@@ -1173,6 +1195,7 @@ async function saveReview(uid: ObjectId, body: z.infer<typeof reviewBody>) {
         practice: body.practice ?? false, medianLatency,
         sessionId: body.sessionId ?? null, attempt: body.attempt ?? null, gapCards: body.gapCards ?? null,
         gapMs: body.gapMs ?? null, variant: body.variant ?? null, prompt: body.prompt ?? null, shownTranslation: body.shownTranslation ?? null, sentenceSource: body.sentenceSource ?? null, probe: body.probe ?? false,
+        ...(body.probe && body.probeSkill ? {probeSkill: body.probeSkill} : {}), // sprawdzone użycie: osobna krzywa
         stateBefore: existing?.state ?? State.New, stateAfter: card?.state ?? State.New,
         // przewidywana przez FSRS szansa przypomnienia w chwili pytania (do wykresu kalibracji)
         retrievabilityBefore: forecast ? (productive(body.mode) ? forecast.active : forecast.passive)
@@ -1666,7 +1689,7 @@ async function getVocabModel(req: FastifyRequest) {
     const started = new Set(cards.map((c) => rankOf.get(c.word)).filter((r): r is number => Boolean(r)));
     const recalledNow = cards.reduce((s, c) => s + (c.state === State.New ? 0 : retrievability(c, now)), 0);
     const count = (kind: string) => {
-        const e = evidence.filter((x) => x.kind === kind);
+        const e = evidence.filter((x) => x.kind === kind && x.skill !== 'active');
         return {n: e.length, ok: e.filter((x) => x.ok).length, maxRank: e.reduce((m, x) => Math.max(m, x.rank), 0)};
     };
     return {
@@ -1674,7 +1697,11 @@ async function getVocabModel(req: FastifyRequest) {
         ...summarize(posterior(evidence), CURVE_RANKS, started),
         observed: {started: cards.length, recalledNow},
         evidenceSummary: {probe: count('probe'), firstReview: count('first-review')},
-        evidence: evidence.map(({rank, ok, kind}) => ({rank, ok, kind})),
+        evidence: evidence.map(({rank, ok, kind, skill}) => ({rank, ok, kind, ...(skill ? {skill} : {})})),
+        use: {
+            curve: summarize(useCurve(jointPosterior(evidence)), CURVE_RANKS, started).curve,
+            n: evidence.filter((e) => e.skill === 'active').length, ok: evidence.filter((e) => e.skill === 'active' && e.ok).length,
+        },
     };
 }
 

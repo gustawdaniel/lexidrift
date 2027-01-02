@@ -5,6 +5,7 @@ import type {Db, ObjectId} from 'mongodb';
 import type {Grade} from 'ts-fsrs';
 import {shared, trials, type Trial} from './calibration';
 import {dualVersion, fitted, probability, replayStep, step, type Observation, type Pair} from './dual';
+import {asksUse, type Gain, gainOf, useWeight} from './knowledge';
 import {type CardDoc, type Goal, goalOf, RETENTION, recallAfter} from './srs';
 
 export type Skill = 'active' | 'passive';
@@ -163,7 +164,22 @@ function spread(days: number, id: string): number {
     return Math.min(MAX_DAYS, Math.round(days * (0.95 + 0.1 * seed)));
 }
 
-export interface Plan {targets: Targets; calibration: Calibration}
+export interface Plan {targets: Targets; calibration: Calibration; balance?: Partial<Record<string, number>>}
+
+// Prawdziwe szanse obu umiejętności; null = nigdy nie ćwiczone
+export function chancesOf(plan: Plan, lang: string, pair: Pair, now: Date) {
+    const of = (skill: Skill) => {
+        const r = probability(pair[skill], now);
+        return r === null ? null : realChance(plan.calibration[skill], lang, r);
+    };
+    const active = of('active');
+    const passive = of('passive');
+    return {active, passive: passive === null ? active : Math.max(passive, active ?? 0)};
+}
+export const gainFor = (plan: Plan, lang: string) => (pair: Pair, now: Date): Gain => {
+    const {passive, active} = chancesOf(plan, lang, pair, now);
+    return gainOf(passive ?? 0, active ?? 0, useWeight(plan.balance?.[lang]));
+};
 export function requiredChance(plan: Plan | null, lang: string, goal: Goal): number {
     const skill = skillOf(goal);
     const target = plan?.targets[lang]?.[skill];
@@ -184,7 +200,7 @@ function governed(card: Scheduled, goal: Goal): boolean {
 // Termin karty przy danym celu; null = cel jej nie dotyczy i zostaje termin z FSRS
 export function dueFor(card: Scheduled, goal: Goal, plan: Plan): {due: Date; scheduled_days: number} | null {
     if (!plan.targets[card.lang]?.[skillOf(goal)] || !governed(card, goal)) return null;
-    return dueAt(card, goal, requiredChance(plan, card.lang, goal));
+    return dueAt(card, goal, requiredChance(plan, card.lang, goal), plan);
 }
 
 // Zwykły termin FSRS. Karty przesunięte przed 2027-01-02 16:30 go nie zapamiętały: dla nich liczymy najbliższy.
@@ -195,29 +211,31 @@ function fsrsDate(card: Scheduled, shifted: boolean) {
 
 const after = (card: Scheduled, days: number) => ({due: new Date(+card.last_review! + days * DAY), scheduled_days: days});
 
-// Ile dni od ostatniej powtórki znaczenie jest na tyle pewne, że question() zapyta o użycie. Pół dnia zapasu: pytanie pada o dowolnej porze dnia.
-function meaningDays(card: Scheduled): number {
-    const p = card.dual?.passive;
-    if (!p?.last_review) return 0;
-    return Math.floor((+p.last_review - +card.last_review!) / DAY + p.stability * spanFor(RETENTION.understand) - 0.5);
-}
-
-// Cel czynny przesuwa termin tylko tam, gdzie w tym terminie padnie pytanie o użycie słowa. Gdy znaczenie osłabnie wcześniej,
-// aplikacja zapyta najpierw o nie, więc słowo wraca w zwykłym terminie FSRS (wyższy cel ściągał kiedyś głównie pytania o znaczenie).
-export function planDays(card: Scheduled, goal: Goal, r: number): {days: number; asks: 'use' | 'meaning'} {
+// Cel czynny przesuwa termin tylko tam, gdzie w tym terminie padnie pytanie o użycie słowa. Gdy więcej da wtedy pytanie o znaczenie,
+// słowo wraca w zwykłym terminie FSRS (wyższy cel ściągał kiedyś głównie pytania o znaczenie).
+export function planDays(card: Scheduled, goal: Goal, r: number, plan: Plan): {days: number; asks: 'use' | 'meaning'} {
     const id = String(card.definitionId);
     const wanted = spread(intervalDays(card.stability, r), id);
     if (goal === 'understand') return {days: wanted, asks: 'meaning'};
     if (!card.dual) return {days: wanted, asks: 'use'};
-    const known = meaningDays(card);
-    if (wanted <= known) return {days: wanted, asks: 'use'};
+    const gain = gainFor(plan, card.lang);
+    // pół dnia zapasu: pytanie pada o dowolnej porze dnia
+    const useAt = (days: number) => asksUse(gain(card.dual!, new Date(+card.last_review! + (days + 0.5) * DAY)));
+    if (useAt(wanted)) return {days: wanted, asks: 'use'};
     const usual = spread(intervalDays(card.stability, RETENTION.use), id);
-    return usual <= known ? {days: known, asks: 'use'} : {days: usual, asks: 'meaning'};
+    if (wanted <= usual || !useAt(usual)) return {days: usual, asks: 'meaning'};
+    let [lo, hi] = [usual, wanted]; // ostatni dzień, w którym zapytamy jeszcze o użycie
+    while (hi - lo > 1) {
+        const mid = (lo + hi) >> 1;
+        if (useAt(mid)) lo = mid;
+        else hi = mid;
+    }
+    return {days: lo, asks: 'use'};
 }
 
 // null = w tym terminie padnie pytanie o znaczenie, więc cel go nie przesuwa
-function dueAt(card: Scheduled, goal: Goal, r: number) {
-    const {days, asks} = planDays(card, goal, r);
+function dueAt(card: Scheduled, goal: Goal, r: number, plan: Plan) {
+    const {days, asks} = planDays(card, goal, r, plan);
     return goal === 'use' && asks === 'meaning' ? null : after(card, days);
 }
 
@@ -250,18 +268,19 @@ export function mergeTargets(old: Targets, change: Targets): Targets {
 }
 
 // Plan użytkownika. Gdy kalibracji nie da się policzyć, cel działa na zwykłej prognozie FSRS, a odpowiedź i tak się zapisuje.
-export async function planFor(db: Db, user: {_id: ObjectId; memoryModel?: string; targetByLang?: Targets}): Promise<Plan> {
+export async function planFor(db: Db, user: {_id: ObjectId; memoryModel?: string; targetByLang?: Targets; balanceByLang?: Plan['balance']}): Promise<Plan> {
     const calibration = await calibrationFor(db, user._id, user.memoryModel).then((c) => c.calibration, (e) => {
         console.error('SRS calibration failed', (e as Error).name);
         return identity();
     });
-    return {targets: user.targetByLang ?? {}, calibration};
+    return {targets: user.targetByLang ?? {}, calibration, balance: user.balanceByLang};
 }
 
 // Po zmianie celu przeliczamy od razu terminy słów, których dotyczy. Pamięć (stabilność, trudność) zostaje nietknięta.
-export async function reschedule(db: Db, userId: ObjectId, before: Targets, plan: Plan, activeGoal: (lang: string) => number, dual: boolean): Promise<number> {
+export async function reschedule(db: Db, userId: ObjectId, before: Targets, plan: Plan, activeGoal: (lang: string) => number, dual: boolean, moved: string[] = []): Promise<number> {
     const langs = [...new Set([...Object.keys(before), ...Object.keys(plan.targets)])];
-    const changed = (lang: string, skill: Skill) => (before[lang]?.[skill] ?? null) !== (plan.targets[lang]?.[skill] ?? null);
+    // moved: przesunięty suwak rozumienie–używanie zmienia, o co padnie pytanie, a więc i zasięg celu czynnego
+    const changed = (lang: string, skill: Skill) => (skill === 'active' && moved.includes(lang) && plan.targets[lang]?.active !== undefined) || (before[lang]?.[skill] ?? null) !== (plan.targets[lang]?.[skill] ?? null);
     const touched = langs.filter((l) => changed(l, 'active') || changed(l, 'passive'));
     if (!touched.length) return 0;
     const cards = db.collection<CardDoc>('srs_cards');
@@ -285,7 +304,8 @@ export interface TargetPoint {target: number; perDay: number; meaning: number; r
 export interface TargetGroup {lang: string; skill: Skill; words: number; answers: number; current: Omit<TargetPoint, 'target'>; points: TargetPoint[]}
 
 // Ile powtórek dziennie oznacza każdy cel przy obecnej stabilności słów, ile to naprawdę da i ile słów czekałoby już dziś
-export function targetGroups(cards: CardDoc[], calibration: Calibration, goal: (c: CardDoc) => Goal, dueBy: Date, targets: Targets = {}): TargetGroup[] {
+export function targetGroups(cards: CardDoc[], plan: Plan, goal: (c: CardDoc) => Goal, dueBy: Date): TargetGroup[] {
+    const {calibration, targets} = plan;
     const groups = new Map<string, {lang: string; goal: Goal; cards: CardDoc[]}>();
     for (const c of cards) {
         if (!c.last_review || !c.stability) continue;
@@ -301,7 +321,7 @@ export function targetGroups(cards: CardDoc[], calibration: Calibration, goal: (
             let perDay = 0, meaning = 0, real = 0, due = 0;
             for (const c of list) {
                 const stability = (g === 'use' && !(c as Scheduled).replayed ? c.dual?.active?.stability : undefined) ?? c.stability;
-                const {days, asks} = planDays({...c, stability}, g, r);
+                const {days, asks} = planDays({...c, stability}, g, r, plan);
                 if (g === 'use' && asks === 'meaning') meaning += 1 / days;
                 else {
                     perDay += 1 / days;
@@ -318,7 +338,7 @@ export function targetGroups(cards: CardDoc[], calibration: Calibration, goal: (
         const all = Array.from({length: steps + 1}, (_, i) => {
             const target = Math.round((TARGET_MIN + i / 100) * 100) / 100;
             const r = fsrsChance(curve, lang, target);
-            return {r, point: {target, ...at(r, (c) => (governed(c, g) ? dueAt(c, g, r) ?? fsrsDate(c, Boolean(targets[lang]?.[skill])) : c).due)}};
+            return {r, point: {target, ...at(r, (c) => (governed(c, g) ? dueAt(c, g, r, plan) ?? fsrsDate(c, Boolean(targets[lang]?.[skill])) : c).due)}};
         });
         // tylko cele, które coś zmieniają: od najniższego potwierdzonego danymi do pierwszego z największą możliwą liczbą powtórek
         const first = Math.max(0, all.filter(({r}) => r <= curve.low).length - 1);
@@ -328,4 +348,18 @@ export function targetGroups(cards: CardDoc[], calibration: Calibration, goal: (
             points: all.slice(first, Math.max(top, first) + 1).map(({point}) => point),
         };
     }).sort((a, b) => a.lang.localeCompare(b.lang) || a.skill.localeCompare(b.skill));
+}
+
+// Ile pytań dotyczyłoby użycia przy każdym ustawieniu suwaka: liczone w chwili terminu, bo wtedy pada pytanie
+export const BALANCE_STEPS = Array.from({length: 19}, (_, i) => Math.round((i + 1) * 5) / 100);
+export function useShares(cards: CardDoc[], plan: Plan, now: Date): {balance: number; share: number}[] {
+    const chances = cards.flatMap((c) => {
+        if (!c.dual || !c.last_review) return [];
+        const {passive, active} = chancesOf(plan, c.lang, c.dual, new Date(Math.max(+c.due, +now)));
+        return [{passive: passive ?? 0, active: active ?? 0}];
+    });
+    if (!chances.length) return [];
+    return BALANCE_STEPS.map((balance) => ({
+        balance, share: Math.round(chances.filter((c) => asksUse(gainOf(c.passive, c.active, useWeight(balance)))).length / chances.length * 100) / 100,
+    }));
 }

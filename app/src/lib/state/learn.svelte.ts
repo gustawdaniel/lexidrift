@@ -687,7 +687,7 @@ class LearnState {
 		return {
 			key: `${item.definition.id}:${this.seq++}`,
 			item,
-			mode: item.kind === 'new' && item.probe ? (!item.dualRecall && item.definition.functionWord ? 'chunk' : 'recognize') : item.mode,
+			mode: item.kind === 'new' && item.probe ? item.probeSkill === 'active' ? (item.definition.functionWord ? 'chunk' : 'cloze') : (!item.dualRecall && item.definition.functionWord ? 'chunk' : 'recognize') : item.mode,
 			isNew: item.kind === 'new',
 			isProbe: item.kind === 'new' && Boolean(item.probe),
 			isPractice: item.kind === 'practice',
@@ -829,7 +829,8 @@ class LearnState {
 				gapCards: entry.shownAtIndex === null ? undefined : this.shownCount - entry.shownAtIndex,
 				gapMs,
 				variant: VARIANT,
-				probe: entry.isProbe || undefined
+				probe: entry.isProbe || undefined,
+				probeSkill: entry.isProbe ? entry.item.probeSkill : undefined
 		};
 		return { attempts, streak, errors, graduates, commit, knownOnProbe, body };
 	}

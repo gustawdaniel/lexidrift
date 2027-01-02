@@ -16,6 +16,7 @@
 	let maxReviews = $state(60);
 	let activeGoal = $state<Partial<Record<Lang, number>>>({});
 	let targets = $state<Targets>({});
+	let balance = $state<Partial<Record<Lang, number>>>({});
 	let targetsKey = $state(0); // po zapisie suwaki liczą się od nowa
 	let interests = $state<string[]>([]);
 	let tone = $state('');
@@ -33,6 +34,7 @@
 		maxReviews = me.maxReviewsPerDay ?? 60;
 		activeGoal = { ...me.activeGoalByLang };
 		targets = { ...me.targetByLang };
+		balance = { ...me.balanceByLang };
 		interests = [...(me.interests ?? [])];
 		tone = me.tone ?? '';
 		explainVia = { ...me.explainVia };
@@ -62,6 +64,7 @@
 					maxReviewsPerDay: Math.max(10, Math.min(1000, Math.round(maxReviews) || 60)),
 					activeGoalByLang: Object.fromEntries(learning.map((l) => [l, Math.max(0, Math.min(20_000, Math.round(activeGoal[l] ?? DEFAULT_GOAL)))])),
 					targetByLang: $state.snapshot(targets),
+					balanceByLang: $state.snapshot(balance),
 					interests: $state.snapshot(interests),
 					tone: tone.trim(),
 					explainVia: Object.fromEntries(learning.map((l) => [l, explainVia[l] ?? native]))
@@ -151,7 +154,7 @@
 		<p class="mt-2 text-[13px] text-muted">Words closest to being forgotten come first; the rest moves to the next days. You can always ask for more after a session.</p>
 	</div>
 
-	{#key targetsKey}<RecallTargets bind:targets limit={maxReviews} />{/key}
+	{#key targetsKey}<RecallTargets bind:targets bind:balance limit={maxReviews} />{/key}
 
 	<TopicPicker bind:topics={interests} bind:tone />
 

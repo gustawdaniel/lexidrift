@@ -1,10 +1,11 @@
 <script lang="ts">
 	import { onMount } from 'svelte';
-	import { api, errorMessage, type RecallTargets, type TargetGroup, type Targets } from '#lib/state/api.js';
+	import { api, errorMessage, type Knowledge, type RecallTargets, type Share, type TargetGroup, type Targets } from '#lib/state/api.js';
 	import { LANG_FLAG, LANG_NAME, type Lang } from '#lib/langs.js';
 
 	// Suwak na język i rodzaj pamięci. Zakres przychodzi z API: tylko cele osiągalne i potwierdzone odpowiedziami ucznia.
-	let { targets = $bindable(), limit }: { targets: Targets; limit: number } = $props();
+	// Drugi suwak (balance) mówi, ile warte jest używanie wobec rozumienia: od niego zależy, o co pytamy i które nowe słowa wybieramy.
+	let { targets = $bindable(), balance = $bindable(), limit }: { targets: Targets; balance: Partial<Record<Lang, number>>; limit: number } = $props();
 
 	let data = $state<RecallTargets | null>(null);
 	let error = $state('');
@@ -28,6 +29,12 @@
 	};
 	const set = (g: TargetGroup, v: number | null) => (targets = { ...targets, [g.lang]: { ...targets[g.lang], [g.skill]: v } });
 
+	const range = (s: Share) => (Math.round(s.hi * 100) - Math.round(s.lo * 100) < 2 ? pc(s.mean) : `${pc(s.mean)} (${pc(s.lo)}–${pc(s.hi)})`);
+	const knowledge = (l: Lang) => data?.knowledge?.find((k) => k.lang === l);
+	const useShare = (k: Knowledge) => {
+		const at = balance[k.lang] ?? k.balance;
+		return k.shares.length ? k.shares.reduce((a, b) => (Math.abs(b.balance - at) < Math.abs(a.balance - at) ? b : a)).share : null;
+	};
 	const langs = $derived([...new Set((data?.groups ?? []).map((g) => g.lang))] as Lang[]);
 	const total = $derived((data?.groups ?? []).reduce((s, g) => s + effect(g).perDay + (effect(g).meaning ?? 0), 0));
 	const due = $derived((data?.groups ?? []).reduce((s, g) => s + effect(g).due, 0));
@@ -36,7 +43,7 @@
 <div>
 	<h2 class="label-caps mb-2">How much I want to remember</h2>
 	<p class="max-w-prose text-[13px] text-muted">
-		The share of reviews you want to get right at the first try, without a hint. A higher target brings words back sooner, so it costs more reviews. The numbers come from your own answers.
+		The first slider says what matters more to you in a language. It decides what you are asked and which new words come first. The others set the share of reviews you want to get right at the first try, without a hint: a higher target brings words back sooner, so it costs more reviews.
 	</p>
 
 	{#if error}
@@ -46,10 +53,32 @@
 	{:else if !data.groups.length}
 		<p class="mt-3 text-sm text-muted">Targets appear here after your first reviews.</p>
 	{:else}
-		<div class="mt-4 space-y-5">
+		<div class="mt-4 space-y-7">
 			{#each langs as l (l)}
 				<div>
 					<h3 class="text-sm font-medium">{LANG_FLAG[l]} {LANG_NAME[l]}</h3>
+					{#if knowledge(l)}
+						{@const k = knowledge(l)!}
+						{@const share = useShare(k)}
+						<p class="mt-1 text-[13px] text-muted">
+							Of everyday text you understand <b class="font-medium text-ink">{range(k.coverage.passive)}</b> and can use <b class="font-medium text-ink">{range(k.coverage.active)}</b>{#if !k.useChecks.n}. The second number is a rough guess until the first quick checks of use{/if}.
+						</p>
+						<div class="mt-2">
+							<div class="flex items-baseline justify-between gap-3 text-sm text-muted"><span>Understanding</span><span>Using</span></div>
+							<input
+								type="range"
+								class="w-full accent-accent"
+								min="0.05"
+								max="0.95"
+								step="0.01"
+								value={balance[l] ?? k.balance}
+								aria-label="{LANG_NAME[l]}: what matters more, understanding or using words"
+								aria-valuetext={share === null ? undefined : `${pc(share)} of questions ask you to use the word`}
+								oninput={(e) => (balance = { ...balance, [l]: Number(e.currentTarget.value) })}
+							/>
+							{#if share !== null}<p class="text-[13px] text-muted">{pc(share)} of reviews ask you to use the word, {pc(1 - share)} ask what it means</p>{/if}
+						</div>
+					{/if}
 					{#each data.groups.filter((g) => g.lang === l) as g (g.skill)}
 						{@const v = chosen(g)}
 						{@const now = effect(g)}
@@ -88,7 +117,7 @@
 			{#if total > limit}<span class="text-warn">That is above your daily limit of {limit}, so some words will come later than planned.</span>{/if}
 		</p>
 		<p class="mt-2 text-[13px] text-muted">
-			Automatic keeps the plain FSRS dates. The expected result can stay below the target, because no word comes back sooner than the next day. Words whose meaning is still weak keep their usual dates: you are asked for the meaning first. As words get stronger, the same target costs fewer reviews. Dates change when you save.
+			Automatic keeps the plain FSRS dates. The expected result can stay below the target, because no word comes back sooner than the next day. Words that will be asked for their meaning keep their usual dates. As words get stronger, the same target costs fewer reviews. Dates change when you save.
 			{#if data.check.n >= 20}
 				Checked on your last {data.check.n} first tries: the error of these forecasts is {data.check.calibrated.toFixed(2)}, of plain FSRS {data.check.fsrs.toFixed(2)} (lower is better).
 			{/if}

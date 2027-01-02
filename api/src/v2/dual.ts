@@ -1,5 +1,6 @@
 import {createEmptyCard, Rating, type Card, type Grade} from 'ts-fsrs';
 import {type Goal, type ReviewMode, RETENTION, recallAfter, schedulers} from './srs';
+import type {Gain} from './knowledge';
 
 export type Pair = {passive?: Card; active?: Card};
 export type Matrix = {recognize: number; missRecognition: number; produce: number; missProduction: number};
@@ -53,11 +54,11 @@ export function replaySaved(pair: Pair, r: Observation & {skillChanges?: SkillCh
     return next;
 }
 
-// Rozpoznawanie chroni słabą pamięć bierną. Gdy znaczenie jest dostępne,
-// ćwiczymy użycie słowa w zakresie wybranym przez użytkownika.
-export function question(pair: Pair, now: Date, goal: Goal, functional: boolean): {mode: ReviewMode; r: number} {
+// Pytamy o to, co da więcej: znaczenie albo użycie (knowledge.ts), według prawdziwych szans i suwaka ucznia.
+export function question(pair: Pair, now: Date, goal: Goal, functional: boolean, gain: (pair: Pair, now: Date) => Gain): {mode: ReviewMode; r: number} {
     const passive = probability(pair.passive, now) ?? 0;
-    if (goal === 'understand' || passive < RETENTION.understand) return {mode:'recognize', r:passive};
+    const g = goal === 'understand' ? null : gain(pair, now);
+    if (!g || g.use <= g.meaning) return {mode:'recognize', r:passive};
     const active = probability(pair.active, now) ?? 0;
     return {mode: functional ? 'chunk' : active < RETENTION.use ? 'produce' : 'cloze', r:active};
 }

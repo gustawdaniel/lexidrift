@@ -130,7 +130,7 @@ async function recalculate(db: Db, original: Row): Promise<CardResult> {
     const cards = db.collection<CardDoc>('srs_cards');
     const doc = await cards.findOne({userId, definitionId});
     if (!doc) return 'not-needed';
-    const user = await db.collection('users').findOne({_id: userId}, {projection: {activeGoalByLang: 1, memoryModel: 1, targetByLang: 1}});
+    const user = await db.collection('users').findOne({_id: userId}, {projection: {activeGoalByLang: 1, memoryModel: 1, targetByLang: 1, balanceByLang: 1}});
     const goal = goalOf(doc.rank, user?.activeGoalByLang?.[doc.lang] ?? DEFAULT_ACTIVE_GOAL);
     const rest = await db.collection<Row>('srs_reviews').find({userId, definitionId, committed: true, _id: {$ne: original._id}} as object,
         {projection: {mode: 1, reviewedAt: 1, rating: 1, committed: 1}}).toArray() as Row[];

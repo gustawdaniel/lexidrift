@@ -4,6 +4,8 @@
 // Wybór nowych słów (chooseWords): największa oczekiwana wartość nauki, bez sztywnych progów i proporcji — początkujący
 // dostaje kolejność frekwencyjną, zaawansowany słowa sprzed granicy wiedzy, sprawdzane jednym pytaniem zamiast nauki.
 
+import {asksUse, bestGain, gainOf} from './knowledge';
+
 // Dowód o znajomości słowa z jawnym modelem pomiaru: P(ok | znał) = a, P(ok | nie znał) = b.
 // - quick check (nowe słowo jako pytanie przed nauką): a = 0.95, b = 0.05 — mocny dowód,
 // - pierwsza zaplanowana powtórka (≥ 1 dzień po nauce): a = 0.88 (szum ćwiczeń, ε z Memory science), b = 0.5
@@ -14,6 +16,7 @@ export interface Evidence {
     a: number;
     b: number;
     kind: 'probe' | 'first-review';
+    skill?: 'active'; // sprawdzono użycie, nie samo znaczenie
 }
 export const PROBE = {a: 0.95, b: 0.05};
 export const FIRST_REVIEW = {a: 0.88, b: 0.5};
@@ -34,12 +37,38 @@ const PRIOR_SD = 1.8;
 export const pKnow = (rank: number, lnTheta: number, beta: number) => 1 / (1 + Math.exp(beta * (Math.log(rank) - lnTheta)));
 
 export interface Posterior {
-    cells: {lnTheta: number; beta: number; w: number}[]; // znormalizowane wagi
+    cells: {lnTheta: number; beta: number; w: number; gap?: number}[]; // znormalizowane wagi; gap = o ile (w ln rangi) używanie jest za rozumieniem
     n: number;
 }
 
+// Używanie to ta sama krzywa przesunięta w stronę częstszych słów: θ używania = θ rozumienia · exp(−gap), gap ≥ 0,
+// więc nigdy nie wychodzi ponad rozumienie. Prior szeroki: wykładniczy, średnio 4 razy mniejszy zasób.
+const GAPS = Array.from({length: 15}, (_, i) => i * 0.4);
+const PRIOR_GAP = Math.log(4);
+
+// Rozumienie i używanie razem. Krzywa rozumienia pochodzi wyłącznie z jej własnych dowodów: oblane użycie nie mówi, że słowa
+// nie rozumiesz, więc sprawdzenia użycia uczą tylko luki. Komórki o znikomej wadze odpadają, bo liczymy to przy każdej sesji.
+export function jointPosterior(evidence: Evidence[]): Posterior {
+    const use = evidence.filter((e) => e.skill === 'active');
+    const cells = posterior(evidence).cells.filter((c) => c.w > 1e-4).flatMap((c) => {
+        const weights = GAPS.map((gap) => use.reduce((ll, e) => {
+            const q = pKnow(e.rank, c.lnTheta - gap, c.beta);
+            const pOk = q * e.a + (1 - q) * e.b;
+            return ll + Math.log(e.ok ? pOk : 1 - pOk);
+        }, -gap / PRIOR_GAP));
+        const max = Math.max(...weights);
+        const sum = weights.reduce((t, w) => t + Math.exp(w - max), 0);
+        return GAPS.map((gap, k) => ({lnTheta: c.lnTheta, beta: c.beta, gap, w: c.w * Math.exp(weights[k] - max) / sum}));
+    });
+    const sum = cells.reduce((t, c) => t + c.w, 0);
+    return {cells: cells.map((c) => ({...c, w: c.w / sum})), n: evidence.length};
+}
+
+// Samo używanie jako zwykła krzywa, np. do wykresu
+export const useCurve = (joint: Posterior): Posterior => ({n: joint.n, cells: joint.cells.map((c) => ({lnTheta: Math.max(0, c.lnTheta - (c.gap ?? 0)), beta: c.beta, w: c.w}))});
+
 export function posterior(input: (Evidence | Probe)[]): Posterior {
-    const evidence = input.map((e) => ('a' in e ? e : probeEvidence(e)));
+    const evidence = input.map((e) => ('a' in e ? e : probeEvidence(e))).filter((e) => e.skill !== 'active');
     const cells: Posterior['cells'] = [];
     let max = -Infinity;
     for (const lnTheta of LOG_THETA) {
@@ -73,7 +102,7 @@ export function sample(post: Posterior, rnd: () => number = Math.random): {lnThe
 }
 
 // ---- wybór słów: największa oczekiwana wartość nauki ----
-// Wartość słowa o randze r: (1 − P(znasz)) / r — szansa, że go nie znasz × jego częstość (prawo Zipfa).
+// Wartość słowa o randze r: zysk / r, gdzie zysk z samego rozumienia to 1 − P(znasz) (zysk z używania: knowledge.ts) — szansa, że go nie znasz × jego częstość (prawo Zipfa).
 // Bierzemy słowa o największej wartości. Gdy spora szansa, że słowo znasz, najpierw pytamy (quick check); oblane
 // sprawdzenie podnosi wartość słowa (P(znasz) ≈ 0.05), więc wraca do nauki przed kolejnymi, mniej pewnymi.
 // Osobnej premii za "informację" nie ma: sprawdzenia i tak wypadają tam, gdzie model jest niepewny, a premia
@@ -82,6 +111,7 @@ export function sample(post: Posterior, rnd: () => number = Math.random): {lnThe
 export interface Pick {
     rank: number;
     probe: boolean;
+    skill?: 'active'; // sprawdzamy, czy umiesz użyć słowa, które pewnie rozumiesz
     pKnow: number; // średnia a posteriori
 }
 
@@ -89,13 +119,15 @@ export function chooseWords(post: Posterior, candidates: number[], count: number
     learnCost?: number; // ile odpowiedzi kosztuje nauka nowego słowa (z historii); pytanie kosztuje 1
     observed?: Map<number, number>; // ranga → P(znasz) z obserwacji (np. oblane sprawdzenie ≈ 0.05)
     noProbe?: Set<number>; // rangi już sprawdzone — drugi raz nic nowego nie powiedzą
+    useWeight?: (rank: number) => number; // ile warte jest używanie wobec rozumienia (knowledge.ts); brak = liczy się samo rozumienie
+    observedUse?: Map<number, number>; // ranga → P(umiesz użyć) z oblanego sprawdzenia użycia
 } = {}, rnd: () => number = Math.random): Pick[] {
     const learnCost = opts.learnCost ?? 4;
     const free = [...new Set(candidates)].sort((a, b) => a - b);
     if (!free.length) return [];
     // kandydaci: najczęstsze nierozpoczęte + rangi rozłożone logarytmicznie + wszystkie oblane sprawdzenia
     const pool = new Set(free.slice(0, 150));
-    for (const r of free) if (opts.observed?.has(r)) pool.add(r);
+    for (const r of free) if (opts.observed?.has(r) || opts.observedUse?.has(r)) pool.add(r);
     for (let k = 0; k < 90; k++) {
         const target = Math.exp((k / 89) * Math.log(50_000));
         let lo = 0, hi = free.length - 1;
@@ -106,29 +138,36 @@ export function chooseWords(post: Posterior, candidates: number[], count: number
         pool.add(free[lo]);
     }
     const ranks = [...pool];
-    const cells = post.cells.filter((c) => c.w > 1e-7);
+    const cells = post.cells.filter((c) => c.w > (post.cells[0]?.gap === undefined ? 1e-7 : 1e-4));
     const w = cells.map((c) => c.w);
     const P = cells.map((c) => ranks.map((r) => opts.observed?.get(r) ?? pKnow(r, c.lnTheta, c.beta)));
+    const weight = ranks.map((r) => opts.useWeight?.(r) ?? 0);
+    const U = weight.some(Boolean) ? cells.map((c, i) => ranks.map((r, j) => Math.min(P[i][j], opts.observedUse?.get(r) ?? pKnow(r, c.lnTheta - (c.gap ?? 0), c.beta)))) : P;
     const out: Pick[] = [];
     const taken = new Set<number>();
     while (out.length < count && taken.size < ranks.length) {
-        let bi = -1, bestValue = -Infinity, bP = 0;
+        let bi = -1, bestValue = -Infinity, bP = 0, bU = 0;
         for (let i = 0; i < ranks.length; i++) {
             if (taken.has(i)) continue;
-            let p = 0;
-            for (let c = 0; c < cells.length; c++) p += w[c] * P[c][i];
-            const value = (1 - p) / ranks[i];
-            if (value > bestValue) [bestValue, bi, bP] = [value, i, p];
+            let p = 0, use = 0;
+            for (let c = 0; c < cells.length; c++) {
+                p += w[c] * P[c][i];
+                use += w[c] * U[c][i];
+            }
+            const value = bestGain(gainOf(p, use, weight[i])) / ranks[i];
+            if (value > bestValue) [bestValue, bi, bP, bU] = [value, i, p, use];
         }
         if (bi < 0) break;
         taken.add(bi);
         // pytanie przed nauką opłaca się, gdy oczekiwana oszczędność nauki przewyższa koszt pytania
         const blocked = opts.observed?.has(ranks[bi]) || opts.noProbe?.has(ranks[bi]);
-        const probe = !blocked && bP * learnCost > 1;
-        out.push({rank: ranks[bi], probe, pKnow: bP});
+        const active = asksUse(gainOf(bP, bU, weight[bi]));
+        const probe = !blocked && (active ? bU : bP) * learnCost > 1;
+        out.push({rank: ranks[bi], probe, pKnow: active ? bU : bP, ...(probe && active ? {skill: 'active' as const} : {})});
         // "fantasy update": wynik losowany z rozkładu predykcyjnego, żeby kolejne wybory w tej porcji nie mierzyły tego samego
         if (probe) {
-            const pyOf = (c: number) => P[c][bi] * PROBE.a + (1 - P[c][bi]) * PROBE.b;
+            const Q = active ? U : P;
+            const pyOf = (c: number) => Q[c][bi] * PROBE.a + (1 - Q[c][bi]) * PROBE.b;
             const y = rnd() < w.reduce((sum, wc, c) => sum + wc * pyOf(c), 0);
             let total = 0;
             for (let c = 0; c < cells.length; c++) {

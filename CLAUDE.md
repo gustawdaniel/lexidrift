@@ -63,6 +63,13 @@ Cel czynny przesuwa tylko słowa, o których użycie padnie wtedy pytanie (`plan
 Każda odpowiedź zapisuje obie prognozy sprzed odpowiedzi (`forecast`, `calibrated`), a `GET /v2/targets` podaje ich porównanie (`check`).
 Nie schodzimy poniżej najniższej szansy, dla której są dane (`low`): krzywa jest płaska i dawałaby przerwy na lata.
 
+## Rozumienie i używanie (`knowledge.ts`)
+
+Cel nauki: Σ częstość × szansa, że słowo znasz, osobno dla rozumienia i używania, z wagą z suwaka (`users.balanceByLang`, per język). Z tego zysku
+(`gainOf`) wynika wybór pytania (`question` w `dual.ts`; bez stałego progu), kolejność powtórek i nowe słowa (`chooseWords`). Znajomość języka licz
+zawsze przez `coverage` + model z `/words/map` (`vocab.ts`), nigdy z samych `srs_cards`: one obejmują tylko słowa zaczęte w aplikacji.
+Krzywa używania = krzywa rozumienia przesunięta o lukę ≥ 0. Uczą ją tylko quick checks użycia (`srs_reviews.probeSkill: 'active'`); nie zmieniają one krzywej rozumienia.
+
 ## Notatki i pomyłki na karcie słowa
 
 Notatka użytkownika: `word_notes` (`userId` + `definitionId`, do 500 znaków, zwykły tekst), API w `api/src/v2/notes.ts`, przychodzi

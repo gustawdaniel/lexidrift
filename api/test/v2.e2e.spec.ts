@@ -292,7 +292,7 @@ describe('recall targets', () => {
     const DAY = 86_400_000;
     async function setup() {
         const app = await testApp();
-        const {id, auth} = await seedUser(db, {memoryModel: 'dual-v1'});
+        const {id, auth} = await seedUser(db, {memoryModel: 'dual-v1', balanceByLang: {[LANG]: 0.9}});
         const headers = {...auth, 'x-tz-offset': String(noonOffset())};
         const definitionId = defs.get('casa')!;
         const reviewed = new Date(Date.now() - 2 * DAY);
@@ -326,6 +326,7 @@ describe('recall targets', () => {
     it('leaves a word alone when its meaning is weak, also when both memories must be replayed from history', async () => {
         const {id, card, put, definitionId, reviewed} = await setup();
         await db.collection('srs_cards').updateOne({userId: id}, {$set: {'dual.passive.stability': 0.5}});
+        await db.collection('users').updateOne({_id: id}, {$unset: {balanceByLang: ''}});
         const before = await card();
         await put({[LANG]: {active: 0.95}});
         expect((await card())!.due).toEqual(before!.due);
@@ -360,6 +361,52 @@ describe('recall targets', () => {
         expect(row!.calibrated.active).toBeCloseTo(row!.forecast.active, 2); // bez historii kalibracja = FSRS
         const c = await card();
         expect(Math.abs(c!.scheduled_days - c!.stability)).toBeLessThan(c!.stability * 0.2);
+    });
+
+    it('the slider understanding–using changes what is asked and is kept per language', async () => {
+        const {app, id, headers, card, put} = await setup();
+        await db.collection('srs_cards').updateOne({userId: id}, {$set: {due: new Date(Date.now() - DAY), 'dual.active.stability': 1}});
+        const asked = async () => (await app.inject({method: 'GET', url: '/v2/session?limit=20', headers})).json().items.find((i: {kind: string}) => i.kind === 'review').mode;
+        const balance = (balanceByLang: object) => app.inject({method: 'PUT', url: '/v2/settings', headers, payload: {balanceByLang}});
+        expect(['produce', 'chunk', 'cloze']).toContain(await asked());
+        const due = (await card())!.due;
+        expect((await balance({[LANG]: 0.05})).json().balanceByLang).toEqual({[LANG]: 0.05});
+        expect(await asked()).toBe('recognize');
+        expect((await card())!.due).toEqual(due);
+        expect((await put({})).json().balanceByLang).toEqual({[LANG]: 0.05});
+        expect((await balance({[LANG]: 1})).statusCode).toBe(400);
+    });
+
+    it('moving the slider moves the dates set by a target for using words, and back', async () => {
+        const {app, headers, card, put} = await setup();
+        const balance = (b: number) => app.inject({method: 'PUT', url: '/v2/settings', headers, payload: {balanceByLang: {[LANG]: b}}});
+        const usual = (await card())!.due;
+        await put({[LANG]: {active: 0.7}});
+        const later = (await card())!.due;
+        expect(+later).toBeGreaterThan(+usual);
+        await balance(0.05); // padłoby pytanie o znaczenie: zostaje zwykły termin FSRS
+        expect((await card())!.due).toEqual(usual);
+        await balance(0.9);
+        expect((await card())!.due).toEqual(later);
+    });
+
+    it('a quick check of use teaches the use curve and leaves the understanding estimate alone', async () => {
+        const {app, id, headers} = await setup();
+        const model = async () => (await app.inject({method: 'GET', url: `/v2/stats/vocab-model?lang=${LANG}`, headers})).json();
+        const before = await model();
+        const res = await app.inject({method: 'POST', url: '/v2/review', headers, payload: {definitionId: String(defs.get('perro')), mode: 'cloze', correct: false, commit: false, probe: true, probeSkill: 'active', answer: 'x', expected: 'perro'}});
+        expect(res.statusCode).toBe(200);
+        expect(await db.collection('srs_reviews').findOne({userId: id, probe: true})).toMatchObject({probeSkill: 'active'});
+        const after = await model();
+        expect(after.curve).toEqual(before.curve);
+        expect(after.evidenceSummary).toEqual(before.evidenceSummary);
+        expect(after.use).toMatchObject({n: 1, ok: 0});
+        for (const [i, c] of after.use.curve.entries()) expect(c.mean).toBeLessThanOrEqual(before.use.curve[i].mean);
+        const {knowledge} = (await app.inject({method: 'GET', url: '/v2/targets', headers})).json();
+        expect(knowledge[0]).toMatchObject({lang: LANG, useChecks: {n: 1, ok: 0}});
+        expect(knowledge[0].coverage.active.mean).toBeLessThanOrEqual(knowledge[0].coverage.passive.mean);
+        const shares = knowledge[0].shares.map((s: {share: number}) => s.share);
+        expect(shares).toEqual([...shares].sort());
     });
 
     it('tells how many reviews a day every target means, for its owner only', async () => {

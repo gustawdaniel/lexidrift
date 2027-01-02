@@ -140,7 +140,7 @@
 {:else if entry}
 	{#if entry.isProbe}
 		<p class="mb-2 text-[13px] text-muted" title="A new word shown as a question first. Right without hints → it goes straight to your known words. Wrong → nothing to learn now: it stays in the pool and comes back when it is the most useful word to learn. Every answer tunes the vocabulary model (Stats → Word map).">
-			Quick check: do you already know this word?
+			{entry.item.probeSkill === 'active' ? 'Quick check: can you use this word yourself?' : 'Quick check: do you already know this word?'}
 		</p>
 	{/if}
 	<div class="card card-lang p-5 sm:p-8" style="--lc:var(--l-{entry.item.lang})">

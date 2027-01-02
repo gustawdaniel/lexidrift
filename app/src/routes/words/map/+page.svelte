@@ -38,7 +38,8 @@
 		n: number;
 		observed: { started: number; recalledNow: number };
 		evidenceSummary: Record<'probe' | 'firstReview', { n: number; ok: number; maxRank: number }>;
-		evidence: { rank: number; ok: boolean; kind: 'probe' | 'first-review' }[];
+		evidence: { rank: number; ok: boolean; kind: 'probe' | 'first-review'; skill?: 'active' }[];
+		use?: { curve: { rank: number; mean: number; lo: number; hi: number }[]; n: number; ok: number };
 	}
 	let models = $state<Record<string, VocabModel>>({});
 	$effect(() => {
@@ -50,9 +51,12 @@
 		}
 	});
 	function modelSeries(m: VocabModel): Series[] {
-		const pts = (kind: string, ok: boolean) => m.evidence.filter((e) => e.kind === kind && e.ok === ok).map((e) => ({ x: e.rank, y: ok ? 1 : 0, note: kind }));
+		const pts = (kind: string, ok: boolean) => m.evidence.filter((e) => e.kind === kind && e.ok === ok && !e.skill).map((e) => ({ x: e.rank, y: ok ? 1 : 0, note: kind }));
 		return [
-			{ key: 'model', label: 'P(you know it)', color: 'var(--viz-pos)', markers: false, points: m.curve.map((c) => ({ x: c.rank, y: c.mean, lo: c.lo, hi: c.hi })) },
+			{ key: 'model', label: 'you understand it', color: 'var(--viz-pos)', markers: false, points: m.curve.map((c) => ({ x: c.rank, y: c.mean, lo: c.lo, hi: c.hi })) },
+			{ key: 'use', label: 'you can use it', color: 'var(--stage-young)', markers: false, dashed: true, points: (m.use?.curve ?? []).map((c) => ({ x: c.rank, y: c.mean, note: `10–90%: ${pc(c.lo)}–${pc(c.hi)}` })) },
+			{ key: 'use-ok', label: 'quick check: could use it', color: viridis(0.9), line: false, points: m.evidence.filter((e) => e.skill && e.ok).map((e) => ({ x: e.rank, y: 1, note: 'use' })) },
+			{ key: 'use-no', label: 'quick check: could not use it', color: viridis(0.3), line: false, points: m.evidence.filter((e) => e.skill && !e.ok).map((e) => ({ x: e.rank, y: 0, note: 'use' })) },
 			{ key: 'rev-ok', label: 'first review ≥1d: kept', color: viridis(0.75), line: false, points: pts('first-review', true) },
 			{ key: 'rev-no', label: 'first review ≥1d: forgot', color: viridis(0.1), line: false, points: pts('first-review', false) },
 			{ key: 'probe-ok', label: 'quick check: known', color: 'var(--stage-mature)', line: false, points: pts('probe', true) },
@@ -150,7 +154,7 @@
 			guide={{
 				why: 'Shows your vocabulary against the frequency list of spoken language, and the model that picks your next new words.',
 				read: 'Curve: Bayesian estimate of P(you know a word) by rank — logistic in log-rank, fitted to your quick checks (band = 10–90% credible interval). Squares: each word in frequency order (column = 10 ranks, row-block = 1000 words), colour = memory stage, grey = not started.',
-				action: 'Each new word is the one with the highest expected value of learning it: P(you do not know it) / rank. Words you missed in a quick check have a high value, so they come back to be taught first. A word starts as a quick check only when P(known) × (answers a new word costs you) > 1.'
+				action: 'Each new word is the one with the highest expected value of learning it: what you are missing / rank. The slider in Settings says how much using the word counts next to understanding it. Words you missed in a quick check have a high value, so they come back to be taught first. A word starts as a quick check only when P(known) × (answers a new word costs you) > 1.'
 			}}
 		>
 			{#if models[l]}
@@ -173,6 +177,11 @@
 						</p>
 					</div>
 				</div>
+				{#if m.use}
+					<p class="mb-2 text-xs text-muted">
+						Dashed line: can you use the word yourself. {m.use.n ? `Checked on ${m.use.n} words, ${m.use.ok} of them right.` : 'Not checked yet, so for now it is only a rough guess below the understanding curve.'}
+					</p>
+				{/if}
 				<LineChart
 					series={modelSeries(m)}
 					kind="linepoints"

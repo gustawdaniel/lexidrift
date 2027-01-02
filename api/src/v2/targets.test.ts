@@ -1,6 +1,6 @@
 import {ObjectId} from 'mongodb';
 import {expect, it} from 'vitest';
-import {compare, fitCurve, planDays, fsrsChance, mergeTargets, realChance, targetGroups, fitCalibration, type Sample} from './targets';
+import {compare, fitCurve, identity, planDays, fsrsChance, mergeTargets, realChance, targetGroups, fitCalibration, type Sample} from './targets';
 import type {CardDoc} from './srs';
 
 // Powtarzalne "losowanie"
@@ -43,7 +43,7 @@ it('a higher target never means fewer reviews and the offered range has no dead 
     const cards = Array.from({length: 60}, (_, i) => ({
         definitionId: new ObjectId(), lang: 'de', rank: i, stability: 1 + i / 3, difficulty: 5, last_review: new Date(), due: new Date(Date.now() + 9e8),
     }) as unknown as CardDoc);
-    const [group] = targetGroups(cards, fitCalibration(history(6000)), () => 'use', new Date());
+    const [group] = targetGroups(cards, {targets: {}, calibration: fitCalibration(history(6000))}, () => 'use', new Date());
     expect(group).toMatchObject({lang: 'de', skill: 'active', words: 60});
     const perDay = group.points.map((p) => p.perDay);
     expect(perDay).toEqual([...perDay].sort((a, b) => a - b));
@@ -68,20 +68,22 @@ it('compares both forecasts on the same honest first tries', () => {
 
 it('a target for using words moves only dates at which the use will be asked (reported: it pulled in 18 questions about meaning)', () => {
     const now = new Date();
+    const plan = {targets: {}, calibration: identity(), balance: {de: 0.9}};
+    const middle = {...plan, balance: {}};
     const memory = (stability: number) => ({stability, difficulty: 5, last_review: now, due: now, reps: 3, lapses: 0, state: 2, scheduled_days: 1, learning_steps: 0});
     const card = (active: number, passive: number) => ({definitionId: new ObjectId('65a000000000000000000001'), lang: 'de', rank: 1, stability: active, last_review: now, dual: {active: memory(active), passive: memory(passive)}}) as unknown as CardDoc;
-    const usual = planDays(card(20, 200), 'use', 0.9);
+    const usual = planDays(card(20, 200), 'use', 0.9, plan);
     expect(usual.asks).toBe('use');
-    expect(planDays(card(20, 200), 'use', 0.97).days).toBeLessThan(usual.days);
-    expect(planDays(card(20, 200), 'use', 0.7).days).toBeGreaterThan(usual.days);
+    expect(planDays(card(20, 200), 'use', 0.97, plan).days).toBeLessThan(usual.days);
+    expect(planDays(card(20, 200), 'use', 0.7, plan).days).toBeGreaterThan(usual.days);
     // znaczenie słabsze niż użycie: w zwykłym terminie i tak padnie pytanie o znaczenie
-    const weak = planDays(card(20, 0.5), 'use', 0.9);
+    const weak = planDays(card(20, 0.5), 'use', 0.9, middle);
     expect(weak.asks).toBe('meaning');
-    expect(planDays(card(20, 0.5), 'use', 0.97)).toEqual(weak);
+    expect(planDays(card(20, 0.5), 'use', 0.97, middle)).toEqual(weak);
     // niski cel nie odsuwa słowa poza dzień, w którym znaczenie byłoby już niepewne
-    const low = planDays(card(20, 15), 'use', 0.6);
+    const low = planDays(card(20, 22), 'use', 0.6, {...plan, balance: {de: 0.7}});
     expect(low.asks).toBe('use');
-    expect(low.days).toBeLessThan(planDays(card(20, 200), 'use', 0.6).days);
-    const days = [0.5, 0.6, 0.7, 0.8, 0.9, 0.95, 0.99].map((r) => planDays(card(20, 4), 'use', r).days);
+    expect(low.days).toBeLessThan(planDays(card(20, 200), 'use', 0.6, plan).days);
+    const days = [0.5, 0.6, 0.7, 0.8, 0.9, 0.95, 0.99].map((r) => planDays(card(20, 4), 'use', r, plan).days);
     expect(days).toEqual([...days].sort((a, b) => b - a));
 });

@@ -323,6 +323,7 @@ export interface SessionItem {
 	definition: Definition;
 	// nowe słowo pokazane najpierw jako pytanie (sprawdzenie, czy już je znasz) — dowód dla modelu słownictwa
 	probe?: boolean;
+	probeSkill?: 'active'; // sprawdzamy, czy umiesz użyć słowa, a nie tylko je rozumiesz
 	// słowo z kolejki czytania (np. Readest) — bez quick-checka, z opcjonalnym cytatem z książki
 	queued?: QueuedMeta;
 }
@@ -363,7 +364,20 @@ export interface TargetGroup {
 	current: TargetEffect;
 	points: (TargetEffect & { target: number })[];
 }
+export interface Share {
+	mean: number;
+	lo: number;
+	hi: number;
+}
+export interface Knowledge {
+	lang: Lang;
+	balance: number;
+	coverage: { passive: Share; active: Share }; // jaką część zwykłego tekstu znasz
+	useChecks: { n: number; ok: number };
+	shares: { balance: number; share: number }[]; // część pytań o użycie przy każdym ustawieniu suwaka
+}
 export interface RecallTargets {
+	knowledge?: Knowledge[];
 	groups: TargetGroup[];
 	usualPerDay: number | null;
 	check: { n: number; fsrs: number; calibrated: number };
@@ -381,6 +395,7 @@ export interface Me {
 	newPerDayByLang?: Partial<Record<Lang, number>>;
 	activeGoalByLang?: Partial<Record<Lang, number>>; // tyle najczęstszych słów chcę sam używać
 	maxReviewsPerDay?: number; // wszystkie języki razem
+	balanceByLang?: Partial<Record<Lang, number>>; // 0 = liczy się rozumienie, 1 = używanie
 	targetByLang?: Targets; // brak = terminy zwykłego FSRS
 	memoryModel?: string | null;
 	interests?: string[]; // tematy, o których mogą być zdania
