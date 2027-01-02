@@ -109,6 +109,6 @@ export async function lookup(db: Db, uid: ObjectId, lang: string, word: string) 
             ({nativeLang, rows: await sentencePool(db, {uid, definitionId: def._id, nativeLang, kind})}))));
         for (const {nativeLang, rows} of pools) for (const s of rows) example(s.text, {[nativeLang]: s.translation});
     }
-    return {...entry, definition: def?.definition, nearby, translations, related,
+    return {...entry, english: lang === 'en' ? undefined : def?.translation?.en, definition: def?.definition, nearby, translations, related,
         examples: [...examples].map(([text, translations]) => ({text, translations}))};
 }

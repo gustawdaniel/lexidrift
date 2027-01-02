@@ -7,7 +7,7 @@
 	type Texts = Partial<Record<Lang, string>>;
 	type Related = { word: string; link?: string; meaning: string; difference?: string; example?: string; translation?: string; source?: {author: string; id: string} };
 	type Entry = {
-		lang: Lang; word: string; rank: number; definition?: Texts;
+		lang: Lang; word: string; rank: number; english?: string; definition?: Texts;
 		translations: {lang: Lang; text: string; word?: string}[];
 		examples: {text: string; translations: Texts}[];
 		related: {nativeLang: Lang; similar: Related[]; opposite: Related[]}[];
@@ -57,6 +57,9 @@
 				{#if queue}<span role="status">{queue}</span>{:else}<button class="btn ml-auto" onclick={add}>Add to queue</button>{/if}
 			{/if}
 		</div>
+		{#if d.english}
+			<p class="text-xl font-medium" lang="en"><LangBadge lang="en" /> {d.english}</p>
+		{/if}
 		{#if d.definition}
 			<div class="space-y-1">
 				<p lang={d.lang}>{d.definition[d.lang]}</p>

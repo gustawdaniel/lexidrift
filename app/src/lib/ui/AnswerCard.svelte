@@ -12,6 +12,7 @@
 	import ReportDialog, { type ReportAction } from './ReportDialog.svelte';
 	import { applyInsertedText, convertAsciiBeforeCursor, deleteBeforeCursor, insertAtCursor } from '../russianKeyboard';
 	import CopyReview from './CopyReview.svelte';
+	import { possessiveLesson } from '../grammar';
 	import { cardReview } from '../cardReview';
 	import { maskWord } from '../mask';
 	import { detectScriptMismatch } from '../script';
@@ -323,6 +324,8 @@
 	});
 
 	// tłumaczenie zdania, które uczeń ma teraz na ekranie — sędzia ocenia odpowiedź względem niego
+	const lesson = $derived(possessiveLesson(definition.lang, definition.word, answerLang, answer, verdict?.correctForm || expected));
+
 	function reviewText() {
 		if (!verdict) return '';
 		return cardReview({
@@ -756,12 +759,8 @@
 				<div class="flex items-center gap-2"><span>{example[definition.lang]}</span><Speak lang={definition.lang} text={example[definition.lang]} label="Play example" /></div>
 				{#if bridge}<p class="text-muted">{example[native]}</p>{/if}
 			{/if}
-			{#if definition.lang === 'es' && [definition.word, ...(answerLang === 'es' ? [answer, expected, verdict.correctForm] : [])].some(w => /^(su|sus)$/i.test(w?.trim() ?? ''))}
-				{#if /^(us|our|ours|we|nos|nas|nam)$/i.test(answer.trim())}
-					<a href="/grammar?topic=sus-nos" target="_blank" rel="noopener" class="text-sm text-accent-ink">Their or us? · Practice sus vs. nos ↗</a>
-				{:else}
-					<a href="/grammar?topic=su-sus" target="_blank" rel="noopener" class="text-sm text-accent-ink">Practice su vs. sus ↗</a>
-				{/if}
+			{#if !verdict.correct && lesson}
+				<a href={'/grammar?topic=' + lesson.topic} target="_blank" rel="noopener" class="text-sm text-accent-ink">{lesson.label} ↗</a>
 			{/if}
 			{#if breakdown}
 				<div class="space-y-1 rounded-xl bg-sunken p-3 text-sm">

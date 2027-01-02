@@ -1,6 +1,13 @@
 <script lang="ts">
 	import { page } from '$app/state';
 	const topic = $derived(page.url.searchParams.get('topic') ?? '');
+	const subjects = [
+		['Sus amigos son muy amables.', '___ friends are very kind.', 'Their', 'They', 'Friends is the subject noun. Their tells us whose friends. The Spanish sentence alone does not identify the owner.'],
+		['Ellos son muy amables.', '___ are very kind.', 'They', 'Their', 'Ellos is the subject. They can stand on its own before are.'],
+		['Ellas visitan a sus amigos.', 'They visit ___ friends.', 'their', 'they', 'Ellas tells us who visits. Sus tells us whose friends.'],
+		['They read their books.', '___ leen sus libros.', 'Ellos', 'Sus', 'Ellos is the subject. Ellas also works for an all-female group. Spanish often leaves the subject out.'],
+		['They read their book.', 'Ellas leen ___ libro.', 'su', 'ellas', 'Ellas means they. Their goes with libro. One book takes su, even with multiple owners.']
+	];
 	const roles = [
 		['Ana and Luis are looking for their books.', 'Ana y Luis buscan ___ libros.', 'sus', 'nos', 'Whose books? Their books. Sus belongs with the plural noun libros.'],
 		['Ana and Luis see us.', 'Ana y Luis ___ ven.', 'nos', 'sus', 'Who do they see? Us. Nos is the direct object of ven.'],
@@ -75,6 +82,7 @@
 		['Complete anrufen (to call)', 'Ich rufe dich ___.', 'an', 'mit', 'Rufe and an belong together. Mich or dich is the accusative object. Compare an der Tür, where an is a preposition.']
 	];
 	const topics = [
+		{ id: 'subject-owner', title: 'Spanish · they or their?', hint: 'Who? Whose? · ellos, ellas, su, sus', questions: subjects },
 		{ id: 'sus-nos', title: 'Spanish · sus vs. nos', hint: 'Their, us or our? · sus, nos, nuestros, nuestras', questions: roles },
 		{ id: 'su-sus', title: 'Spanish · su or sus?', hint: 'One book or several? · su libro, sus libros', questions: possessives },
 		{ id: 'spanish', title: 'Spanish · pronouns in context', hint: 'ella, la, le, esto, aquello', questions: spanish },
@@ -113,7 +121,16 @@
 	{:else}
 	<a class="ml-4 text-sm text-accent-ink" href="/grammar">All grammar topics</a>
 	<h1 class="text-2xl font-semibold">{current.title}</h1>
-	{#if topic === 'sus-nos'}
+	{#if topic === 'subject-owner'}
+		<p>Ask two questions. <b>Who?</b> They · ellos or ellas. <b>Whose?</b> Their · su or sus.</p>
+		<div class="card space-y-3 p-4">
+			<p><b>Ellos</b> son muy amables. → <b>They</b> are very kind.</p>
+			<p><b>Sus</b> amigos son muy amables. → <b>Their</b> friends are very kind.</p>
+			<p><b>Ellas</b> leen <b>sus</b> libros. → <b>They</b> read <b>their</b> books.</p>
+		</div>
+		<p>In <b>sus amigos</b>, the friends are plural. The owner could be one person or several. Depending on context, <b>sus</b> can mean his, her, its, your or their.</p>
+		<a class="text-sm text-accent-ink" href="/grammar?topic=su-sus">Practice singular and plural · su vs. sus →</a>
+	{:else if topic === 'sus-nos'}
 		<p><b>Sus</b> tells you whose things they are. <b>Nos</b> can mean “us” when we are the people someone sees or gives something to.</p>
 		<div class="card space-y-2 p-4">
 			<p lang="es">Ana y Luis <b class="text-accent-ink">nos</b> enseñan <b class="text-accent-ink">sus</b> fotos.</p>
