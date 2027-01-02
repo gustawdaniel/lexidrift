@@ -1,3 +1,4 @@
+import {dictionary, lookup} from './dictionary';
 // API v2 dla app.lexidrift.com: jedna sesja, w której nowe słowa i powtórki z kilku języków są przemieszane,
 // planowanie FSRS (ts-fsrs) i ćwiczenia z AI. Własne kolekcje: srs_cards, srs_reviews, ai_exercises.
 import {createHash, timingSafeEqual} from 'node:crypto';
@@ -2506,6 +2507,18 @@ export function registerV2(server: FastifyInstance) {
     server.get('/v2/session', PROTECTED, wrap(getSession));
     server.post('/v2/session/sync', PROTECTED, wrap(postSessionSync));
     server.get('/v2/practice', PROTECTED, wrap(getPractice));
+    server.get('/v2/dictionary', PROTECTED, wrap(async req => {
+        const {q, langs, offset} = z.object({
+            q: z.string().trim().min(1).max(100),
+            langs: z.string().max(14).transform(s => s.split(',')).pipe(z.array(langSchema)),
+            offset: z.coerce.number().int().nonnegative().default(0),
+        }).parse(req.query);
+        return (await dictionary(await db())).search(q, langs, offset);
+    }));
+    server.get('/v2/dictionary/entry', PROTECTED, wrap(async req => {
+        const {lang, word} = z.object({lang: langSchema, word: z.string().trim().min(1).max(100)}).parse(req.query);
+        return {entry: await lookup(await db(), userId(req), lang, word)};
+    }));
     server.get('/v2/words/:definitionId/note', PROTECTED, wrap(getWordNote));
     server.put('/v2/words/:definitionId/note', PROTECTED, wrap(putWordNote));
     server.delete('/v2/words/:definitionId/note', PROTECTED, wrap(deleteWordNote));
