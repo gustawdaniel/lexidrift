@@ -1,4 +1,6 @@
 // Ćwiczenia i ocena odpowiedzi przez tani model (domyślnie gpt-4o-mini).
+import {normalize, quickMatch} from './compare';
+export {normalize, quickMatch};
 import {config} from '../config';
 import {choosesAddress} from './address';
 import {findLeaks} from './leak';
@@ -260,17 +262,6 @@ export function validGap(full: string | undefined, gapped: string | undefined, a
     if (gapped.split('___').length !== 2) return false;
     if (squash(gapped.replace('___', answer)) !== squash(full)) return false;
     return hasToken(full, answer) && isFormOf(answer, word);
-}
-
-// Porównanie bez AI: wielkość liter, akcenty i interpunkcja nie mają znaczenia
-export function normalize(text: string): string {
-    return text.toLowerCase().normalize('NFD').replace(/[̀-ͯ]/g, '').replace(/[^\p{L}\p{N} ]/gu, '').replace(/\s+/g, ' ').trim();
-}
-
-export function quickMatch(answer: string, expected: string): boolean {
-    const a = normalize(answer);
-    if (!a) return false;
-    return expected.split(/[,/;]/).map(normalize).filter(Boolean).includes(a);
 }
 
 // Rozpoznanie: uczeń widzi słowo w języku nauki i podaje znaczenie w swoim języku.

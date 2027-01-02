@@ -63,6 +63,13 @@ describe('dictionary audit', () => {
         expect(personMismatch(hast, {en: ['3sg']})).toEqual([]);
     });
 
+    it('saves one of two identical translations (reported: hab = "have, have")', async () => {
+        const id = await add('esta', WRONG);
+        model({problems: ['it describes está'], after: {...RIGHT, translation: {...RIGHT.translation, en: 'this, this', de: 'Ihr, ihr'}}});
+        await auditNext(db, known);
+        expect((await entry(id))!.translation).toMatchObject({en: 'this', de: 'Ihr, ihr'});
+    });
+
     it('corrects a wrong entry, keeps a copy and removes sentences for the old meaning, but not the learner\'s own', async () => {
         const id = await add('esta', WRONG);
         await add('está', WRONG, {audit: {v: AUDIT_VERSION, at: new Date(), status: 'ok'}});

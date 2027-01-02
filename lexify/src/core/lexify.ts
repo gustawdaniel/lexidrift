@@ -8,6 +8,7 @@ import {WordAdapter} from "../ports/word.port";
 import {checkCorrectness} from "./checkCorrectness";
 import { getLanguageVocative } from "./helpers/llm/getLanguageVocative";
 import {repairTranslations} from "./repairTranslations";
+import {uniqueSenses} from "./uniqueSenses";
 
 export function renderPrompt(selector: DefinitionSelector): string {
     // todo: specify that image prompt should emphasise word in the example
@@ -52,11 +53,11 @@ Rules:
 export const definitionValidator = z.object({
     word: z.string(),
     translation: z.object({
-        en: z.string(),
-        de: z.string(),
-        es: z.string(),
-        pl: z.string(),
-        ru: z.string(),
+        en: z.string().transform(uniqueSenses),
+        de: z.string().transform(uniqueSenses),
+        es: z.string().transform(uniqueSenses),
+        pl: z.string().transform(uniqueSenses),
+        ru: z.string().transform(uniqueSenses),
     }),
     definition: z.object({
         en: z.string(),

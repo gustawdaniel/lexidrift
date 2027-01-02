@@ -9,6 +9,7 @@ import {z} from 'zod';
 import {config} from '../config';
 import {Sentry} from '../sentry';
 import {chatJson, hasToken, type KnownWord, langName, normalize} from './ai';
+import {uniqueSenses} from './compare';
 import {findLeaks} from './leak';
 
 export const AUDIT_VERSION = 1; // podnieś po zmianie zasad: cały słownik przejdzie przegląd od nowa
@@ -22,7 +23,7 @@ const LANGS = ['en', 'de', 'es', 'pl', 'ru'] as const;
 
 const texts = z.object({en: z.string().trim().min(1), de: z.string().trim().min(1), es: z.string().trim().min(1), pl: z.string().trim().min(1), ru: z.string().trim().min(1)});
 const contentSchema = z.object({
-    translation: texts,
+    translation: texts.transform((t) => Object.fromEntries(Object.entries(t).map(([l, x]) => [l, uniqueSenses(x)])) as typeof t),
     definition: texts,
     examples: z.array(texts.extend({part_of_speech: z.string(), image_prompt: z.string()})).min(1).max(4),
 });
